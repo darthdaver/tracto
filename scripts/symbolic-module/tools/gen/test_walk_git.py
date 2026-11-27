@@ -122,6 +122,21 @@ def clock(root):
     return f
 
 
+# m: several statements, moved to a new file after T with one assertion literal edited
+M = ('@Test\n    void m() {\n        List<String> names = List.of("alpha", "beta", "gamma");\n'
+     '        String joined = String.join(",", names);\n        assertEquals("alpha,beta,gamma", joined);\n'
+     '        assertNotEquals(4, names.size());\n    }')
+
+
+def moved(root):
+    """FooTest{a, m} before T; m moved to MovedTest after T, one assertion literal edited."""
+    f = Fixture(os.path.join(root, 'moved'))
+    f.commit('base', '2026-02-01T00:00:00Z', {FOO: java('FooTest', A, M)})
+    f.commit('moved', '2026-03-08T00:00:00Z', {
+        FOO: java('FooTest', A), 'src/test/java/p/MovedTest.java': java('MovedTest', M.replace('(4,', '(5,'))})
+    return f
+
+
 def after(root, name, first_author_date=None):
     """A history that starts after T: FooTest{a} and BarTest{c}, then b."""
     f = Fixture(os.path.join(root, name))
@@ -149,6 +164,7 @@ class MineTest(unittest.TestCase):
         cls.log = os.path.join(cls.root, 'fetch.log')
         cls.fixtures, cls.clones, cls.mined, cls.logs = {}, {}, {}, {}
         for fixture, head in ((history(cls.root), 'move'), (copies(cls.root), 'copies'), (clock(cls.root), 'merge'),
+                              (moved(cls.root), 'moved'),
                               (after(cls.root, 'after'), 'second'),
                               (after(cls.root, 'imported', first_author_date='2026-02-15T00:00:00Z'), 'second')):
             name = os.path.basename(fixture.path)
@@ -207,6 +223,12 @@ class MineTest(unittest.TestCase):
         mined = self.mined['clock']
         self.assertEqual(self.fixtures['clock'].commits['base'], mined.base)
         self.assertEqual({('FooTest', 'b')}, short(mined.targets))
+        self.assertEqual(1, mined.old_lines)
+
+    def test_a_test_moved_to_another_file_and_edited_is_not_a_target(self):
+        # its unchanged lines come from the commit before T (git blame -M -C -C)
+        mined = self.mined['moved']
+        self.assertEqual([], mined.targets)
         self.assertEqual(1, mined.old_lines)
 
     def test_copied_prefix_and_oracle_is_a_duplicate(self):

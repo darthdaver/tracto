@@ -8,8 +8,9 @@ state at T (the base commit) is known, and git blame never gives a line written 
 A test file is a `*.java` file under a `src/test/` folder, the classes the Java module generates (`XSTARSplitTest`, ...)
 left out. A test method at the commit is new when its (class, name) and its body (local names aside) are both absent
 from the test methods at the base. A new method is a target when every one of its lines (annotations included) comes,
-by `git blame`, from a commit whose author and committer dates are at or after T, and it keeps an oracle that is not a
-copy (an oracle whose test prefix and assertion, local names aside, are those of an oracle at the base).
+by `git blame -M -C -C` (moves and copies followed), from a commit whose author and committer dates are at or after T,
+and it keeps an oracle that is not a copy (an oracle whose test prefix and assertion, local names aside, are those of
+an oracle at the base).
 """
 import bisect
 import collections
@@ -129,11 +130,11 @@ def fetch(name, commit, path, log_path, url=None):
     # One generation more while a shallow commit is dated after T: the parents of the first commits after T; more
     # when a branch merged after T was cut where it meets an older one. Never on a complete history (the history
     # starts after T): --deepen would cut it after its last commit.
-    for _ in range(DEEPEN_LIMIT):
-        if not _cut_after_cutoff(path):
-            break
+    deepened = 0
+    while deepened < DEEPEN_LIMIT and _cut_after_cutoff(path):
         if not run('fetch', '--no-tags', '--deepen=1', 'origin', commit):
             return False
+        deepened += 1
     if not run('checkout', '-q', '--detach', commit):
         return False
     if _git(path, 'rev-parse', 'HEAD').decode().strip() != commit:
@@ -141,7 +142,8 @@ def fetch(name, commit, path, log_path, url=None):
     late = _cut_after_cutoff(path)
     if late:
         with open(log_path, 'a') as f:
-            f.write('history cut after the cutoff at %s\n' % ' '.join(late))
+            f.write('history cut after the cutoff at %s (still shallow after %d fetches of one more generation)\n'
+                    % (' '.join(late), deepened))
         return False
     return True
 
@@ -190,9 +192,11 @@ def _contents(path, blobs):
 
 
 def _line_dates(path, commit, file):
-    """Line number -> (author timestamp, committer timestamp) of the commit each line of `file` comes from."""
+    """Line number -> (author timestamp, committer timestamp) of the commit each line of `file` comes from. Lines moved
+    or copied inside the file or from other files of the same commit (also into a file it creates) keep their origin
+    (-M -C -C): a test moved to another file and edited keeps the dates of its unchanged lines."""
     dates, lines, current = {}, {}, None
-    for row in _git(path, 'blame', '--porcelain', commit, '--', file).split(b'\n'):
+    for row in _git(path, 'blame', '--porcelain', '-M', '-C', '-C', commit, '--', file).split(b'\n'):
         if not row or row.startswith(b'\t'):
             continue
         key, _, value = row.partition(b' ')
