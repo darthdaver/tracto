@@ -4,8 +4,9 @@
 Tests: ../../.venv/bin/python -m unittest tools/gen/test_walk_java.py
 
 Names declared inside a method (parameters, local variables, for, catch and lambda parameters, resources, pattern
-variables) are renamed v1, v2, ... in order of first appearance, parameters first. Every identifier token equal to such
-a name is renamed, also a method name or a field access like this.x that happens to share it (kept simple on purpose).
+variables) are renamed v1, v2, ... in order of first appearance, parameters first. A name is renamed only inside the
+scope of its declaration (from the declaration on); the name of a method call and the field of a field access
+(this.x, obj.x) are never renamed. Each declaration gets its own vN.
 """
 import re
 import sys
@@ -51,59 +52,110 @@ def _text(node):
 
 
 def _leaves(node, out):
-    """Append (start_byte, end_byte, node) of the leaf tokens of node, comments left out."""
-    if node.type in _COMMENTS:
-        return
-    if node.child_count == 0 or node.type in _ATOMIC:
-        if node.end_byte > node.start_byte:
-            out.append((node.start_byte, node.end_byte, node))
-        return
-    for child in node.children:
-        _leaves(child, out)
+    """Append (start_byte, end_byte, node) of the leaf tokens of node, comments left out (iterative)."""
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if n.type in _COMMENTS:
+            continue
+        if n.child_count == 0 or n.type in _ATOMIC:
+            if n.end_byte > n.start_byte:
+                out.append((n.start_byte, n.end_byte, n))
+            continue
+        stack.extend(reversed(n.children))
 
 
 def _walk(node):
-    yield node
-    for child in node.children:
-        yield from _walk(child)
+    """Pre-order traversal without recursion."""
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        yield n
+        stack.extend(reversed(n.children))
 
 
-def _declared_names(method):
-    """Names declared in the method: parameters (in order) first, then the others in source order."""
-    params = []
+def _enclosing(node, types):
+    p = node.parent
+    while p is not None and p.type not in types:
+        p = p.parent
+    return p
+
+
+_BLOCKS = {'block', 'switch_block', 'switch_block_statement_group', 'switch_rule', 'constructor_body',
+           'for_statement', 'lambda_expression', 'method_declaration'}
+
+
+def _declarations(method):
+    """Scoped local declarations of a method: (name, scope_start, scope_end, node), parameters first in order.
+
+    A name is renamed only from its declaration to the end of its scope: method parameters in the whole body, a local
+    to the end of its enclosing block, for/catch/lambda parameters and resources inside their construct.
+    """
+    entries = []
+    body = method.child_by_field_name('body')
     params_node = method.child_by_field_name('parameters')
+    if body is None:
+        return entries
     if params_node is not None:
         for p in params_node.children:
             name = p.child_by_field_name('name')
             if name is not None and name.type == 'identifier':
-                params.append(_text(name))
-    declared = set(params)
-    body = method.child_by_field_name('body')
-    if body is not None:
-        for n in _walk(body):
-            name = None
-            if n.type in ('variable_declarator', 'formal_parameter', 'catch_formal_parameter', 'spread_parameter',
-                          'resource'):
-                name = n.child_by_field_name('name')
-                if name is None and n.type in ('catch_formal_parameter', 'spread_parameter'):
-                    name = next((c for c in n.children if c.type in ('identifier', 'variable_declarator')), None)
-                    if name is not None and name.type == 'variable_declarator':
-                        name = name.child_by_field_name('name')
-            elif n.type == 'enhanced_for_statement':
-                name = n.child_by_field_name('name')
-            elif n.type == 'lambda_expression':
-                p = n.child_by_field_name('parameters')
-                if p is not None and p.type == 'identifier':
-                    declared.add(_text(p))
-                elif p is not None and p.type == 'inferred_parameters':
-                    declared.update(_text(c) for c in p.children if c.type == 'identifier')
-            elif n.type in ('type_pattern', 'record_pattern'):
-                ids = [c for c in n.children if c.type == 'identifier']
-                if n.type == 'type_pattern' and ids:
-                    name = ids[-1]
-            if name is not None and name.type == 'identifier':
-                declared.add(_text(name))
-    return params, declared
+                entries.append((_text(name), body.start_byte, body.end_byte, name))
+
+    def add(name, scope):
+        if name is not None and name.type == 'identifier' and scope is not None:
+            entries.append((_text(name), name.start_byte, scope.end_byte, name))
+
+    for n in _walk(body):
+        t = n.type
+        if t == 'variable_declarator' and n.parent is not None and n.parent.type in (
+                'local_variable_declaration', 'resource'):
+            if n.parent.type == 'resource':
+                add(n.child_by_field_name('name'), n.parent.parent.parent if n.parent.parent else None)
+            else:
+                add(n.child_by_field_name('name'), _enclosing(n, _BLOCKS))
+        elif t == 'resource':
+            add(n.child_by_field_name('name'), _enclosing(n, {'try_with_resources_statement', 'try_statement'}))
+        elif t == 'enhanced_for_statement':
+            add(n.child_by_field_name('name'), n)
+        elif t == 'catch_formal_parameter':
+            name = n.child_by_field_name('name')
+            if name is None:
+                name = next((c for c in n.children if c.type == 'identifier'), None)
+            add(name, _enclosing(n, {'catch_clause'}))
+        elif t == 'lambda_expression':
+            p = n.child_by_field_name('parameters')
+            if p is not None and p.type == 'identifier':
+                add(p, n)
+            elif p is not None and p.type == 'inferred_parameters':
+                for c in p.children:
+                    if c.type == 'identifier':
+                        add(c, n)
+            elif p is not None and p.type == 'formal_parameters':
+                for c in p.children:
+                    add(c.child_by_field_name('name'), n)
+        elif t == 'formal_parameter' and n.parent is not None and n.parent.parent is not None \
+                and n.parent.parent.type == 'method_declaration':
+            add(n.child_by_field_name('name'), n.parent.parent)  # anonymous class method
+        elif t == 'type_pattern':
+            ids = [c for c in n.children if c.type == 'identifier']
+            if ids:
+                add(ids[-1], _enclosing(n, _BLOCKS))
+    return entries
+
+
+def _is_member_name(node):
+    """True for the name of a method call and the field of a field access: never a local."""
+    p = node.parent
+    if p is None:
+        return False
+    if p.type == 'method_invocation':
+        name = p.child_by_field_name('name')
+        return name is not None and name.id == node.id
+    if p.type == 'field_access':
+        field = p.child_by_field_name('field')
+        return field is not None and field.id == node.id
+    return False
 
 
 def _is_assertion_call(node):
@@ -116,27 +168,25 @@ def _is_assertion_call(node):
 def _oracle_nodes(body):
     """Assertion statements of a body in source order, none inside a lambda."""
     found = []
-
-    def visit(n):
+    stack = [body]
+    while stack:
+        n = stack.pop()
         if n.type == 'lambda_expression':
-            return
+            continue
         if n.type == 'assert_statement':
             found.append(n)
-            return
+            continue
         if n.type == 'expression_statement':
             named = [c for c in n.children if c.is_named and c.type not in _COMMENTS]
             if len(named) == 1 and _is_assertion_call(named[0]):
                 found.append(n)
-                return
+                continue
         if n.type == 'local_variable_declaration':
             decls = [c for c in n.children if c.type == 'variable_declarator']
             if len(decls) == 1 and _is_assertion_call(decls[0].child_by_field_name('value')):
                 found.append(n)
-                return
-        for c in n.children:
-            visit(c)
-
-    visit(body)
+                continue
+        stack.extend(reversed(n.children))
     return found
 
 
@@ -158,17 +208,25 @@ def _build(cls, method):
         return None
     leaves = []
     _leaves(body, leaves)
-    params, declared = _declared_names(method)
-    mapping = {}
-    for name in params:
-        mapping.setdefault(name, 'v%d' % (len(mapping) + 1))
+    by_name = {}
+    ids = {}  # declaration entry -> vN, parameters numbered first
+    for entry in _declarations(method):
+        by_name.setdefault(entry[0], []).append(entry)
+        decl_parent = entry[3].parent
+        if decl_parent is not None and decl_parent.type in ('formal_parameter', 'spread_parameter') \
+                and decl_parent.parent.parent.id == method.id:
+            ids[entry[3].id] = 'v%d' % (len(ids) + 1)
     texts = []
-    for _, _, node in leaves:
+    for start, _, node in leaves:
         t = _text(node)
-        if node.type == 'identifier' and t in declared:
-            if t not in mapping:
-                mapping[t] = 'v%d' % (len(mapping) + 1)
-            t = mapping[t]
+        if node.type == 'identifier' and t in by_name and not _is_member_name(node):
+            # the innermost declaration of this name whose scope holds the token
+            scope = [e for e in by_name[t] if e[1] <= start < e[2]]
+            if scope:
+                decl = max(scope, key=lambda e: e[1])[3]
+                if decl.id not in ids:
+                    ids[decl.id] = 'v%d' % (len(ids) + 1)
+                t = ids[decl.id]
         texts.append(t)
     keys, oracle_texts = [], []
     for o in _oracle_nodes(body):
@@ -181,7 +239,7 @@ def _build(cls, method):
 
 
 def test_methods(source):
-    """The test methods of a Java source (bytes) in source order. Never raises on syntax it cannot parse."""
+    """The test methods of a Java source (bytes) in source order. Syntax it cannot parse yields the methods found."""
     root = _PARSER.parse(source).root_node
     package = ''
     for child in root.children:
@@ -191,26 +249,21 @@ def test_methods(source):
                 package = _text(ids[0])
             break
     methods = []
-
-    def visit(node, stack):
+    stack = [(root, [])]
+    while stack:
+        node, classes = stack.pop()
         if node.type in _TYPE_DECLARATIONS:
             name = node.child_by_field_name('name')
             if name is not None:
-                stack = stack + [_text(name)]
+                classes = classes + [_text(name)]
         elif node.type == 'method_declaration':
-            if stack and _is_test(node) and node.child_by_field_name('name') is not None:
-                cls = '$'.join(stack)
+            if classes and _is_test(node) and node.child_by_field_name('name') is not None:
+                cls = '$'.join(classes)
                 built = _build((package + '.' + cls) if package else cls, node)
                 if built is not None:
                     methods.append(built)
-            return
-        for child in node.children:
-            visit(child, stack)
-
-    try:
-        visit(root, [])
-    except Exception:  # defensive: an odd tree must not stop the walk
-        pass
+            continue
+        stack.extend((c, classes) for c in reversed(node.children))
     return methods
 
 

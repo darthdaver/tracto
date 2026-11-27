@@ -144,6 +144,31 @@ class TestMethodsTest(unittest.TestCase):
     def test_newer_syntax_does_not_raise(self):
         self.assertEqual(['m'], [m.name for m in wj.test_methods(JAVA25)])
 
+    def test_field_before_same_named_lambda_parameter_is_not_renamed(self):
+        a = wj.test_methods(method('assertEquals(1, x); l.forEach(x -> f(x));'))[0]
+        b = wj.test_methods(method('assertEquals(1, y); l.forEach(y -> f(y));'))[0]
+        self.assertNotEqual(a.body, b.body)
+        self.assertIn('x', a.tokens)  # the field read stays
+        self.assertEqual(1, a.tokens.count('x'))
+
+    def test_field_read_before_a_local_is_declared_is_not_renamed(self):
+        a = wj.test_methods(method('f(x); int x = 1; g(x);'))[0]
+        b = wj.test_methods(method('f(y); int y = 1; g(y);'))[0]
+        self.assertNotEqual(a.body, b.body)
+        self.assertEqual('{ f ( x ) ; int v1 = 1 ; g ( v1 ) ; }', a.body)
+
+    def test_member_names_are_not_renamed(self):
+        m = wj.test_methods(method('int x = 1; this.x = x; o.x(x);'))[0]
+        self.assertEqual('{ int v1 = 1 ; this . x = v1 ; o . x ( v1 ) ; }', m.body)
+
+    def test_deep_expression_does_not_drop_methods(self):
+        expr = ' + '.join(['"a"'] * 5000)
+        src = ('package p;\nclass T {\n@Test void a() { f(%s); }\n@Test void b() { assertTrue(x); }\n}\n'
+               % expr).encode()
+        ms = wj.test_methods(src)
+        self.assertEqual(['a', 'b'], [m.name for m in ms])
+        self.assertEqual(1, ms[1].oracles)
+
     def test_garbage_does_not_raise(self):
         self.assertIsInstance(wj.test_methods(b'class { @Test void ( {{ ))'), list)
 
