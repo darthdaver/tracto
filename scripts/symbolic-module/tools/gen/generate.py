@@ -13,7 +13,7 @@ Subcommands:
       clone). Resumable (the answers are kept in <out>.jsonl; the requests that failed are asked again). Writes the
       Maven repositories (id, name, commit, codeLines), the smallest first.
   run <run-dir> --jar JAR [--config JSON] [--repos CSV] [-j N] [--xmx 12g] [--oracles-timeout S] [--tokens-timeout S]
-      [--min-free-disk-gb G] [--retry-failed] [--only id,...] [--limit N] [--keep-repos] [--deps-cache DIR]
+      [--min-free-disk-gb G] [--retry-failed | --retry-timeouts] [--only id,...] [--limit N] [--keep-repos] [--deps-cache DIR]
       Generates the oracles and the tokens datasets of each repository into <run-dir>/output (the layout of the bash
       scripts: output/raw-tokens-dataset-training/<id>/...), with at most N repositories at a time. For each one:
         1. clones the pinned commit only (no history) into <run-dir>/work/<id> and writes <run-dir>/fingerprints/<id>.tsv (path, sha256 of the code without
@@ -26,7 +26,8 @@ Subcommands:
         5. writes <run-dir>/status/<id>.json (done, skipped, failed or timeout, the reason, the time, CPU and peak
            memory of each stage, the datapoints, the dependencies, the source of the Java version) and deletes the
            clone.
-      Resumable: a repository with a status is not run again (`--retry-failed`: the failed ones and the timeouts are);
+      Resumable: a repository with a status is not run again (`--retry-failed`: the failed ones and the timeouts are; `--retry-timeouts`: the timeouts only, with the
+      oracles and tokens limits doubled);
       its partial outputs are removed before a run. Memory: a repository starts only when the reservations of the
       running ones (heap + 2 GiB each) leave room in the memory limit (the cgroup limit of the container; on macOS the
       physical memory) and the memory in use (that the kernel cannot reclaim: the page cache left out; on macOS from
@@ -522,9 +523,18 @@ class Runner:
         selected = []
         for repo in repos:
             status = self.status(repo['id'])
-            if status is None or (self.args.retry_failed and status['status'] in RETRYABLE):
+            if self.args.retry_timeouts:
+                # The retry pass: the timeouts only (a repository without status is not part of it)
+                if status is not None and status['status'] == 'timeout':
+                    selected.append(repo)
+            elif status is None or (self.args.retry_failed and status['status'] in RETRYABLE):
                 selected.append(repo)
         return selected
+
+    # The retry pass of the timeouts runs with doubled limits
+    def limits(self):
+        factor = 2 if self.args.retry_timeouts else 1
+        return factor * self.args.oracles_timeout, factor * self.args.tokens_timeout
 
     def stage(self, job, name, command, timeout, result):
         log_path = os.path.join(self.logs, job.repo['id'], f'{name}.log')
@@ -542,9 +552,12 @@ class Runner:
         os.makedirs(os.path.join(self.logs, repo_id))
         path = os.path.join(self.work, repo_id)
         shutil.rmtree(path, ignore_errors=True)
+        previous = self.status(repo_id)
         remove_outputs(self.output, repo_id)
         result = {'id': repo_id, 'name': repo['name'], 'commit': repo['commit'], 'codeLines': repo.get('codeLines'),
                   'jar': self.jar, 'xmx': self.args.xmx}
+        if self.args.retry_timeouts and previous is not None:
+            result['retry'] = {'previous': previous, 'limits': list(self.limits())}
         try:
             result.update(self.generate(job, path, result))
         except Stopped:
@@ -601,7 +614,7 @@ class Runner:
             result['deps'].update({k: report.get(k) for k in ('status', 'mode', 'modules', 'counts', 'error', 'cached')})
         # The oracles stage
         outcome, text = self.stage(job, 'oracles', [JAVA, *self.jvm, '-jar', self.jar, 'oracles', repo_id, path, self.output,
-                                                    MODULE, JAVA_VERSION_ARG, self.config], self.args.oracles_timeout, result)
+                                                    MODULE, JAVA_VERSION_ARG, self.config], self.limits()[0], result)
         statistics_path = os.path.join(self.output, 'statistics-oracles-dataset-training', repo_id, f'statistics-{repo_id}.json')
         if os.path.exists(statistics_path):
             statistics = read_json(statistics_path)
@@ -620,7 +633,7 @@ class Runner:
             return {'status': 'done', 'reason': 'no datapoint'}
         # The tokens stage
         outcome, text = self.stage(job, 'tokens', [JAVA, *self.jvm, '-jar', self.jar, 'tokens', repo_id, path, self.output,
-                                                   MODULE, JAVA_VERSION_ARG], self.args.tokens_timeout, result)
+                                                   MODULE, JAVA_VERSION_ARG], self.limits()[1], result)
         tokens_dir = os.path.join(self.output, 'raw-tokens-dataset-training', repo_id)
         if outcome['timeout']:
             return {'status': 'timeout', 'reason': 'tokens'}
@@ -770,7 +783,9 @@ def main():
     r.add_argument('--tokens-timeout', type=int, default=12 * 3600)
     r.add_argument('--min-free-disk-gb', type=int, default=50)
     r.add_argument('--deps-cache', default=None)
-    r.add_argument('--retry-failed', action='store_true')
+    retry = r.add_mutually_exclusive_group()
+    retry.add_argument('--retry-failed', action='store_true')
+    retry.add_argument('--retry-timeouts', action='store_true')
     r.add_argument('--only', default=None)
     r.add_argument('--limit', type=int, default=None)
     r.add_argument('--keep-repos', action='store_true')

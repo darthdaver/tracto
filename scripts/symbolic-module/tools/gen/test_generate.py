@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests of generate.py (offline): python3 -m unittest tools/gen/test_generate.py"""
+import contextlib
 import csv
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -27,7 +29,7 @@ def read_csv(path):
 
 def args(run_dir, **overrides):
     values = dict(run_dir=run_dir, jar='tracto.jar', config='config.json', jobs=2, xmx='1g', oracles_timeout=60,
-                  tokens_timeout=60, min_free_disk_gb=0, deps_cache=None, retry_failed=False, keep_repos=False)
+                  tokens_timeout=60, min_free_disk_gb=0, deps_cache=None, retry_failed=False, retry_timeouts=False, keep_repos=False)
     values.update(overrides)
     return types.SimpleNamespace(**values)
 
@@ -341,6 +343,57 @@ class RunnerTest(TempDirTest):
         FakeRunner.outcomes = {}
         FakeRunner(args(self.dir, retry_failed=True)).run(REPOS)
         self.assertEqual('done', self.status('3')['status'])
+
+    def test_retry_timeouts_selects_timeouts_only(self):
+        runner = FakeRunner(args(self.dir, retry_timeouts=True))
+        for repo, status in zip(REPOS[:3], ('done', 'failed', 'timeout')):
+            g.write_json(os.path.join(self.dir, 'status', f'{repo["id"]}.json'), {'status': status})
+        self.assertEqual(['3'], [r['id'] for r in runner.to_run(REPOS)])
+
+    def test_retry_timeouts_doubles_the_limits(self):
+        limits = []
+
+        def stage(job, name, command, timeout, result):
+            limits.append((name, timeout))
+            if name == 'oracles':
+                path = os.path.join(self.dir, 'output', 'statistics-oracles-dataset-training', '1')
+                os.makedirs(path)
+                g.write_json(os.path.join(path, 'statistics-1.json'), {'oracleDatapoints': 3})
+                return {'timeout': False, 'exit': 0}, 'Oracles datapoints generated'
+            return {'timeout': True, 'exit': 0}, ''
+
+        def clone(name, commit, path, log_path, job):
+            os.makedirs(path)
+            open(os.path.join(path, 'pom.xml'), 'w').close()
+            return True
+        run = lambda *a, **k: {'exit': 0, 'timeout': False}
+        runner = g.Runner(args(self.dir, retry_timeouts=True, oracles_timeout=7200, tokens_timeout=43200))
+        g.write_json(os.path.join(self.dir, 'status', '1.json'), {'status': 'timeout', 'reason': 'oracles'})
+        with mock.patch.object(g, 'clone', clone), mock.patch.object(g, 'run_process', run), \
+                mock.patch.object(g, 'has_junit_tests', lambda p: True), mock.patch.object(runner, 'stage', stage):
+            result = runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
+        self.assertEqual([('oracles', 14400), ('tokens', 86400)], limits)
+        self.assertEqual(('timeout', 'tokens'), (result['status'], result['reason']))
+        self.assertEqual([14400, 86400], result['retry']['limits'])
+
+    def test_retry_keeps_the_previous_status(self):
+        previous = {'id': '1', 'status': 'timeout', 'reason': 'oracles', 'seconds': 7200.0}
+        FakeRunner.outcomes = {}
+        runner = FakeRunner(args(self.dir, retry_timeouts=True))
+        g.write_json(os.path.join(self.dir, 'status', '1.json'), previous)
+        result = runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
+        self.assertEqual({'previous': previous, 'limits': [120, 120]}, result['retry'])
+        self.assertEqual(result, self.status('1'))
+        # Without the option, no retry key
+        other = FakeRunner(args(self.dir)).process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
+        self.assertNotIn('retry', other)
+
+    def test_retry_options_are_exclusive(self):
+        argv = ['generate.py', 'run', self.dir, '--jar', 'x.jar', '--retry-failed', '--retry-timeouts']
+        with mock.patch.object(sys, 'argv', argv), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as caught:
+                g.main()
+        self.assertEqual(2, caught.exception.code)
 
     def test_a_stopped_repository_keeps_no_status_nor_output(self):
         def stopped(job):
