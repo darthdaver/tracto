@@ -113,32 +113,48 @@ deadline.
 
 ### Eligibility of an experiment or validation project
 
-1. At least 10 oracles in **test methods added after T**: methods (`@Test`, `@ParameterizedTest`) added by commits
-   whose author and committer dates are both after T, still present at the pinned commit, and whose normalized body
-   did not exist in the repository at T (moved, renamed or copied tests are not targets). An oracle whose test
-   prefix and assertion, local variable names aside, already existed in a test of the repository at T is not a target
-   either (a copy-paste of an older test).
+1. At least 10 oracles in **test methods added after T**, counted with the default filter below. A test method is
+   *new* when its name (class and method) and its normalized body (comments, whitespace and local variable names
+   aside) both did not exist in the repository at T: a moved or renamed test is not new. Test annotations as the
+   module: `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory`, `@TestTemplate`, `@Theory`.
+   **Every new test method is kept in the dataset with its measures** (decided by the author on 2026-11-30): nothing
+   is dropped for leakage or similarity at this stage, so that the experiments can be repeated with more or less
+   restrictive filters. The measures, per oracle, in `resources/issta2027-targets.csv`:
+   - `oldLines`: the lines of the method whose author or committer date is before T (`git blame -M -C -C`, which
+     follows lines moved or copied from other files of the same commit): a test written before T and merged after
+     it (e.g. a rebased pull request), or moved and edited;
+   - `duplicate`: the oracle, with its test prefix and local names aside, already existed in a test of the
+     repository at T (a copy of an older test);
+   - `seen`: the assertion alone already appeared in a test at T;
+   - `similarity`, `mostSimilar`: below.
+
+   **Default filter** (the main experiment, and the eligibility of a project): `oldLines` = 0 and not `duplicate`.
 2. It **builds and these tests pass** at the pinned commit, because the experiments run the generated oracles. JDKs
    tried: 8, 11, 17, 21, 25, 26, 27 (Amazon Corretto), the one matching the Java version the project declares first.
 3. Its owner has a **single Maven repository** in the list (section 6).
 
 ### Similarity of the targets to the tests written before the cutoff
 
-Decided on 2026-11-27. A new test that resembles the older tests of its project (same class, same pattern, other
-values) is not leakage: its oracle differs, and this is the usual situation in which developers write tests (Tracto
-even receives the other tests of the class as context). Only a copy is leakage, and copies are removed (eligibility
-1). The resemblance is measured for every target, computed during the selection, when the state of the repository at
-T is at hand:
+Decided on 2026-11-27, revised by the author on 2026-11-30. A new test that resembles the older tests of its project
+(same class, same pattern, other values) is not leakage in itself: its oracle differs, and this is the usual situation
+in which developers write tests (Tracto even receives the other tests of the class as context). A copy, or a test
+written before T, may be. Instead of fixing one threshold now, every new test is kept with its measures, computed
+during the selection (the only moment the state of the repository at T is at hand), and the experiments filter them:
 
-- `similarity`: the largest Jaccard similarity of token multisets (local variable names normalized) between the target
-  test method and a test method of the repository at T (the measure of Allamanis, *The Adverse Effects of Code
-  Duplication in Machine Learning Models of Code*, Onward! 2019, who calls near-duplicates the pairs at 0.7 or more);
-- `oraclesSeen`: whether the assertion alone (normalized) already appeared in a test at T (common assertions such as
+- `similarity`: the largest Jaccard similarity of token multisets (local variable names normalized) between the new
+  test method and a test method of the repository at T, with that method in `mostSimilar` (the measure of Allamanis,
+  *The Adverse Effects of Code Duplication in Machine Learning Models of Code*, Onward! 2019, who calls near-duplicates
+  the pairs at 0.7 or more);
+- `seen`: the assertion alone (normalized) already appeared in a test at T (common assertions such as
   `assertEquals(0, list.size())` are expected);
-- `duplicates`: the oracles removed as copies.
+- `duplicate`: the oracle and its test prefix already existed at T (a copy);
+- `oldLines`: lines written or committed before T.
 
-For the paper: the distribution of `similarity` and `oraclesSeen` over the targets; the results of each approach by
-similarity range; a sensitivity analysis without the targets at 0.7 or more. **(to fill)**
+Planned experiments: the main one with the default filter (`oldLines` = 0, not `duplicate`); the same approaches with
+stricter thresholds on `similarity` (e.g. below 0.7, below 0.5) and without `seen` oracles; the results of each approach
+by similarity range. The filter is a script applied to `resources/issta2027-targets.csv` together with the mapping of
+the targets to the datapoints (after the generation). **(to fill)**: the distributions of the measures over the
+targets; the size of the experiment set under each filter.
 
 The same measures between the targets and the fine-tuning data (other repositories) are computed after the
 generation (section 6, check 4, extended to near-duplicates).

@@ -19,7 +19,11 @@ which has `tree-sitter` 0.24 and `tree-sitter-java` 0.23.5), git, Maven, the JDK
 
 ## Global Constraints
 
-- Cutoff `T = 2026-03-02T00:00:00Z`; a target test method has every line authored on or after T.
+- Cutoff `T = 2026-03-02T00:00:00Z`. A new test method (new name and new body at the pinned commit) is always recorded,
+  with its measures (lines written before T, oracles copied from a test at T, oracles seen at T, similarity); nothing
+  is dropped for similarity or leakage (the author, 2026-11-30: later scripts filter with different thresholds).
+  **Default filter**, used only for the eligibility of a project: every line of the method authored and committed on
+  or after T, and the oracle not a copy.
 - Seed of the walk: `20261127`.
 - Size groups by `javaCodeLines`: small `< 13207`, medium `13207 ≤ x < 50647`, large `≥ 50647`.
 - Cells: (size group, JUnit version) with JUnit version `junit4` or `jupiter`; 20 experiment then 5 validation projects
@@ -143,15 +147,17 @@ Run: `../../.venv/bin/python -m unittest tools/gen/test_walk_java.py` — Expect
     command, `GIT_TERMINAL_PROMPT=0`.
   - `base_commit(path: str, commit: str) -> str | None` — the newest first-parent ancestor of `commit` with
     committer date before `CUTOFF`; None when the history starts after it.
-  - `@dataclass(frozen=True) class Target: file: str; cls: str; name: str; oracles: int; junit: str; start_line: int;
-    end_line: int; duplicates: int; oracles_seen: int; similarity: float; most_similar: str` — `oracles` leaves out
-    the `duplicates`: the oracles whose `oracle_keys` entry is the key of an oracle of a test method at the base commit
-    (the same test prefix and oracle, local names aside, already written before T); `oracles_seen`: the oracles whose
-    `oracle_texts` entry appears in a test method at the base (recorded, not dropped); `similarity`: the largest
-    Jaccard similarity of token multisets (Σ min / Σ max of the counts of `tokens`) with a test method at the base, 0.0
-    when there is no base; `most_similar`: that method as `cls#name`.
-  - `@dataclass class Mined: base: str | None; targets: list[Target]; old_lines: int; test_files: int; parse_errors: int`
-    — `old_lines`: methods new by name and body but with a line authored before T (dropped, counted).
+  - `@dataclass(frozen=True) class Target: file: str; cls: str; name: str; junit: str; start_line: int; end_line: int;
+    oracles: int; old_lines: int; duplicate_oracles: tuple[int, ...]; seen_oracles: tuple[int, ...]; similarity:
+    float; most_similar: str` — every test method new by name and body with at least one oracle; `oracles`: all its
+    counted oracles; `old_lines`: its lines whose author or committer time is before T (blame `-M -C -C`);
+    `duplicate_oracles`: the 1-based indexes of the oracles whose `oracle_keys` entry is a key at the base (the same
+    test prefix and oracle, local names aside, already written before T); `seen_oracles`: the indexes of the oracles
+    whose `oracle_texts` entry appears at the base; `similarity`: the largest Jaccard similarity of token multisets
+    (Σ min / Σ max of the counts of `tokens`) with a test method at the base, 0.0 when there is no base;
+    `most_similar`: that method as `cls#name`.
+  - `@dataclass class Mined: base: str | None; targets: list[Target]; test_files: int; parse_errors: int;
+    base_parse_errors: int; base_parse_error_files: list[str]`
   - `mine(path: str, commit: str) -> Mined`
 
 - [ ] **Step 1: Write the failing tests** (a fixture repository built in a temporary folder with
@@ -167,10 +173,10 @@ class MineTest(unittest.TestCase):
     def test_base_is_the_last_commit_before_the_cutoff(self):     # == sha of the 2026-02-01 commit
     def test_history_after_the_cutoff_only_has_no_base(self):     # first commit 2026-03-20 -> base None, all methods targets
     def test_a_line_authored_before_the_cutoff_drops_the_method(self):
-        # commit authored 2026-02-20, committed 2026-03-06 (a rebased pull request) adds e -> not a target, old_lines == 1
+        # commit authored 2026-02-20, committed 2026-03-06 (a rebased pull request) adds e -> returned, old_lines > 0
     def test_copied_prefix_and_oracle_is_a_duplicate(self):
         # 2026-03-07 adds f: the first assertion with its prefix copied from a (a local renamed), then a new one
-        # -> f is a target with oracles 1, duplicates 1; a method whose only oracle is copied is not a target
+        # -> f returned with oracles 2, duplicate_oracles (1,); a method whose only oracle is copied: duplicate_oracles (1,)
     def test_similarity_to_the_tests_before_the_cutoff(self):
         # b differs from a by one literal -> similarity > 0.9 and most_similar 'FooTest#a'; c shares no token
         # sequence with a -> similarity < 0.3; history after the cutoff only -> 0.0 and ''
@@ -191,7 +197,7 @@ Files: `git ls-tree -r --name-only <rev>`, the `*.java` paths with a `src/test/`
 `commit` is new when its `(cls, name)` and its `body` are both absent from the methods at `base` (every method of
 `commit` is new when `base` is None). For the new methods, one `git blame --porcelain <commit> -- <file>` per file
 gives the author time of each line; a method is a target only when every line from `start_line` to `end_line` has an
-author time at or after `CUTOFF`, and it keeps at least one oracle that is not a duplicate. Similarity: compare with
+author time at or after `CUTOFF` (else `old_lines` counts the others). Similarity: compare with
 the base methods in decreasing order of the bound `min(n, m) / max(n, m)` (n, m their numbers of tokens) and stop when
 the bound is below the best value found; log the time of a repository that needs more than 10 minutes. A file tree-sitter cannot fully parse counts in `parse_errors` (its parsed methods
 are still used).
@@ -275,8 +281,11 @@ class BuildTest(unittest.TestCase):
     group in walk order (sorted by numeric id, then `random.Random(SEED).shuffle` per group), and the repositories
     created after T.
   - `evaluate(repo: dict, work: str, logs: str) -> dict` — `{'id', 'name', 'status': 'eligible' | 'refused',
-    'reason', 'jdk', 'junit', 'oracles', 'targets': [Target as dict + 'passed']}`; reasons: `clone`, `fewer than 10
-    oracles in new tests (N)` (no build then), `does not build with any JDK`, `fewer than 10 oracles in new tests that
+    'reason', 'jdk', 'junit', 'oracles', 'targets': [Target as dict + 'passed']}` (`oracles`: the oracles under the
+    default filter in passing methods); reasons: `clone`, `history starts after the cutoff although created before it`
+    (base None and `createdAt` before T), `unreadable test file at the cutoff` (a `base_parse_error_files` entry that
+    also holds a new method), `fewer than 10 oracles in new tests (N)` (default filter; no build then), `does not
+    build with any JDK`, `fewer than 10 oracles in new tests that
     pass (N)`, `JUnit version unknown`; the clone deleted afterwards.
   - `assign(order: dict[str, list[str]], evaluations: dict[str, dict]) -> dict[str, tuple[str, str]]` — id →
     (`'experiment' | 'validation' | 'eligible, cell full'`, cell `'<group>/<junit>'`), walking the groups round-robin
@@ -303,6 +312,8 @@ class WalkTest(unittest.TestCase):
         # 9 oracles before build -> refused without calling build_and_test (mock asserts not called);
         # 12 oracles, 3 of them in failing methods -> refused 'fewer than 10 oracles in new tests that pass (9)';
         # fetch False -> 'clone'; junit label = flavour of most passing target classes
+        # a method with old_lines > 0 and a duplicate oracle of another method count nowhere in the eligibility but
+        # are in the targets rows; base None with createdAt before T -> refused 'history starts after the cutoff ...'
     def test_resume(self):
         # evaluations.jsonl with 2 lines + a truncated third -> 2 reused, the third evaluated again
     def test_split(self):
@@ -321,9 +332,11 @@ Evaluation in a thread pool of `-j` workers fed in the round-robin order; each f
 `evaluations.jsonl` (one JSON line, flushed); `assign` runs on the evaluations so far after each one, and a group whose
 two cells are full gets no new candidate. The after-T repositories are evaluated first (all 19). Split columns: `id,
 name, commit, javaCodeLines, sizeGroup, createdAfterCutoff, set, junit, reason, walkOrder`; targets columns: `id,
-name, file, class, method, startLine, endLine, oracles, duplicates, oraclesSeen, similarity, mostSimilar, junit,
-passed` (experiment and validation projects, every
-target, sorted). `summary.json`: seed, start and end, per group and cell the candidates examined, refused by reason,
+name, file, class, method, oracle, startLine, endLine, junit, passed, oldLines, duplicate, seen, similarity,
+mostSimilar` — **one row per oracle** of every new method (`oracle`: its 1-based index in the method; `duplicate`,
+`seen`: whether that index is in `duplicate_oracles`, `seen_oracles`; the method's measures repeated) (experiment and
+validation projects, every
+target, sorted). `summary.json`: seed, start and end, `git --version`, per group and cell the candidates examined, refused by reason,
 experiment, validation, oracles; the after-T results.
 
 - [ ] **Step 4: Run all the walk tests** — `../../.venv/bin/python -m unittest tools/gen/test_walk*.py` and
