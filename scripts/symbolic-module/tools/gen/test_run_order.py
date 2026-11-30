@@ -115,5 +115,28 @@ class RunOrderTest(unittest.TestCase):
             self.run_cli([split_row(1, 'experiment')], [dict(split_row(1, 'experiment'), commit='other')])
 
 
+    def test_unknown_set_raises(self):
+        with self.assertRaises(ValueError):
+            ro.order([split_row(1, 'experiment'), split_row(2, 'finetuning')])
+        with self.assertRaises(ValueError):
+            self.run_cli([split_row(1, 'Experiment')], [split_row(1, 'experiment')])
+
+    def test_repeated_id_in_split_raises(self):
+        split = [split_row(1, 'experiment'), split_row(1, 'validation')]
+        with self.assertRaises(ValueError):
+            self.run_cli(split, [split_row(1, 'experiment')])
+
+    def test_repeated_id_in_maven_list_raises(self):
+        maven = [split_row(1, 'experiment'), dict(split_row(1, 'experiment'), codeLines='5')]
+        with self.assertRaises(ValueError):
+            self.run_cli([split_row(1, 'experiment')], maven)
+
+    def test_failed_write_leaves_no_temporary_file(self):
+        out = os.path.join(self.dir, 'run.csv')
+        with self.assertRaises(ValueError):
+            ro.write([{'id': '1', 'extra': 'x'}], out)
+        self.assertEqual([], os.listdir(self.dir))
+
+
 if __name__ == '__main__':
     unittest.main()

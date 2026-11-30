@@ -15,7 +15,6 @@ Standard library only. Same input, same bytes.
 """
 import argparse
 import csv
-import io
 import os
 import random
 import sys
@@ -25,6 +24,7 @@ RESOURCES = os.path.join(REPO_ROOT, 'resources')
 COLUMNS = ['id', 'name', 'commit', 'codeLines']
 SIZE_GROUPS = ['small', 'medium', 'large']
 DEFAULT_SEED = 20261128
+SETS = {'experiment', 'validation', 'fine-tuning', 'excluded'}
 
 
 def _by_id(rows):
@@ -37,6 +37,9 @@ def _project(row):
 
 def order(rows, seed=DEFAULT_SEED):
     """The rows (split rows with `codeLines`) of the experiment, validation and fine-tuning sets, in run order."""
+    unknown_sets = {r['set'] for r in rows} - SETS
+    if unknown_sets:
+        raise ValueError(f'unknown set: {sorted(unknown_sets)}')
     result = _by_id([r for r in rows if r['set'] == 'experiment']) + _by_id([r for r in rows if r['set'] == 'validation'])
     fine_tuning = [r for r in rows if r['set'] == 'fine-tuning']
     unknown = {r['sizeGroup'] for r in fine_tuning} - set(SIZE_GROUPS)
@@ -55,9 +58,17 @@ def order(rows, seed=DEFAULT_SEED):
 
 def with_code_lines(split_rows, maven_rows):
     """The listed split rows with `codeLines` of the Maven list; raises on a missing id or another commit."""
-    maven = {r['id']: r for r in maven_rows}
+    maven = {}
+    for r in maven_rows:
+        if r['id'] in maven:
+            raise ValueError(f"repository {r['id']} is repeated in the Maven list")
+        maven[r['id']] = r
+    seen = set()
     rows = []
     for r in split_rows:
+        if r['id'] in seen:
+            raise ValueError(f"repository {r['id']} is repeated in the split")
+        seen.add(r['id'])
         if r['set'] == 'excluded':
             continue
         m = maven.get(r['id'])
@@ -77,15 +88,18 @@ def _read(path):
 
 def write(rows, out_path):
     """Atomic: a temporary file next to the output, then a rename."""
-    text = io.StringIO()
-    writer = csv.DictWriter(text, COLUMNS, lineterminator='\n')
-    writer.writeheader()
-    writer.writerows(rows)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     temporary = out_path + '.tmp'
-    with open(temporary, 'w', newline='') as f:
-        f.write(text.getvalue())
-    os.replace(temporary, out_path)
+    try:
+        with open(temporary, 'w', newline='') as f:
+            writer = csv.DictWriter(f, COLUMNS, lineterminator='\n')
+            writer.writeheader()
+            writer.writerows(rows)
+        os.replace(temporary, out_path)
+    except BaseException:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+        raise
 
 
 def main(argv=None):
