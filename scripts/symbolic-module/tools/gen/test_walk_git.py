@@ -157,6 +157,41 @@ def merged(root):
     return f
 
 
+# r: over several lines
+R = ('@Test\n    void r() {\n        int x = make();\n        int y = next(x);\n        assertNotNull(y);\n'
+     '        assertEquals(1, x + y);\n    }')
+
+
+def reformatted(root):
+    """FooTest{a, r} before T; on 03-05 reindented (4 -> 2 spaces) and respaced (`x+y`); on 03-10 r renamed r2 and
+    one literal edited."""
+    f = Fixture(os.path.join(root, 'reformatted'))
+    before = java('FooTest', A, R)
+    f.commit('base', '2026-02-01T00:00:00Z', {FOO: before})
+    after = before.replace('    ', '  ').replace('x + y', 'x+y')
+    f.commit('format', '2026-03-05T00:00:00Z', {FOO: after})
+    edited = after.replace('void r()', 'void r2()').replace('(1, x+y)', '(2, x+y)')
+    f.commit('edit', '2026-03-10T00:00:00Z', {FOO: edited})
+    return f
+
+
+ARCHETYPE = 'archetype/src/main/resources/archetype-resources/src/test/java/'
+
+
+def resources(root):
+    """Java files that are not tests of the repository: inputs of a parser under src/test/resources (one broken on
+    purpose) and the templates of a Maven archetype (archetype-resources, not Java until filled in); a test file."""
+    f = Fixture(os.path.join(root, 'resources'))
+    f.commit('base', '2026-02-01T00:00:00Z', {
+        FOO: java('FooTest', K), 'src/test/resources/inputs/Broken.java': 'class Broken { void m( { }\n',
+        ARCHETYPE + 'AppTest.java': 'package ${package};\n\nimport org.junit.jupiter.api.Test;\n\nclass AppTest {\n'
+                                    '    @Test void app() { assertTrue(${value}); }\n}\n'})
+    f.commit('new', '2026-04-01T00:00:00Z', {
+        FOO: java('FooTest', K, A), 'core/src/test/resources/inputs/InputTest.java': java('InputTest', C),
+        ARCHETYPE + 'NewTest.java': java('NewTest', D)})
+    return f
+
+
 def early(root):
     """The pinned commit is before T (FooTest{a, b} on 02-01); the repository goes on after T."""
     f = Fixture(os.path.join(root, 'early'))
@@ -175,11 +210,32 @@ def after(root, name, first_author_date=None):
     return f
 
 
-def fetch(*args, **kwargs):
-    """wg.fetch; run_process reaps its processes with os.wait4, which subprocess then reports as still running."""
-    with warnings.catch_warnings():
+def fetch(*args, pauses=None, **kwargs):
+    """wg.fetch without the pauses between its attempts (appended to `pauses` when given); run_process reaps its
+    processes with os.wait4, which subprocess then reports as still running."""
+    pauses = [] if pauses is None else pauses
+    with warnings.catch_warnings(), mock.patch.object(wg, '_pause', side_effect=pauses.append):
         warnings.filterwarnings('ignore', r'subprocess \d+ is still running', ResourceWarning)
         return wg.fetch(*args, **kwargs)
+
+
+def failing_once(test, kind, then=None):
+    """generate.run_process where the first command with an argument starting with `test` fails (kind 'exit') or times
+    out (kind 'timeout') without running; `then(command)` called at that moment."""
+    original, failed = wg.generate.run_process, []
+
+    def run(command, log_path, *args, **kwargs):
+        if not failed and any(a.startswith(test) for a in command):
+            failed.append(command)
+            if then:
+                then(command)
+            with open(log_path, 'a') as f:
+                f.write('$ %s\nfatal: unable to access the remote: Connection reset by peer\n' % ' '.join(command))
+            return {'exit': -9 if kind == 'timeout' else 128, 'timeout': kind == 'timeout', 'wall_s': 1.0,
+                    'cpu_s': 0.0, 'max_rss_mb': 0}
+        return original(command, log_path, *args, **kwargs)
+
+    return mock.patch.object(wg.generate, 'run_process', side_effect=run)
 
 
 def short(targets):
@@ -190,10 +246,10 @@ class MineTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.root = tempfile.mkdtemp()
-        cls.log = os.path.join(cls.root, 'fetch.log')
         cls.fixtures, cls.clones, cls.mined, cls.logs = {}, {}, {}, {}
         for fixture, head in ((history(cls.root), 'move'), (copies(cls.root), 'copies'), (clock(cls.root), 'merge'),
                               (moved(cls.root), 'moved'), (merged(cls.root), 'tip'), (early(cls.root), 'pinned'),
+                              (reformatted(cls.root), 'edit'), (resources(cls.root), 'new'),
                               (after(cls.root, 'after'), 'second'),
                               (after(cls.root, 'imported', first_author_date='2026-02-15T00:00:00Z'), 'second')):
             name = os.path.basename(fixture.path)
@@ -275,6 +331,13 @@ class MineTest(unittest.TestCase):
         self.assertEqual(('m', 2, (1,), (1,)), (moved.name, moved.oracles, moved.duplicate_oracles, moved.seen_oracles))
         self.assertTrue(0 < moved.old_lines < moved.end_line - moved.start_line + 1, moved.old_lines)
 
+    def test_a_test_reformatted_after_the_cutoff_keeps_its_old_lines(self):
+        # reindented and respaced after T, then renamed and edited: its unchanged lines come from the commit before T
+        # (git blame -w), not from the reformatting
+        (r2,) = self.mined['reformatted'].targets
+        self.assertEqual(('r2', 2), (r2.name, r2.oracles))
+        self.assertTrue(0 < r2.old_lines < r2.end_line - r2.start_line + 1, r2.old_lines)
+
     def test_copied_prefix_and_oracle_is_a_duplicate(self):
         measures = self.measures('copies')
         # f: the first oracle of a (prefix and assertion), then a new one; h: only the copied oracle
@@ -330,6 +393,12 @@ class MineTest(unittest.TestCase):
         self.assertNotIn('m', self.targets('history'))
         self.assertEqual(3, self.mined['history'].test_files)
 
+    def test_resources_and_archetype_templates_are_not_test_files(self):
+        mined = self.mined['resources']
+        self.assertEqual({('FooTest', 'a')}, short(mined.targets))
+        self.assertEqual((1, 0, 0, []), (mined.test_files, mined.parse_errors, mined.base_parse_errors,
+                                         mined.base_parse_error_files))
+
     def test_generated_star_files_ignored(self):
         self.assertNotIn('z', self.targets('history'))
 
@@ -352,8 +421,48 @@ class MineTest(unittest.TestCase):
                                            deepened('imported'), deepened('early')))
 
     def test_unknown_commit_is_not_fetched(self):
-        dest = os.path.join(self.root, 'unknown')
-        self.assertFalse(fetch('x/y', '0' * 40, dest, self.log, url=self.fixtures['history'].url))
+        # both fetches fail: a network failure or a commit the server does not have; three attempts, a new folder each
+        dest, log, pauses = os.path.join(self.root, 'unknown'), os.path.join(self.root, 'unknown.log'), []
+        self.assertFalse(fetch('x/y', '0' * 40, dest, log, url=self.fixtures['history'].url, pauses=pauses))
+        self.assertEqual([30, 120], pauses)
+        with open(log) as f:
+            lines = f.read().splitlines()
+        self.assertEqual(3, lines.count('$ git init -q'))
+        self.assertEqual(3, sum('the --shallow-since fetch and the --depth=1 fetch of %s failed' % ('0' * 40) in line
+                                for line in lines))
+        self.assertEqual('not fetched: a git command on the network failed in each of the 3 attempts', lines[-1])
+
+    def test_a_network_failure_is_retried_in_a_new_folder(self):
+        fixture, commit = self.fixtures['history'], self.fixtures['history'].commits['move']
+        dest, log, pauses = os.path.join(self.root, 'retried'), os.path.join(self.root, 'retried.log'), []
+        marker = os.path.join(dest, 'left-by-the-first-attempt')
+
+        def leave_a_file(command):
+            open(marker, 'w').close()
+
+        with failing_once('--deepen=', 'timeout', leave_a_file):
+            self.assertTrue(fetch('x/y', commit, dest, log, url=fixture.url, pauses=pauses))
+        self.assertEqual([30], pauses)
+        self.assertFalse(os.path.exists(marker))
+        with open(log) as f:
+            text = f.read()
+        self.assertEqual(2, text.splitlines().count('$ git init -q'))
+        self.assertIn('attempt 1 failed: git fetch --no-tags --deepen=1 origin %s timed out' % commit, text)
+        self.assertIn('Connection reset by peer', text)  # the output of every attempt kept
+        self.assertEqual(self.mined['history'], wg.mine(dest, commit))
+
+    def test_a_failed_shallow_fetch_of_a_commit_after_the_cutoff_is_retried(self):
+        # the --depth=1 fallback fetches the commit: dated after T, the first fetch did not fail for a commit before T
+        fixture, commit = self.fixtures['history'], self.fixtures['history'].commits['move']
+        dest, log, pauses = os.path.join(self.root, 'shallow'), os.path.join(self.root, 'shallow.log'), []
+        with failing_once('--shallow-since=', 'exit'):
+            self.assertTrue(fetch('x/y', commit, dest, log, url=fixture.url, pauses=pauses))
+        self.assertEqual([30], pauses)
+        with open(log) as f:
+            text = f.read()
+        self.assertIn('attempt 1 failed: the --shallow-since fetch failed although %s alone is dated '
+                      '2026-04-01T00:00:00+00:00, after the cutoff' % commit, text)
+        self.assertEqual(self.mined['history'], wg.mine(dest, commit))
 
     def test_the_whole_history_when_deepening_is_not_enough(self):
         # the merged fixture needs five rounds; one allowed: the whole history is fetched
@@ -377,9 +486,11 @@ class MineTest(unittest.TestCase):
 
         dest = os.path.join(self.root, 'still-cut')
         log = os.path.join(self.root, 'still-cut.log')
+        pauses = []
         with mock.patch.object(wg, 'DEEPEN_LIMIT', 0), \
                 mock.patch.object(wg.generate, 'run_process', side_effect=no_unshallow):
-            self.assertFalse(fetch('x/y', fixture.commits['merge'], dest, log, url=fixture.url))
+            self.assertFalse(fetch('x/y', fixture.commits['merge'], dest, log, url=fixture.url, pauses=pauses))
+        self.assertEqual([], pauses)  # not a network failure: not tried again
         with open(log) as f:
             self.assertIn('history cut after the cutoff at ', f.read().splitlines()[-1])
         commit = self.fixtures['history'].commits['move']

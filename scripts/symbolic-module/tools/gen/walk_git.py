@@ -5,24 +5,28 @@ Tests: ../../.venv/bin/python -m unittest tools/gen/test_walk_git.py
 
 The history is fetched from T on, deepened until every commit whose parents were not fetched is dated before T: the
 state at T (the base commit) is known, and git blame never gives a line written before T to a commit after it. A
-pinned commit dated before T is fetched alone and is its own base (no target).
-A test file is a `*.java` file under a `src/test/` folder, the classes the Java module generates (`XSTARSplitTest`, ...)
-left out. A test method at the commit is new when its (class, name) and its body (local names aside) are both absent
-from the test methods at the base; every new method with an oracle is returned, nothing else is filtered. Recorded for
-each: its lines from before T (by `git blame -M -C -C`, moves and copies followed: a line whose commit has an author or
-committer date before T), its oracles whose test prefix and assertion (local names aside) are those of an oracle at the
-base (copies), its oracles whose assertion alone appears at the base, and its largest similarity to a test method at
-the base. The default filter of the walk (every line after T, no copied oracle) is applied by the caller.
+pinned commit dated before T is fetched alone and is its own base (no target). A git command on the network that fails
+or times out starts the fetch again in a new folder, after a pause (3 attempts).
+A test file is a `*.java` file under a `src/test/` folder; left out: the classes the Java module generates
+(`XSTARSplitTest`, ...) and the files under `src/test/resources/` or `archetype-resources/` (inputs of parsers and
+processors, templates of archetypes: often not Java on purpose). A test method at the commit is new when its (class,
+name) and its body (local names aside) are both absent from the test methods at the base; every new method with an
+oracle is returned, nothing else is filtered. Recorded for each: its lines from before T (by `git blame -w -M -C -C`,
+whitespace changes ignored, moves and copies followed: a line whose commit has an author or committer date before T),
+its oracles whose test prefix and assertion (local names aside) are those of an oracle at the base (copies), its
+oracles whose assertion alone appears at the base, and its largest similarity to a test method at the base. The
+default filter of the walk (every line after T, no copied oracle) is applied by the caller.
 """
 import bisect
 import collections
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 import tree_sitter_java
 from tree_sitter import Language, Parser
@@ -34,6 +38,7 @@ import walk_java  # noqa: E402
 CUTOFF = '2026-03-02T00:00:00Z'
 CUTOFF_EPOCH = int(datetime.fromisoformat(CUTOFF.replace('Z', '+00:00')).timestamp())
 FETCH_SECONDS = 1200
+FETCH_DELAYS = (30, 120)  # seconds before the second and the third attempt of a fetch
 DEEPEN_LIMIT = 10  # rounds of deepening (1, 2, 4, ... generations) before the whole history is fetched
 SLOW_SECONDS = 600  # a repository whose mining takes longer is logged
 
@@ -41,6 +46,7 @@ SLOW_SECONDS = 600  # a repository whose mining takes longer is logged
 _GENERATED = re.compile(r'STAR(SplitTest|NormalizedTest|SplitTestPrefix)\.java$')
 _SHA = re.compile(rb'[0-9a-f]{40}|[0-9a-f]{64}')
 _PARSER = Parser(Language(tree_sitter_java.language()))
+_pause = time.sleep  # between the attempts of a fetch (tests replace it)
 
 
 @dataclass(frozen=True)
@@ -140,11 +146,39 @@ def _cut_after_cutoff(path):
     return [sha for sha in shallow if sha not in before]
 
 
+class _NetworkFailure(Exception):
+    """A git command on the network failed or timed out: the fetch starts again."""
+
+
+def _note(log_path, line):
+    with open(log_path, 'a') as f:
+        f.write(line + '\n')
+
+
 def fetch(name, commit, path, log_path, url=None):
     """The history of `commit` since T into the new folder `path`, deepened until every shallow commit is dated before
     T (a commit before T: that commit alone); `commit` checked out. True when HEAD is `commit` and the state at T is
-    complete. Output in `log_path`, with a last line saying why when the history stays cut after T."""
+    complete. When a git command on the network fails or times out, the whole fetch starts again in a new `path` after
+    a pause (FETCH_DELAYS; 3 attempts). The output of every attempt in `log_path`, with a line saying why an attempt
+    failed and, when False, a last line saying why."""
     url = url or 'https://github.com/%s.git' % name
+    attempts = len(FETCH_DELAYS) + 1
+    for attempt in range(1, attempts + 1):
+        if attempt > 1:
+            _pause(FETCH_DELAYS[attempt - 2])
+            shutil.rmtree(path)
+        _note(log_path, 'fetch attempt %d of %d' % (attempt, attempts))
+        try:
+            return _fetch(url, commit, path, log_path)
+        except _NetworkFailure as e:
+            _note(log_path, 'attempt %d failed: %s%s' % (
+                attempt, e, '; next attempt in %d s' % FETCH_DELAYS[attempt - 1] if attempt < attempts else ''))
+    _note(log_path, 'not fetched: a git command on the network failed in each of the %d attempts' % attempts)
+    return False
+
+
+def _fetch(url, commit, path, log_path):
+    """One attempt of `fetch`; raises _NetworkFailure."""
     env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
     os.makedirs(path)
 
@@ -152,17 +186,31 @@ def fetch(name, commit, path, log_path, url=None):
         result = generate.run_process(['git', *args], log_path, path, FETCH_SECONDS, env=env)
         return result['exit'] == 0 and not result['timeout']
 
-    if not (run('init', '-q') and run('remote', 'add', 'origin', url)):
+    def network(*args):
+        result = generate.run_process(['git', *args], log_path, path, FETCH_SECONDS, env=env)
+        if result['timeout']:
+            raise _NetworkFailure('git %s timed out after %d s' % (' '.join(args), FETCH_SECONDS))
+        if result['exit'] != 0:
+            raise _NetworkFailure('git %s failed (exit %d)' % (' '.join(args), result['exit']))
+
+    if not run('init', '-q'):
+        _note(log_path, 'not fetched: git init failed')
+        return False
+    if not run('remote', 'add', 'origin', url):
+        _note(log_path, 'not fetched: git remote add failed')
         return False
     # The date with its time and zone: git reads a bare date at the current time of day.
     if not run('fetch', '--no-tags', '--shallow-since=' + CUTOFF, 'origin', commit):
         # A commit before T: git selects no commit ("no commits selected for shallow requests"); the commit alone is
-        # the state at T. Any other failure: the commit alone is not before T, or cannot be fetched.
-        if not (run('fetch', '--no-tags', '--depth=1', 'origin', commit)
-                and _timestamps(_git(path, 'rev-list', '--no-walk', '--timestamp', commit))[0][0] < CUTOFF_EPOCH):
-            return False
-        with open(log_path, 'a') as f:
-            f.write('commit dated before the cutoff: fetched alone, its own base\n')
+        # the state at T. Otherwise the first fetch failed on the network, or the commit cannot be fetched.
+        if not run('fetch', '--no-tags', '--depth=1', 'origin', commit):
+            raise _NetworkFailure('the --shallow-since fetch and the --depth=1 fetch of %s failed (the network, or a '
+                                  'commit the server does not have)' % commit)
+        stamp = _timestamps(_git(path, 'rev-list', '--no-walk', '--timestamp', commit))[0][0]
+        if stamp >= CUTOFF_EPOCH:
+            raise _NetworkFailure('the --shallow-since fetch failed although %s alone is dated %s, after the cutoff' % (
+                commit, datetime.fromtimestamp(stamp, timezone.utc).isoformat()))
+        _note(log_path, 'commit dated before the cutoff: fetched alone, its own base')
     # Deepened while a shallow commit is not known to be before T: one generation (the parents of the first commits
     # after T), then 2, 4, ... more (git cuts the history at a merge after T of a branch from before T, the commits
     # after T below it hidden); then the whole history. Never on a complete history (one that starts after T):
@@ -170,26 +218,26 @@ def fetch(name, commit, path, log_path, url=None):
     def deepen(how):
         dropped = _drop_unsent_shallow(path)
         if dropped:
-            with open(log_path, 'a') as f:
-                f.write('dropped from the shallow list (listed, not sent): %s\n' % ' '.join(dropped))
-        return run('fetch', '--no-tags', how, 'origin', commit)
+            _note(log_path, 'dropped from the shallow list (listed, not sent): %s' % ' '.join(dropped))
+        network('fetch', '--no-tags', how, 'origin', commit)
 
     rounds = 0
     while rounds < DEEPEN_LIMIT and _cut_after_cutoff(path):
-        if not deepen('--deepen=%d' % (1 << rounds)):
-            return False
+        deepen('--deepen=%d' % (1 << rounds))
         rounds += 1
-    if _cut_after_cutoff(path) and not deepen('--unshallow'):
-        return False
+    if _cut_after_cutoff(path):
+        deepen('--unshallow')
     if not run('checkout', '-q', '--detach', commit):
+        _note(log_path, 'not fetched: git checkout of %s failed' % commit)
         return False
-    if _git(path, 'rev-parse', 'HEAD').decode().strip() != commit:
+    head = _git(path, 'rev-parse', 'HEAD').decode().strip()
+    if head != commit:
+        _note(log_path, 'not fetched: HEAD is %s, not %s' % (head, commit))
         return False
     late = _cut_after_cutoff(path)
     if late:
-        with open(log_path, 'a') as f:
-            f.write('history cut after the cutoff at %s (still shallow after %d deepenings and --unshallow)\n'
-                    % (' '.join(late), rounds))
+        _note(log_path, 'history cut after the cutoff at %s (still shallow after %d deepenings and --unshallow)'
+              % (' '.join(late), rounds))
         return False
     return True
 
@@ -206,6 +254,13 @@ def base_commit(path, commit):
     return None
 
 
+def _is_test_file(name):
+    """A `*.java` file under `src/test/`, not under `src/test/resources/` nor `archetype-resources/`, not generated."""
+    name = '/' + name
+    return name.endswith('.java') and '/src/test/' in name and '/src/test/resources/' not in name \
+        and '/archetype-resources/' not in name and not _GENERATED.search(name)
+
+
 def _test_files(path, rev):
     """(path, blob) of the test files at `rev`, sorted by path."""
     files = []
@@ -215,8 +270,7 @@ def _test_files(path, rev):
         meta, name = entry.split(b'\t', 1)
         mode, kind, blob = meta.decode().split(' ')
         name = os.fsdecode(name)
-        if kind == 'blob' and mode in ('100644', '100755') and name.endswith('.java') \
-                and '/src/test/' in '/' + name and not _GENERATED.search(name):
+        if kind == 'blob' and mode in ('100644', '100755') and _is_test_file(name):
             files.append((name, blob))
     return sorted(files)
 
@@ -238,11 +292,12 @@ def _contents(path, blobs):
 
 
 def _line_dates(path, commit, file):
-    """Line number -> (author timestamp, committer timestamp) of the commit each line of `file` comes from. Lines moved
-    or copied inside the file or from other files of the same commit (also into a file it creates) keep their origin
-    (-M -C -C): a test moved to another file and edited keeps the dates of its unchanged lines."""
+    """Line number -> (author timestamp, committer timestamp) of the commit each line of `file` comes from. Changes of
+    whitespace only are not changes (-w): a test reindented or respaced after T keeps the dates of its lines. Lines
+    moved or copied inside the file or from other files of the same commit (also into a file it creates) keep their
+    origin (-M -C -C): a test moved to another file and edited keeps the dates of its unchanged lines."""
     dates, lines, current = {}, {}, None
-    for row in _git(path, 'blame', '--porcelain', '-M', '-C', '-C', commit, '--', file).split(b'\n'):
+    for row in _git(path, 'blame', '--porcelain', '-w', '-M', '-C', '-C', commit, '--', file).split(b'\n'):
         if not row or row.startswith(b'\t'):
             continue
         key, _, value = row.partition(b' ')
