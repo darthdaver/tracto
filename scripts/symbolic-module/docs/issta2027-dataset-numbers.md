@@ -29,8 +29,9 @@ Started on 2026-11-27. The leakage cutoff is written **T = 2026-03-02** througho
 - **SEART GitHub Search** (https://seart-ghs.si.usi.ch/), export of **2026-11-26** (made by the author):
   `resources/seart-github-repos-updated.csv`, **5,095 repositories**.
 - Criteria of the query: main language Java; at least 100 commits (observed minimum 103), at least 10 contributors, at
-  least 10 stars, at least 50 issues; last commit after the cutoff (observed: from 2026-03-15 to 2026-11-05; the exact
-  date range of the query: **(to fill, from the author)**).
+  least 10 stars, at least 50 issues; **last commit on or after 2026-03-15**, two weeks after the cutoff, so that the
+  projects were still active after it (observed: from 2026-03-15 to 2026-11-05). A repository whose last commit falls
+  between the cutoff and 2026-03-15 would have at most two weeks of new tests.
 - Each repository is pinned to the last commit SEART recorded (`lastCommitSHA`): every result is reproducible at that
   commit.
 - Only this export is used. An earlier list (4,517 repositories, collected in 2025) is not used: its activity window
@@ -98,7 +99,12 @@ vert-x3 22, googleapis 20); 28 archived repositories.
     ours, one project out of 34 gave 16% of the oracles).
 - **Validation set: 5 projects per group (30)**, chosen in the same way, for early stopping.
 - **Fine-tuning set: all the other Maven repositories**, generated in a seeded random order balanced by size, within
-  a time limit.
+  a time limit. **Every test of a fine-tuning repository is used for training**, written before or after the cutoff:
+  the cutoff matters only for the targets of the experiments.
+- The experiment projects are excluded entirely from the fine-tuning, their old tests included: training on a
+  project's own tests would teach the model its helpers and style and inflate the results on its new tests. Their
+  old tests still appear at inference, as context (the other tests of the class), as for any developer. The
+  validation projects are excluded from the fine-tuning too; all their tests serve the early stopping.
 - Results reported per oracle and per project; the overall figure weights the two JUnit groups by their real share in
   the list (the 50/50 design over-represents JUnit 4 in tests written after T).
 
@@ -219,6 +225,14 @@ which has no measurable definition; edited copies of files, which exact fingerpr
   size), with a time limit of about 7 days for the fine-tuning part.
 - Results **(to fill)**: repositories done, skipped, failed, timeout (by reason); datapoints and oracles per set;
   size of the datasets; time.
+
+### Third-party content in the datasets
+
+The contextual information of a datapoint includes code and documentation that is not of the repository: the javadoc
+of the JDK (GPLv2 with the Classpath Exception) and of JUnit (EPL), and the method bodies and javadoc of the project's
+dependencies. Decided by the author on 2026-11-30: the generation records, for every repository, the coordinates of
+its dependencies and the licences their POM files declare (`<run>/dependencies/<id>.tsv`), so that what is published
+can be decided with the facts at hand. **(to fill: artifacts, share with a declared licence, licences found)**
 
 ## 9. Reproducibility
 

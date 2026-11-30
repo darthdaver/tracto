@@ -3,7 +3,8 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make `tools/gen/generate.py run` ready for the large run of the ISSTA 2027 datasets: Java-file fingerprints,
-zstd outputs, a retry pass of the timeouts with doubled limits, a manifest, and the order of the repositories.
+zstd outputs, a retry pass of the timeouts with doubled limits, a manifest, the order of the repositories, and the
+dependencies with their declared licences.
 
 **Architecture:** Small functions added to `generate.py` (stdlib only, as now) and called from `Runner.generate` /
 `Runner.process`; a separate `tools/gen/run_order.py` turns the split into the `--repos` file. The datasets the module
@@ -25,8 +26,8 @@ writes do not change: after decompression they are byte-identical to an uncompre
 - Tests: `cd scripts/symbolic-module && python3 -m unittest tools/gen/test_generate.py tools/gen/test_run_order.py`.
 - The rules of section 0 of `docs/mac-generation.md`: byte-identical outputs for the same inputs, nothing lost
   silently, no module change.
-- Open, to ask the author before the large run: record the coordinates of each repository's dependencies in the
-  manifest (the licences of third-party content in the contextual information).
+- Decided by the author on 2026-11-30: record the coordinates and the declared licences of each repository's
+  dependencies (third-party content in the contextual information), Task 7.
 
 ## Review Focus
 
@@ -157,6 +158,26 @@ class CompressionTest(TempDirTest):
   small, one medium, one large, each group in its own seeded order); `test_same_input_same_bytes`.
 - [ ] **Step 2–4:** fail, implement (experiment and validation sorted by numeric id), pass.
 - [ ] **Step 5: Commit**, message `[SYMBOLIC MODULE] The order of the repositories of the large run`.
+
+### Task 7: Dependencies and their licences
+
+**Files:**
+- Modify: `tools/gen/generate.py` (after the dependency resolution in `Runner.generate`)
+- Test: `tools/gen/test_generate.py` (new class `DependencyLicencesTest`)
+
+**Interfaces:**
+- Consumes: `<clone>/processed_libs/dependencies.json` (`artifacts`: `groupId`, `artifactId`, `version`,
+  `classifier`, `provided`), the POM files of the local Maven repository (`~/.m2/repository/<g as path>/<a>/<v>/<a>-<v>.pom`).
+- Produces: `dependency_licences(report: dict, m2: str) -> list[dict]` — one row per artifact: `groupId, artifactId,
+  version, classifier, provided, licences` (the `<licenses><license><name>` of the artifact's POM, else of its
+  nearest `<parent>` POM that declares one, up to 10 levels; names joined by `;`, sorted; empty when none is found),
+  `licenceSource` (`pom`, `parent <g>:<a>:<v>`, `not found`); `Runner.generate` writes `<run>/dependencies/<id>.tsv`
+  (rows sorted by coordinates) and puts the counts (`artifacts`, `with licence`, `not found`) in the status.
+
+- [ ] **Step 1: Write the failing tests** — `test_licence_of_the_pom`, `test_licence_inherited_from_the_parent`
+  (two levels), `test_no_licence_found`, `test_missing_pom_is_not_found_not_an_error`, `test_rows_sorted`.
+- [ ] **Step 2–4:** fail, implement (`xml.etree`, namespaces stripped), pass.
+- [ ] **Step 5: Commit**, message `[SYMBOLIC MODULE] Runner: the dependencies of each repository and their declared licences`.
 
 ### Task 6: End-to-end check against phase C
 
