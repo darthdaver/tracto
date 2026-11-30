@@ -607,6 +607,7 @@ class Job:
         self.process = None
         self.started = None
         self.memory_kill = False
+        self.finishing = False  # compressing: the memory watcher spares it
 
     def cancelled(self):
         """The run is stopping or the job was stopped for memory: no new process."""
@@ -673,14 +674,23 @@ class Runner:
             raise Stopped()
         return outcome, read_text(log_path, 'replace')
 
+    def base_result(self, repo):
+        return {'id': repo['id'], 'name': repo['name'], 'commit': repo['commit'], 'codeLines': repo.get('codeLines'),
+                'jar': self.jar, 'xmx': self.args.xmx}
+
+    def retry_record(self, previous):
+        """The retry pass of the timeouts keeps the status it replaces (None otherwise)."""
+        if self.args.retry_timeouts and previous is not None:
+            return {'previous': previous, 'limits': list(self.limits())}
+        return None
+
     def process(self, job):
         """One attempt at a repository: its status, or None when it keeps none (stopped). An unexpected exception fails
         the repository (the traceback in logs/<id>/runner-error.log): one repository never stops the run."""
         repo = job.repo
         path = os.path.join(self.work, repo['id'])
         start = time.time()
-        result = {'id': repo['id'], 'name': repo['name'], 'commit': repo['commit'], 'codeLines': repo.get('codeLines'),
-                  'jar': self.jar, 'xmx': self.args.xmx}
+        result = self.base_result(repo)
         try:
             return self.attempt(job, path, start, result)
         except Stopped:
@@ -721,14 +731,21 @@ class Runner:
         previous = self.status(repo_id)
         remove_outputs(self.output, repo_id)
         remove_quietly(os.path.join(self.run_dir, 'dependencies', f'{repo_id}.tsv'))
-        if self.args.retry_timeouts and previous is not None:
-            result['retry'] = {'previous': previous, 'limits': list(self.limits())}
+        retry = self.retry_record(previous)
+        if retry is not None:
+            result['retry'] = retry
         result.update(self.generate(job, path, result))  # Stopped: no status (process)
         if result['status'] == 'done':
+            with self.lock:  # the memory watcher stops a job under the lock
+                if job.memory_kill:
+                    raise Stopped()
+                job.finishing = True
             try:
                 result['compression'] = compress_outputs(self.output, repo_id, os.path.join(self.logs, repo_id, 'compression.log'), job)
             except CompressionError as e:
                 result.update({'status': 'failed', 'reason': f'compression {e}'})
+            finally:
+                job.finishing = False
         result['seconds'] = round(time.time() - start, 1)
         if result['status'] in FINAL and not self.args.keep_repos:
             shutil.rmtree(path, ignore_errors=True)
@@ -834,7 +851,7 @@ class Runner:
         if used is None or 100.0 * used / self.limit < PRESSURE_PCT:
             return False
         with self.lock:
-            candidates = [j for j in self.running.values() if not j.memory_kill and j.process is not None]
+            candidates = [j for j in self.running.values() if not j.memory_kill and not j.finishing and j.process is not None]
             if candidates:
                 youngest = max(candidates, key=lambda j: j.started)
                 youngest.memory_kill = True
@@ -891,13 +908,15 @@ class Runner:
                     self.memory_kills[job.repo['id']] += 1
                     if self.memory_kills[job.repo['id']] >= MEMORY_KILLS_BEFORE_FAILURE:
                         try:
-                            self.write_status(job.repo['id'], {'id': job.repo['id'], 'name': job.repo['name'],
-                                                               'commit': job.repo['commit'], 'status': 'failed',
-                                                               'reason': 'memory pressure'})
+                            status = dict(self.base_result(job.repo), status='failed', reason='memory pressure')
+                            retry = self.retry_record(self.status(job.repo['id']))
+                            if retry is not None:
+                                status['retry'] = retry
+                            self.write_status(job.repo['id'], status)
                         except Exception as e:
                             log(f'{job.repo["id"]}: no status written ({type(e).__name__}: {e}): it runs again at the next start')
                     else:
-                        queue.append(job.repo)
+                        queue.appendleft(job.repo)  # its place in the order of the run
                 elif result is not None:
                     log(f'{result["id"]}: {result["status"]}{" (" + result["reason"] + ")" if result.get("reason") else ""}, '
                         f'{result.get("datapoints") or 0} datapoints, {result["seconds"]:.0f} s')

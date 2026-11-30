@@ -574,10 +574,64 @@ class RunnerTest(TempDirTest):
         FakeRunner.outcomes = {'1': memory_killed, '2': memory_killed}
         runner = FakeRunner(args(self.dir, jobs=1))
         runner.run(REPOS[:2])
-        # '1' is stopped twice: failed; '2' once, then done
-        self.assertEqual(['1', '2', '1', '2'], attempts)
+        # '1' is stopped twice: failed; '2' once, then done (a stopped one goes back to the front of the queue)
+        self.assertEqual(['1', '1', '2', '2'], attempts)
         self.assertEqual(('failed', 'memory pressure'), (self.status('1')['status'], self.status('1')['reason']))
         self.assertEqual('done', self.status('2')['status'])
+
+    def test_a_repository_stopped_for_memory_goes_back_to_the_front_of_the_queue(self):
+        # The order of the run (tools/gen/run_order.py) decides what is done when the run is stopped
+        attempts = []
+
+        def stopped_once(job):
+            attempts.append(job.repo['id'])
+            if attempts.count(job.repo['id']) == 1 and job.repo['id'] == '1':
+                job.memory_kill = True
+                raise g.Stopped()
+            return {'status': 'done', 'reason': None}
+        FakeRunner.outcomes = {r['id']: stopped_once for r in REPOS[:3]}
+        FakeRunner(args(self.dir, jobs=1)).run(REPOS[:3])
+        self.assertEqual(['1', '1', '2', '3'], attempts)
+        self.assertEqual(['done'] * 3, [self.status(r['id'])['status'] for r in REPOS[:3]])
+
+    def test_the_memory_pressure_failure_of_a_retry_keeps_the_previous_status(self):
+        previous = {'id': '1', 'status': 'timeout', 'reason': 'tokens', 'seconds': 43200.0}
+
+        def memory_killed(job):
+            job.memory_kill = True
+            raise g.Stopped()
+        FakeRunner.outcomes = {'1': memory_killed}
+        runner = FakeRunner(args(self.dir, retry_timeouts=True, jobs=1))
+        g.write_json(os.path.join(self.dir, 'status', '1.json'), previous)
+        runner.run(REPOS[:1])
+        status = self.status('1')
+        self.assertEqual(('failed', 'memory pressure'), (status['status'], status['reason']))
+        self.assertEqual({'previous': previous, 'limits': [120, 120]}, status['retry'])
+        self.assertEqual(('o/r1', 'c1', 1), (status['name'], status['commit'], status['codeLines']))
+
+    def test_finishing_while_compressing(self):
+        seen = []
+
+        def compress(output, repo_id, log_path, job=None):
+            seen.append(job.finishing)
+            return {'files': 0, 'bytes': 0, 'compressedBytes': 0}
+        FakeRunner.outcomes = {}
+        runner = FakeRunner(args(self.dir))
+        job = g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner)
+        with mock.patch.object(g, 'compress_outputs', compress):
+            self.assertEqual('done', runner.process(job)['status'])
+        self.assertEqual([True], seen)
+        self.assertFalse(job.finishing)
+
+    def test_a_job_stopped_for_memory_before_compressing_is_not_compressed(self):
+        def killed_at_the_end(job):
+            job.memory_kill = True  # the watcher, between the end of the tokens stage and the compression
+            return {'status': 'done', 'reason': None}
+        FakeRunner.outcomes = {'1': killed_at_the_end}
+        runner = FakeRunner(args(self.dir))
+        with mock.patch.object(g, 'compress_outputs', side_effect=AssertionError('compressed')):
+            self.assertIsNone(runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner)))
+        self.assertIsNone(self.status('1'))
 
     def test_no_repository_starts_when_the_disk_is_full(self):
         FakeRunner.outcomes = {}
@@ -606,6 +660,16 @@ class RunnerTest(TempDirTest):
             self.assertFalse(runner.check_memory())
             self.assertFalse(runner.admits(0))  # 89% is over the admission threshold
         self.assertEqual([102], killed)
+
+    def test_memory_pressure_spares_a_job_that_is_compressing(self):
+        # Stopping it frees nothing (zstd) and throws its finished stages away
+        runner, memory = self.watched(91)
+        runner.running['young'].finishing = True
+        killed = []
+        with memory, mock.patch.object(g, 'kill_group', killed.append):
+            self.assertTrue(runner.check_memory())
+        self.assertEqual([101], killed)
+        self.assertEqual([True, False], [runner.running[i].memory_kill for i in ('old', 'young')])
 
     def test_a_memory_measurement_that_fails_stops_nothing_and_admits_nothing(self):
         # On macOS the measurement runs vm_stat: if it fails once (no process can be started), the watcher goes on
