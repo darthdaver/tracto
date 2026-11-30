@@ -3,8 +3,8 @@
 
 Replaces bash/oracles-dataset.sh, bash/tokens-dataset.sh and bash/dataset-parallel.sh for the generation: the same jar,
 configuration and dependency resolution as the A/B runs (tools/ab/ab.py, dataset v4), with the scheduling a run of
-weeks needs. Requirements: Python 3.9+, git, Maven (`mvn` on the PATH), the JDK of TRACTO_JAVA_HOME (default: the
-project-local Corretto 21.0.6), the JDK sources in lib/.
+weeks needs. Requirements: Python 3.9+, git, Maven (`mvn` on the PATH), zstd (`brew install zstd`, `apt install zstd`),
+pgrep and ps, the JDK of TRACTO_JAVA_HOME (default: the project-local Corretto 21.0.6), the JDK sources in lib/.
 
 Subcommands:
   select [--info CSV] [--out CSV] [-j N]
@@ -12,28 +12,55 @@ Subcommands:
       codeLines), whether a `pom.xml` exists at the root at that commit (one request to raw.githubusercontent.com, no
       clone). Resumable (the answers are kept in <out>.jsonl; the requests that failed are asked again). Writes the
       Maven repositories (id, name, commit, codeLines), the smallest first.
-  run <run-dir> --jar JAR [--config JSON] [--repos CSV] [-j N] [--xmx 12g] [--oracles-timeout S] [--tokens-timeout S]
-      [--min-free-disk-gb G] [--retry-failed | --retry-timeouts] [--only id,...] [--limit N] [--keep-repos] [--deps-cache DIR]
-      Generates the oracles and the tokens datasets of each repository into <run-dir>/output (the layout of the bash
-      scripts: output/raw-tokens-dataset-training/<id>/...), with at most N repositories at a time. For each one:
-        1. clones the pinned commit only (no history) into <run-dir>/work/<id> and writes <run-dir>/fingerprints/<id>.tsv (path, sha256 of the code without
-           comments and whitespace, lines of every Java file; before anything writes into the clone);
+  run <run-dir> --jar JAR [--config JSON] [--repos CSV] [-j/--jobs N] [--xmx 12g] [--oracles-timeout S]
+      [--tokens-timeout S] [--min-free-disk-gb G] [--retry-failed | --retry-timeouts] [--only id,...] [--limit N]
+      [--keep-repos] [--deps-cache DIR] [--force]
+      Generates the oracles and the tokens datasets of the repositories of --repos, in its order: give it the file
+      written by tools/gen/run_order.py (the order decides what is done when the run is stopped). At most N
+      repositories at a time. At each start:
+        - it refuses to start (exit status 1) while processes name a path of <run-dir> in their command line: the
+          JVMs, zstd or Maven of an earlier start killed with `kill -9` would write into the outputs of this one; stop
+          them, or start with --force;
+        - it writes <run-dir>/manifests/<UTC time>.json: the arguments, the sha256 of the jar, configuration, list,
+          generate.py and tools/deps/resolve_maven.py, the git commit and whether the code of the run is modified
+          (src, tools/gen, tools/deps; null when git fails), the versions of the tools, the source of the list.
+      For each repository:
+        1. clones the pinned commit only (no history) into <run-dir>/work/<id> and writes
+           <run-dir>/fingerprints/<id>.tsv before anything writes into the clone: path, sha256 of the code without
+           comments and whitespace (read as UTF-8, a leading BOM dropped, CR line terminators turned into LF), lines of
+           every Java file; a symlink is recorded (sha256 `symlink`), not followed; .git and the `target` folders next
+           to a pom.xml are left out;
         2. skips it when no test file under a `src/test` folder imports JUnit (`org.junit`): nothing to generate;
         3. resolves its dependencies (tools/deps/resolve_maven.py; a failure is logged, the generation goes on without
-           them, as in the A/B runs);
+           them, as in the A/B runs) and writes <run-dir>/dependencies/<id>.tsv: their coordinates and the licences
+           their POMs declare;
         4. runs the oracles stage, then the tokens stage when it produced datapoints; each stage has a heap limit and a
-           timeout (the whole process tree is killed);
-        5. writes <run-dir>/status/<id>.json (done, skipped, failed or timeout, the reason, the time, CPU and peak
-           memory of each stage, the datapoints, the dependencies, the source of the Java version) and deletes the
-           clone.
-      Resumable: a repository with a status is not run again (`--retry-failed`: the failed ones are, not the timeouts;
-      `--retry-timeouts`: the timeouts only, once, with the oracles and tokens limits doubled);
-      its partial outputs are removed before a run. Memory: a repository starts only when the reservations of the
-      running ones (heap + 2 GiB each) leave room in the memory limit (the cgroup limit of the container; on macOS the
-      physical memory) and the memory in use (that the kernel cannot reclaim: the page cache left out; on macOS from
-      vm_stat) is under 80%; at 90% the repository started last is stopped and queued again (twice: failed).
-      Disk: no repository starts when the free disk is under the minimum; the run stops when the running ones end.
-      SIGINT/SIGTERM: the running stages are stopped, their repositories keep no status (run again at the next start).
+           timeout (the whole process tree is killed). The outputs go to <run-dir>/output (the layout of the bash
+           scripts: output/raw-tokens-dataset-training/<id>/..., and the tokens statistics directly in their folder,
+           output/statistics-tokens-dataset-training/oracles-datapoints-<id>-<n>.json);
+        5. when done, compresses every JSON output to `.json.zst` (zstd -3, checked with `zstd -t`, the JSON removed;
+           read one with `zstd -dc <file>.json.zst`); a file that fails stays uncompressed and the repository fails
+           (`compression failed`, the file in `failedPath`, the error in `error`);
+        6. writes <run-dir>/status/<id>.json, last: done, skipped, failed or timeout, the reason, the time, CPU and
+           peak memory of each stage, the datapoints, the dependencies, the source of the Java version, the manifest of
+           the start (`manifest`) and the time it ended (`finishedAt`, UTC). The outputs of a repository that is not
+           done are removed; the clone of a done or skipped one is deleted (--keep-repos keeps it).
+      An unexpected error of the runner fails its repository (`runner error <type>`, the traceback in
+      <run-dir>/logs/<id>/runner-error.log, outputs and clone removed); the run goes on.
+      Resumable: a repository with a status is not run again; the partial outputs of one without a status are removed
+      before it runs. `--retry-failed`: the failed ones run again, not the timeouts. `--retry-timeouts`: the timeouts
+      only, once, with the oracles and tokens limits doubled (the status keeps the one it replaces under `retry`).
+      Memory: a repository starts only when the reservations of the running ones (heap + 2 GiB each) leave room in the
+      memory limit (the cgroup limit of the container; on macOS the physical memory) and the memory in use (that the
+      kernel cannot reclaim: the page cache left out; on macOS from vm_stat) is under 80%; at 90% the repository
+      started last (not one compressing) is stopped and goes back to the front of the queue (stopped twice: failed,
+      `memory pressure`).
+      Disk: no repository starts when the free disk is under the minimum; the run ends when the running ones end (exit
+      status 2).
+      Drain: while the file <run-dir>/STOP exists, no repository starts; the run ends when the running ones end (exit
+      status 3). Remove it before the next start.
+      SIGINT, SIGTERM, SIGHUP: the running stages are stopped, their repositories keep no status (run again at the next
+      start; exit status 1). A run that ends with all its repositories has exit status 0.
   report <run-dir>
       Totals of a run: the repositories by status and reason, datapoints, CPU hours, peak memory, the source of the
       Java version (how often it was not detected), the size of the output. Writes <run-dir>/report.json.
@@ -1079,7 +1106,7 @@ def report(run_dir):
     return summary
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
     s = sub.add_parser('select')
@@ -1106,7 +1133,11 @@ def main():
     r.add_argument('--force', action='store_true')
     p = sub.add_parser('report')
     p.add_argument('run_dir')
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
     if args.command == 'select':
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
         select(args.info, args.out, args.jobs)

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Tests of generate.py (offline): python3 -m unittest tools/gen/test_generate.py"""
+import argparse
 import contextlib
 import csv
 import hashlib
@@ -1291,6 +1292,25 @@ class DependencyLicencesTest(TempDirTest):
         FakeRunner.outcomes = {}
         runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
         self.assertFalse(os.path.exists(stale))
+
+
+class ManualTest(unittest.TestCase):
+    """The docstring is the operator manual of the run (docs/mac-generation.md)."""
+
+    def test_every_option_of_run_is_documented(self):
+        parser = g.build_parser()
+        subcommands = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        options = [o for action in subcommands.choices['run']._actions for o in action.option_strings
+                   if o.startswith('--') and o != '--help']
+        self.assertIn('--force', options)
+        self.assertEqual([], [o for o in options if o not in g.__doc__])
+
+    def test_outputs_and_operations_are_documented(self):
+        for text in ('zstd (', '.json.zst', '<run-dir>/fingerprints/<id>.tsv', '<run-dir>/dependencies/<id>.tsv',
+                     '<run-dir>/manifests/', '<run-dir>/STOP', 'tools/gen/run_order.py', 'SIGHUP',
+                     '`--retry-failed`: the failed ones run again, not the timeouts', 'runner-error.log',
+                     'statistics-tokens-dataset-training/oracles-datapoints-<id>-<n>.json'):
+            self.assertIn(text, g.__doc__)
 
 
 class CompressedFakeRunner(FakeRunner):
