@@ -681,7 +681,9 @@ class FingerprintTest(TempDirTest):
     def test_files_sorted_target_and_git_left_out(self):
         self.write('b/B.java', 'class B {}\n')
         self.write('A.java', 'class A {}\n\n')
+        self.write('pom.xml', '<project/>')
         self.write('target/T.java', 'class T {}')
+        self.write('m/pom.xml', '<project/>')
         self.write('m/target/U.java', 'class U {}')
         self.write('.git/G.java', 'class G {}')
         self.write('notes.txt', 'x')
@@ -690,6 +692,40 @@ class FingerprintTest(TempDirTest):
         self.assertEqual(2, result[0][2])
         self.assertEqual(1, result[1][2])
         self.assertEqual(hashlib.sha256(b'classA{}').hexdigest(), result[0][1])
+
+    def test_a_target_folder_without_a_pom_is_a_java_package(self):
+        # Only Maven's build output (`target` next to a pom.xml) is left out
+        self.write('pom.xml', '<project/>')
+        self.write('src/main/java/com/acme/target/Kept.java', 'class Kept {}')
+        self.write('lib/target/AlsoKept.java', 'class AlsoKept {}')
+        self.write('target/Built.java', 'class Built {}')
+        self.assertEqual(['lib/target/AlsoKept.java', 'src/main/java/com/acme/target/Kept.java'],
+                         [r[0] for r in g.java_fingerprints(self.dir)])
+
+    def binary(self, name, data):
+        with open(os.path.join(self.dir, name), 'wb') as f:
+            f.write(data)
+
+    def test_bom_and_line_terminators_do_not_count(self):
+        # A text block keeps its line terminators, which the compiler turns into \n: CRLF, CR and LF are the same code
+        code = 'class A {\n  String t = \"\"\"\n    x\n    \"\"\"; // c\n}\n'
+        self.binary('Lf.java', code.encode())
+        self.binary('Bom.java', b'\xef\xbb\xbf' + code.encode())
+        self.binary('Crlf.java', code.replace('\n', '\r\n').encode())
+        self.binary('Cr.java', code.replace('\n', '\r').encode())
+        self.binary('BomCrlf.java', b'\xef\xbb\xbf' + code.replace('\n', '\r\n').encode())
+        rows = {r[0]: r[1:] for r in g.java_fingerprints(self.dir)}
+        self.assertEqual({rows['Lf.java']}, set(rows.values()))
+        self.assertEqual((hashlib.sha256(g.normalize_java(code).encode()).hexdigest(), 5), rows['Lf.java'])
+        self.assertNotEqual(rows['Lf.java'][0], hashlib.sha256(g.normalize_java(code.replace('\n', '\r\n')).encode()).hexdigest())
+
+    def test_a_symlink_is_recorded_not_followed(self):
+        self.write('A.java', 'class A {}')
+        os.symlink(os.path.join(self.dir, 'A.java'), os.path.join(self.dir, 'Link.java'))
+        os.symlink(os.path.join(self.dir, 'missing'), os.path.join(self.dir, 'Broken.java'))
+        rows = g.java_fingerprints(self.dir)
+        self.assertEqual([('A.java', hashlib.sha256(b'classA{}').hexdigest(), 1), ('Broken.java', 'symlink', 0),
+                          ('Link.java', 'symlink', 0)], rows)
 
     def test_invalid_utf8_is_fingerprinted(self):
         with open(os.path.join(self.dir, 'Bad.java'), 'wb') as f:
@@ -719,12 +755,14 @@ class FingerprintTest(TempDirTest):
         self.assertEqual(['A.java', 'src/B.java'], [line.split('\t')[0] for line in lines[1:]])
         self.assertEqual([], [n for n in os.listdir(os.path.join(self.dir, 'fingerprints')) if n != '7.tsv'])
 
-    def generate_with_clone(self, files, symlinks=()):
+    def generate_with_clone(self, files, symlinks=(), unreadable=()):
         def fake_clone(repo, commit, path, log_path, job=None):
             os.makedirs(path)
-            for name in files:
+            for name in files + list(unreadable):
                 with open(os.path.join(path, name), 'w') as f:
                     f.write('class X {}')
+            for name in unreadable:
+                os.chmod(os.path.join(path, name), 0)
             for name in symlinks:
                 os.symlink(os.path.join(path, 'missing-target'), os.path.join(path, name))
             return True
@@ -736,15 +774,16 @@ class FingerprintTest(TempDirTest):
             outcome = runner.generate(job, os.path.join(runner.work, '7'), result)
         return outcome, result
 
+    @unittest.skipIf(os.geteuid() == 0, 'root reads a file without read permission')
     def test_unreadable_file_is_listed_and_counted(self):
-        outcome, result = self.generate_with_clone(['A.java'], ['Broken.java'])
+        outcome, result = self.generate_with_clone(['A.java'], ['Link.java'], ['Secret.java'])
         self.assertEqual('no pom.xml', outcome['reason'])
-        self.assertEqual((2, 1), (result['javaFiles'], result['javaFilesUnreadable']))
+        self.assertEqual((3, 1, 1), (result['javaFiles'], result['javaFilesUnreadable'], result['javaFilesSymlinks']))
         with open(os.path.join(self.dir, 'fingerprints', '7.tsv')) as f:
             rows = [line.split('\t') for line in f.read().splitlines()[1:]]
-        self.assertEqual(['A.java', 'Broken.java'], [r[0] for r in rows])
-        self.assertEqual(['unreadable', '0'], rows[1][1:])
-        self.assertNotEqual('unreadable', rows[0][1])
+        self.assertEqual(['A.java', 'Link.java', 'Secret.java'], [r[0] for r in rows])
+        self.assertEqual([['symlink', '0'], ['unreadable', '0']], [r[1:] for r in rows[1:]])
+        self.assertNotIn(rows[0][1], ('unreadable', 'symlink'))
 
     def test_write_failure_fails_the_repository_and_leaves_no_temp_file(self):
         with mock.patch.object(g.os, 'replace', side_effect=OSError('No space left on device')):

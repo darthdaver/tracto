@@ -303,7 +303,7 @@ def can_admit(running, reservation, limit, used):
 
 # --------------------------------------------------------------------------------------------------------- repository
 
-UNREADABLE = 'unreadable'
+UNREADABLE, SYMLINK = 'unreadable', 'symlink'
 
 
 def normalize_java(text):
@@ -338,20 +338,34 @@ def normalize_java(text):
     return ''.join(out)
 
 
+def java_text(data):
+    """The text of a Java file: UTF-8 (invalid bytes replaced), without a leading BOM, with the line terminators \\r\\n
+    and \\r turned into \\n (as the compiler does in text blocks)."""
+    text = data.decode('utf-8', errors='replace')
+    if text.startswith('\ufeff'):
+        text = text[1:]
+    return text.replace('\r\n', '\n').replace('\r', '\n')
+
+
 def java_fingerprints(repo):
-    """(relative path, sha256 of the normalized text, lines) of every Java file of the checkout, sorted by path."""
+    """(relative path, sha256 of the normalized text, lines) of every Java file of the checkout, sorted by path. A
+    symlink is not followed (sha256 `symlink`, 0 lines); .git and Maven's build output (a `target` folder next to a
+    pom.xml: a Java package may be named `target`) are left out."""
     found = []
     for root, dirs, files in os.walk(repo):
-        dirs[:] = [d for d in dirs if d not in ('.git', 'target')]
+        dirs[:] = [d for d in dirs if d != '.git' and not (d == 'target' and 'pom.xml' in files)]
         for name in files:
             if name.endswith('.java'):
                 path = os.path.join(root, name)
                 relative = os.path.relpath(path, repo).replace(os.sep, '/')
+                if os.path.islink(path):
+                    found.append((relative, SYMLINK, 0))  # kept in the list: nothing is lost silently
+                    continue
                 try:
                     with open(path, 'rb') as f:
-                        text = f.read().decode('utf-8', errors='replace')
+                        text = java_text(f.read())
                 except OSError:
-                    found.append((relative, UNREADABLE, 0))  # kept in the list: nothing is lost silently
+                    found.append((relative, UNREADABLE, 0))
                     continue
                 digest = hashlib.sha256(normalize_java(text).encode('utf-8')).hexdigest()
                 found.append((relative, digest, len(text.splitlines())))
@@ -733,6 +747,7 @@ class Runner:
         fingerprints = java_fingerprints(path)
         result['javaFiles'] = len(fingerprints)
         result['javaFilesUnreadable'] = sum(1 for row in fingerprints if row[1] == UNREADABLE)
+        result['javaFilesSymlinks'] = sum(1 for row in fingerprints if row[1] == SYMLINK)
         try:
             write_fingerprints(os.path.join(self.run_dir, 'fingerprints', f'{repo_id}.tsv'), fingerprints)
         except OSError as e:
