@@ -296,6 +296,20 @@ class MineTest(unittest.TestCase):
         self.assertIsNone(mined.base)
         self.assertEqual({'a': (0, 1, (), ()), 'b': (0, 1, (), ()), 'c': (0, 1, (), ())}, self.measures('after'))
 
+    def test_no_blame_when_the_whole_history_is_after_the_cutoff(self):
+        # every commit authored and committed after T: no line can be older, blame is not needed (it is the slow part)
+        clone, commit = self.clones['after'], self.fixtures['after'].commits['second']
+        with mock.patch.object(wg, '_line_dates', side_effect=AssertionError('blame called')):
+            mined = wg.mine(clone, commit)
+        self.assertEqual(self.measures('after'), {t.name: (t.old_lines, t.oracles, t.duplicate_oracles,
+                                                           t.seen_oracles) for t in mined.targets})
+
+    def test_blame_when_a_commit_is_dated_before_the_cutoff(self):
+        clone, commit = self.clones['imported'], self.fixtures['imported'].commits['second']
+        with mock.patch.object(wg, '_line_dates', wraps=wg._line_dates) as blame:
+            wg.mine(clone, commit)
+        self.assertTrue(blame.called)
+
     def test_history_after_the_cutoff_keeps_the_author_dates(self):
         # the first commit authored before T (an imported project): its lines are old
         self.assertIsNone(self.mined['imported'].base)

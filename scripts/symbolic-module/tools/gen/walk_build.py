@@ -271,13 +271,16 @@ def build_and_test(repo, targets, log_path, timeout=1800):
     for jdk in jdk_order(declared):
         env = _env(jdk)
         start = _log_size(log_path)
-        build = run_process([mvn, '-B', '-ntp'] + MAVEN_LOCKS + ['clean', 'install', '-DskipTests'] + RQ2_FLAGS,
+        # -U: a dependency that a network outage left marked as missing in ~/.m2 is asked again
+        build = run_process([mvn, '-B', '-ntp', '-U'] + MAVEN_LOCKS + ['clean', 'install', '-DskipTests'] + RQ2_FLAGS,
                             log_path, repo, timeout, env=env)
         out['attempts'].append({'jdk': jdk, 'build': build, 'network': _network_failure(log_path, start)})
         if build['exit'] != 0 or build['timeout']:
             continue
         _clean_reports(repo)
-        command = ([mvn, '-B', '-ntp'] + MAVEN_LOCKS + ['test', '-Dtest=' + _test_selector(targets)] + TEST_FLAGS
+        # -fn: a module whose tests cannot even start (e.g. Quarkus tests without Docker) does not skip the later
+        # modules; the results come from the reports
+        command = ([mvn, '-B', '-ntp', '-fn'] + MAVEN_LOCKS + ['test', '-Dtest=' + _test_selector(targets)] + TEST_FLAGS
                    + RQ2_FLAGS)
         out['jdk'] = jdk
         out['test'] = run_process(command, log_path, repo, timeout, env=env)

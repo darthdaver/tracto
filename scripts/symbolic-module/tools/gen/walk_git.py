@@ -296,6 +296,14 @@ def _contents(path, blobs):
     return contents
 
 
+def _all_after_cutoff(path, commit):
+    """Whether every commit of the history of `commit` is authored and committed on or after T."""
+    for row in _git(path, 'log', '--format=%at %ct', commit).split():
+        if int(row) < CUTOFF_EPOCH:
+            return False
+    return True
+
+
 def _line_dates(path, commit, file):
     """Line number -> (author timestamp, committer timestamp) of the commit each line of `file` comes from. Changes of
     whitespace only are not changes (-w): a test reindented or respaced after T keeps the dates of its lines. Lines
@@ -408,7 +416,12 @@ def mine(path, commit):
                      if m.oracles and (m.cls, m.name) not in names and m.body not in bodies)
     fresh.sort(key=order)
 
-    dates = {file: _line_dates(path, commit, file) for file in sorted({file for file, _, _ in fresh})}
+    # Blame is the slow part (minutes on a long history): when there is no base and every commit is authored and
+    # committed after T, no line can be older, and it is not needed
+    if base is None and _all_after_cutoff(path, commit):
+        dates = {file: collections.defaultdict(lambda: (CUTOFF_EPOCH, CUTOFF_EPOCH)) for file, _, _ in fresh}
+    else:
+        dates = {file: _line_dates(path, commit, file) for file in sorted({file for file, _, _ in fresh})}
     similarity_started = time.time()
     nearest = _Nearest([('%s#%s' % (m.cls, m.name), m.tokens) for _, m in at_base])
     targets = []

@@ -220,9 +220,11 @@ class BuildTest(unittest.TestCase):
         flags = wb.RQ2_FLAGS
         # the file locks of the Maven resolver: the parallel builds write the same ~/.m2 (tools/deps)
         locks = ['-Daether.syncContext.named.factory=file-lock', '-Daether.syncContext.named.nameMapper=file-gav']
-        self.assertEqual([MVN, '-B', '-ntp'] + locks + ['clean', 'install', '-DskipTests'] + flags, calls[0][0])
-        # a failing test does not stop the later modules; argLine blanked as RQ2 does (rqs mutation Main)
-        self.assertEqual([MVN, '-B', '-ntp'] + locks + ['test', '-Dtest=c.BarTest$Inner#d,c.FooTest#a+b',
+        # -U: a dependency that a network outage left marked as missing in ~/.m2 is asked again
+        self.assertEqual([MVN, '-B', '-ntp', '-U'] + locks + ['clean', 'install', '-DskipTests'] + flags, calls[0][0])
+        # a failing test does not stop the later modules, nor does a module whose tests cannot start (-fn: a Quarkus
+        # module without Docker); argLine blanked as RQ2 does (rqs mutation Main)
+        self.assertEqual([MVN, '-B', '-ntp', '-fn'] + locks + ['test', '-Dtest=c.BarTest$Inner#d,c.FooTest#a+b',
                           '-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false',
                           '-Dmaven.test.failure.ignore=true', '-DargLine='] + flags, calls[1][0])
         for _, cwd, timeout, env in calls:
