@@ -38,6 +38,7 @@ H = '@Test void h() { int p = make(); int q = next(p); assertEquals(1, p + q); l
 # s: the assertion of a after another prefix
 S = '@Test void s() { int x = make(); assertTrue(x > 0); int y = next(x); assertEquals(1, x + y); }'
 T = '@Test void t() { assertTrue(ready()); }'
+K = '@Test void k() { assertFalse(empty()); }'
 
 
 def java(cls, *methods, extra=''):
@@ -98,9 +99,11 @@ def history(root):
 
 
 def copies(root):
-    """FooTest{a} before T; e authored before T and committed after it; f, h, s copying parts of a; a broken file."""
+    """FooTest{a} before T; k at T exactly; e authored before T and committed after it; f, h, s copying parts of a; a
+    broken file."""
     f = Fixture(os.path.join(root, 'copies'))
     f.commit('base', '2026-02-01T00:00:00Z', {FOO: java('FooTest', A)})
+    f.commit('at', '2026-03-02T00:00:00Z', {'src/test/java/p/AtTest.java': java('AtTest', K)})
     f.commit('rebased', '2026-03-06T00:00:00Z', {FOO: java('FooTest', A, E)}, author_date='2026-02-20T00:00:00Z')
     f.commit('copies', '2026-03-07T00:00:00Z', {
         FOO: java('FooTest', A, E, F, H, S),
@@ -137,6 +140,32 @@ def moved(root):
     return f
 
 
+def merged(root):
+    """A branch committed before T (BarTest{c}) merged on 04-01 above 16 commits after T on the main line (the first
+    adds b): git cuts the history at the merge, the commits below it are found one generation per deepening."""
+    f = Fixture(os.path.join(root, 'merged'))
+    f.commit('base', '2026-02-01T00:00:00Z', {FOO: java('FooTest', A), 'README.md': 'x\n'})
+    git(f.path, 'checkout', '-q', '-b', 'side')
+    f.commit('side', '2026-02-20T00:00:00Z', {BAR: java('BarTest', C)})
+    git(f.path, 'checkout', '-q', '-')
+    f.commit('b', '2026-03-03T00:00:00Z', {FOO: java('FooTest', A, B)})
+    for i in range(15):
+        f.commit('main%d' % i, '2026-03-%02dT00:00:00Z' % (4 + i), {'README.md': '%d\n' % i})
+    env = dict(GIT_ENV, GIT_AUTHOR_DATE='2026-04-01T00:00:00Z', GIT_COMMITTER_DATE='2026-04-01T00:00:00Z')
+    git(f.path, '-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', '--no-ff', '-m', 'merge', 'side', env=env)
+    f.commit('tip', '2026-04-02T00:00:00Z', {'README.md': 'tip\n'})
+    return f
+
+
+def early(root):
+    """The pinned commit is before T (FooTest{a, b} on 02-01); the repository goes on after T."""
+    f = Fixture(os.path.join(root, 'early'))
+    f.commit('first', '2026-01-15T00:00:00Z', {FOO: java('FooTest', A)})
+    f.commit('pinned', '2026-02-01T00:00:00Z', {FOO: java('FooTest', A, B)})
+    f.commit('later', '2026-03-05T00:00:00Z', {FOO: java('FooTest', A, B, C)})
+    return f
+
+
 def after(root, name, first_author_date=None):
     """A history that starts after T: FooTest{a} and BarTest{c}, then b."""
     f = Fixture(os.path.join(root, name))
@@ -164,7 +193,7 @@ class MineTest(unittest.TestCase):
         cls.log = os.path.join(cls.root, 'fetch.log')
         cls.fixtures, cls.clones, cls.mined, cls.logs = {}, {}, {}, {}
         for fixture, head in ((history(cls.root), 'move'), (copies(cls.root), 'copies'), (clock(cls.root), 'merge'),
-                              (moved(cls.root), 'moved'),
+                              (moved(cls.root), 'moved'), (merged(cls.root), 'tip'), (early(cls.root), 'pinned'),
                               (after(cls.root, 'after'), 'second'),
                               (after(cls.root, 'imported', first_author_date='2026-02-15T00:00:00Z'), 'second')):
             name = os.path.basename(fixture.path)
@@ -182,17 +211,21 @@ class MineTest(unittest.TestCase):
     def targets(self, name):
         return {t.name: t for t in self.mined[name].targets}
 
+    def measures(self, name):
+        """name -> (old_lines, oracles, duplicate_oracles, seen_oracles) of the methods returned for a fixture."""
+        return {t.name: (t.old_lines, t.oracles, t.duplicate_oracles, t.seen_oracles) for t in self.mined[name].targets}
+
     def test_only_methods_new_by_name_and_body(self):
-        mined = self.mined['history']
-        self.assertEqual({('FooTest', 'b'), ('BarTest', 'c')}, short(mined.targets))
-        self.assertEqual(0, mined.old_lines)
+        # a renamed (a2, w2), changed on its line (g) or moved (d) test is not returned
+        self.assertEqual({('FooTest', 'b'), ('BarTest', 'c')}, short(self.mined['history'].targets))
 
     def test_target_fields(self):
         c, b = self.mined['history'].targets  # sorted by file
-        self.assertEqual((FOO, 'p.FooTest', 'b', 1, 'jupiter', 8, 8, 0, 0), (
-            b.file, b.cls, b.name, b.oracles, b.junit, b.start_line, b.end_line, b.duplicates, b.oracles_seen))
-        self.assertEqual((BAR, 'p.BarTest', 'c', 1, 'jupiter', 6, 6), (
-            c.file, c.cls, c.name, c.oracles, c.junit, c.start_line, c.end_line))
+        self.assertEqual((FOO, 'p.FooTest', 'b', 'jupiter', 8, 8, 1, 0, (), ()), (
+            b.file, b.cls, b.name, b.junit, b.start_line, b.end_line, b.oracles, b.old_lines, b.duplicate_oracles,
+            b.seen_oracles))
+        self.assertEqual((BAR, 'p.BarTest', 'c', 'jupiter', 6, 6, 1, 0), (
+            c.file, c.cls, c.name, c.junit, c.start_line, c.end_line, c.oracles, c.old_lines))
 
     def test_base_is_the_last_commit_before_the_cutoff(self):
         fixture = self.fixtures['history']
@@ -203,59 +236,87 @@ class MineTest(unittest.TestCase):
     def test_history_after_the_cutoff_only_has_no_base(self):
         mined = self.mined['after']
         self.assertIsNone(mined.base)
-        self.assertEqual({('FooTest', 'a'), ('FooTest', 'b'), ('BarTest', 'c')}, short(mined.targets))
-        self.assertEqual(0, mined.old_lines)
-        self.assertTrue(all(t.duplicates == 0 and t.oracles_seen == 0 for t in mined.targets))
+        self.assertEqual({'a': (0, 1, (), ()), 'b': (0, 1, (), ()), 'c': (0, 1, (), ())}, self.measures('after'))
 
     def test_history_after_the_cutoff_keeps_the_author_dates(self):
-        # the first commit authored before T (an imported project): its methods are not targets
-        mined = self.mined['imported']
-        self.assertIsNone(mined.base)
-        self.assertEqual({('FooTest', 'b')}, short(mined.targets))
-        self.assertEqual(2, mined.old_lines)
+        # the first commit authored before T (an imported project): its lines are old
+        self.assertIsNone(self.mined['imported'].base)
+        self.assertEqual({'a': (1, 1, (), ()), 'b': (0, 1, (), ()), 'c': (1, 1, (), ())}, self.measures('imported'))
 
-    def test_a_line_authored_before_the_cutoff_drops_the_method(self):
-        mined = self.mined['copies']
-        self.assertNotIn('e', self.targets('copies'))
-        self.assertEqual(1, mined.old_lines)
+    def test_a_commit_at_the_cutoff_counts_as_after_it(self):
+        self.assertEqual((0, 1, (), ()), self.measures('copies')['k'])
+        self.assertEqual(self.fixtures['copies'].commits['base'], self.mined['copies'].base)
 
-    def test_a_line_committed_before_the_cutoff_drops_the_method(self):
+    def test_a_branch_from_before_the_cutoff_merged_after_many_commits(self):
+        mined = self.mined['merged']
+        self.assertEqual(self.fixtures['merged'].commits['base'], mined.base)
+        # c committed before T on the branch: its line is old
+        self.assertEqual({'b': (0, 1, (), ()), 'c': (1, 1, (), ())}, self.measures('merged'))
+        with open(self.logs['merged']) as f:
+            self.assertNotIn('--unshallow', f.read())
+
+    def test_a_commit_before_the_cutoff_is_its_own_base(self):
+        mined = self.mined['early']
+        self.assertEqual(self.fixtures['early'].commits['pinned'], mined.base)
+        self.assertEqual(([], 1), (mined.targets, mined.test_files))
+
+    def test_a_line_authored_before_the_cutoff_is_counted(self):
+        # e: a rebased pull request, authored before T and committed after it
+        self.assertEqual((1, 1, (), ()), self.measures('copies')['e'])
+
+    def test_a_line_committed_before_the_cutoff_is_counted(self):
         mined = self.mined['clock']
         self.assertEqual(self.fixtures['clock'].commits['base'], mined.base)
-        self.assertEqual({('FooTest', 'b')}, short(mined.targets))
-        self.assertEqual(1, mined.old_lines)
+        self.assertEqual({'b': (0, 1, (), ()), 'c': (1, 1, (), ())}, self.measures('clock'))
 
-    def test_a_test_moved_to_another_file_and_edited_is_not_a_target(self):
-        # its unchanged lines come from the commit before T (git blame -M -C -C)
-        mined = self.mined['moved']
-        self.assertEqual([], mined.targets)
-        self.assertEqual(1, mined.old_lines)
+    def test_a_test_moved_to_another_file_and_edited_keeps_its_old_lines(self):
+        # its unchanged lines come from the commit before T (git blame -M -C -C), the edited one does not
+        (moved,) = self.mined['moved'].targets
+        self.assertEqual(('m', 2, (1,), (1,)), (moved.name, moved.oracles, moved.duplicate_oracles, moved.seen_oracles))
+        self.assertTrue(0 < moved.old_lines < moved.end_line - moved.start_line + 1, moved.old_lines)
 
     def test_copied_prefix_and_oracle_is_a_duplicate(self):
-        targets = self.targets('copies')
-        self.assertEqual((1, 1, 0), (targets['f'].oracles, targets['f'].duplicates, targets['f'].oracles_seen))
-        self.assertNotIn('h', targets)
-        # the assertion of a after another prefix: counted, and recorded as seen
-        self.assertEqual((2, 0, 1), (targets['s'].oracles, targets['s'].duplicates, targets['s'].oracles_seen))
+        measures = self.measures('copies')
+        # f: the first oracle of a (prefix and assertion), then a new one; h: only the copied oracle
+        self.assertEqual((0, 2, (1,), (1,)), measures['f'])
+        self.assertEqual((0, 1, (1,), (1,)), measures['h'])
+        # s: the assertion of a after another prefix: not a copy, seen
+        self.assertEqual((0, 2, (), (2,)), measures['s'])
 
     def test_a_file_with_a_syntax_error_counts_and_its_methods_are_used(self):
-        self.assertEqual(1, self.mined['copies'].parse_errors)
-        self.assertIn('t', self.targets('copies'))
+        self.assertEqual((1, 0, []), (self.mined['copies'].parse_errors, self.mined['copies'].base_parse_errors,
+                                      self.mined['copies'].base_parse_error_files))
+        self.assertEqual({'e', 'f', 'h', 's', 'k', 't'}, set(self.targets('copies')))
         self.assertEqual(0, self.mined['history'].parse_errors)
 
-    def test_a_file_that_cannot_be_read_counts_as_a_parse_error(self):
+    def mine_failing(self, marker, error):
+        """mine on the history fixture with test_methods raising `error` for the sources holding `marker`."""
         original = wg.walk_java.test_methods
 
         def failing(source):
-            if b'class BarTest' in source:
-                raise RuntimeError('internal failure')
+            if marker in source:
+                raise error
             return original(source)
 
-        fixture = self.fixtures['history']
         with mock.patch.object(wg.walk_java, 'test_methods', side_effect=failing):
-            mined = wg.mine(self.clones['history'], fixture.commits['move'])
+            return wg.mine(self.clones['history'], self.fixtures['history'].commits['move'])
+
+    def test_a_file_that_cannot_be_read_counts_as_a_parse_error(self):
+        mined = self.mine_failing(b'class BarTest', RuntimeError('internal failure'))
         self.assertEqual({('FooTest', 'b')}, short(mined.targets))
-        self.assertEqual(1, mined.parse_errors)
+        self.assertEqual((1, 0), (mined.parse_errors, mined.base_parse_errors))
+
+    def test_a_base_file_that_cannot_be_read_is_reported_apart(self):
+        # FooTest at the base only (a is renamed a2 later): its methods are unknown at the base, so a2, g, w2 and d
+        # look new; the file is reported for the caller to refuse its methods
+        mined = self.mine_failing(b'void a()', RuntimeError('internal failure'))
+        self.assertEqual((0, 1, [FOO]), (mined.parse_errors, mined.base_parse_errors, mined.base_parse_error_files))
+        self.assertEqual({'a2', 'b', 'c', 'd', 'g', 'w2'}, {t.name for t in mined.targets})
+
+    def test_memory_and_recursion_errors_are_not_counted(self):
+        for error in (RecursionError(), MemoryError()):
+            with self.assertRaises(type(error)):
+                self.mine_failing(b'class BarTest', error)
 
     def test_similarity_to_the_tests_before_the_cutoff(self):
         targets = self.targets('history')
@@ -282,26 +343,45 @@ class MineTest(unittest.TestCase):
     def test_deepened_only_as_needed(self):
         def deepened(name):
             with open(self.logs[name]) as f:
-                return f.read().count('--deepen=1')
+                return f.read().count('--deepen=')
 
-        # the parents of the first commits after T; a branch merged after T cut where it meets the base: two
-        # generations; a history that starts after T: none (it would be cut after its last commit)
-        self.assertEqual((1, 2, 0, 0),
-                         (deepened('history'), deepened('clock'), deepened('after'), deepened('imported')))
+        # the parents of the first commits after T: one round; 16 commits after T hidden below a merge: 1 + 2 + 4 + 8
+        # + 16 generations; a history that starts after T or a commit before T: none (a complete history would be
+        # cut after its last commit)
+        self.assertEqual((1, 5, 0, 0, 0), (deepened('history'), deepened('merged'), deepened('after'),
+                                           deepened('imported'), deepened('early')))
 
     def test_unknown_commit_is_not_fetched(self):
         dest = os.path.join(self.root, 'unknown')
         self.assertFalse(fetch('x/y', '0' * 40, dest, self.log, url=self.fixtures['history'].url))
 
-    def test_a_history_cut_after_the_cutoff_is_not_used(self):
-        # a shallow commit dated after T: git blame would give it the lines written before it. The branch merged in
-        # the clock fixture is cut where it meets the base: two generations more are needed.
-        fixture = self.fixtures['clock']
-        dest = os.path.join(self.root, 'one-deepen')
+    def test_the_whole_history_when_deepening_is_not_enough(self):
+        # the merged fixture needs five rounds; one allowed: the whole history is fetched
+        fixture = self.fixtures['merged']
+        dest = os.path.join(self.root, 'unshallow')
+        log = os.path.join(self.root, 'unshallow.log')
         with mock.patch.object(wg, 'DEEPEN_LIMIT', 1):
-            self.assertFalse(fetch('x/y', fixture.commits['merge'], dest, self.log, url=fixture.url))
-        with open(self.log) as f:
-            self.assertIn('history cut after the cutoff at ' + fixture.commits['main'], f.read())
+            self.assertTrue(fetch('x/y', fixture.commits['tip'], dest, log, url=fixture.url))
+        with open(log) as f:
+            self.assertIn('--unshallow', f.read())
+        self.assertEqual(self.mined['merged'], wg.mine(dest, fixture.commits['tip']))
+
+    def test_a_history_cut_after_the_cutoff_is_not_used(self):
+        # a shallow commit dated after T: git blame would give it the lines written before it. No deepening and an
+        # --unshallow that does nothing: refused
+        fixture = self.fixtures['clock']
+        original = wg.generate.run_process
+
+        def no_unshallow(command, *args, **kwargs):
+            return {'exit': 0, 'timeout': False} if '--unshallow' in command else original(command, *args, **kwargs)
+
+        dest = os.path.join(self.root, 'still-cut')
+        log = os.path.join(self.root, 'still-cut.log')
+        with mock.patch.object(wg, 'DEEPEN_LIMIT', 0), \
+                mock.patch.object(wg.generate, 'run_process', side_effect=no_unshallow):
+            self.assertFalse(fetch('x/y', fixture.commits['merge'], dest, log, url=fixture.url))
+        with open(log) as f:
+            self.assertIn('history cut after the cutoff at ', f.read().splitlines()[-1])
         commit = self.fixtures['history'].commits['move']
         clone = os.path.join(self.root, 'cut')
         git(self.root, 'init', '-q', clone)
