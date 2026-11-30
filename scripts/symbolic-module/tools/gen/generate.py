@@ -524,8 +524,8 @@ class Runner:
         for repo in repos:
             status = self.status(repo['id'])
             if self.args.retry_timeouts:
-                # The retry pass: the timeouts only (a repository without status is not part of it)
-                if status is not None and status['status'] == 'timeout':
+                # The retry pass: the timeouts only, once (a status without 'retry'); none without status
+                if status is not None and status['status'] == 'timeout' and not status.get('retry'):
                     selected.append(repo)
             elif status is None or (self.args.retry_failed and status['status'] in RETRYABLE):
                 selected.append(repo)
