@@ -46,11 +46,25 @@ def run_ok(exit_code=0, timeout=False):
     return {'exit': exit_code, 'timeout': timeout, 'wall_s': 1.0, 'cpu_s': 1.0, 'max_rss_mb': 1}
 
 
+MVN = '/opt/maven/bin/mvn'  # the Maven pinned by the tests
+# `mvn -v` of each JDK
+JAVA_VERSIONS = {8: '1.8.0_482', 11: '11.0.30', 17: '17.0.21.1', 21: '21.0.6', 25: '25.0.5.1', 26: '26.0.2.0',
+                 27: '27.0.1.1'}
+
+
+def maven_version(java_version, home):
+    return ('Apache Maven 3.9.4 (dfbb324ad4a7c8fb0bf182e6d91b0ae20e3d2dd9)\nMaven home: /opt/maven\n'
+            'Java version: %s, vendor: Amazon.com Inc., runtime: %s\nDefault locale: en_US\n' % (java_version, home))
+
+
 class BuildTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.repo = self.dir.name
+        pinned = mock.patch.object(wb, '_MVN', MVN)
+        pinned.start()
+        self.addCleanup(pinned.stop)
 
     def test_declared_version(self):
         d = wb.declared_java_version
@@ -109,6 +123,7 @@ class BuildTest(unittest.TestCase):
         self.assertTrue(out['attempts'][0]['build']['timeout'])
         self.assertEqual({('c.FooTest', 'a'): False, ('c.FooTest', 'b'): True, ('c.FooTest', 'z'): False},
                          out['results'])
+        self.assertEqual(2, out['reported'])  # z has no run
 
     def test_no_jdk_builds(self):
         with mock.patch.object(wb, 'run_process', lambda *a, **k: run_ok(1)):
@@ -116,7 +131,35 @@ class BuildTest(unittest.TestCase):
         self.assertIsNone(out['jdk'])
         self.assertEqual(7, len(out['attempts']))
         self.assertEqual({}, out['results'])
+        self.assertIsNone(out['reported'])
         self.assertEqual([], out['bad_reports'])
+
+    def test_network_failures_of_a_build(self):
+        # the part of the build log written by each attempt (the earlier ones aside)
+        outputs = ['[ERROR] Could not transfer artifact a:b:pom:1.0 from/to central (https://repo.maven.apache.org)',
+                   '[ERROR] COMPILATION ERROR : cannot find symbol',
+                   '[ERROR] Failed to execute goal on project x: Could not resolve dependencies for project a:x:jar:1',
+                   'Caused by: java.net.SocketException: Connection reset',
+                   'Caused by: org.apache.http.conn.ConnectTimeoutException: Connect to central failed: '
+                   'connect timed out',
+                   'Caused by: java.net.UnknownHostException: repo.maven.apache.org',
+                   '[ERROR] Failed to execute goal maven-enforcer-plugin']
+        log = self.dir.name + '/build.log'
+
+        def fake(command, log_path, cwd, timeout, job=None, env=None):
+            self.assertEqual(log, log_path)
+            with open(log_path, 'a') as f:
+                f.write('$ %s\n[INFO] Scanning for projects...\n%s\n' % (' '.join(command), outputs.pop(0)))
+            return run_ok(1)
+
+        with mock.patch.object(wb, 'run_process', fake):
+            out = wb.build_and_test(self.repo, [target('c.FooTest', 'a')], log)
+        self.assertEqual([21, 17, 11, 8, 25, 26, 27], [a['jdk'] for a in out['attempts']])
+        self.assertEqual([True, False, True, True, True, True, False], [a['network'] for a in out['attempts']])
+        # a build that leaves no log is not a network failure
+        with mock.patch.object(wb, 'run_process', lambda *a, **k: run_ok(1)):
+            out = wb.build_and_test(self.repo, [target('c.FooTest', 'a')], self.dir.name + '/none.log')
+        self.assertEqual([False] * 7, [a['network'] for a in out['attempts']])
 
     def test_bracket_run_goes_to_the_only_missing_target(self):
         reports = self.repo + '/target/surefire-reports/TEST-c.FooTest.xml'
@@ -130,6 +173,7 @@ class BuildTest(unittest.TestCase):
             out = wb.build_and_test(self.repo, [target('c.FooTest', 'n'), target('c.FooTest', 'p')],
                                     self.dir.name + '/log')
         self.assertEqual({('c.FooTest', 'n'): True, ('c.FooTest', 'p'): False}, out['results'])
+        self.assertEqual(2, out['reported'])  # p by its display-name runs
 
     def test_truncated_report_is_listed(self):
         folder = self.repo + '/core/target/surefire-reports/'
@@ -145,6 +189,7 @@ class BuildTest(unittest.TestCase):
                                     self.dir.name + '/log')
         self.assertEqual({('c.FooTest', 'a'): True, ('c.BarTest', 'b'): False}, out['results'])
         self.assertEqual(['core/target/surefire-reports/TEST-c.BarTest.xml'], out['bad_reports'])
+        self.assertEqual(1, out['reported'])
 
     def test_commands(self):
         calls = []
@@ -158,9 +203,13 @@ class BuildTest(unittest.TestCase):
             out = wb.build_and_test(self.repo, targets, self.dir.name + '/log', timeout=99)
         self.assertEqual(21, out['jdk'])
         flags = wb.RQ2_FLAGS
-        self.assertEqual(['mvn', '-B', '-ntp', 'clean', 'install', '-DskipTests'] + flags, calls[0][0])
-        self.assertEqual(['mvn', '-B', '-ntp', 'test', '-Dtest=c.BarTest$Inner#d,c.FooTest#a+b',
-                          '-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false'] + flags, calls[1][0])
+        # the file locks of the Maven resolver: the parallel builds write the same ~/.m2 (tools/deps)
+        locks = ['-Daether.syncContext.named.factory=file-lock', '-Daether.syncContext.named.nameMapper=file-gav']
+        self.assertEqual([MVN, '-B', '-ntp'] + locks + ['clean', 'install', '-DskipTests'] + flags, calls[0][0])
+        # a failing test does not stop the later modules; argLine blanked as RQ2 does (rqs mutation Main)
+        self.assertEqual([MVN, '-B', '-ntp'] + locks + ['test', '-Dtest=c.BarTest$Inner#d,c.FooTest#a+b',
+                          '-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false',
+                          '-Dmaven.test.failure.ignore=true', '-DargLine='] + flags, calls[1][0])
         for _, cwd, timeout, env in calls:
             self.assertEqual((self.repo, 99), (cwd, timeout))
             home = os.path.expanduser(wb.JDK_HOMES[21])
@@ -187,6 +236,51 @@ class BuildTest(unittest.TestCase):
         with mock.patch.object(wb.os.path, 'isdir', return_value=False):
             with self.assertRaises(RuntimeError):
                 wb.check_jdks()
+
+    def test_maven_found_once(self):
+        # the mvn of the PATH, symlinks resolved, found once: every build uses the same Maven
+        real = os.path.join(self.dir.name, 'maven-3.9.4', 'bin', 'mvn')
+        write(real, '#!/bin/sh\n')
+        link = os.path.join(self.dir.name, 'bin', 'mvn')
+        os.makedirs(os.path.dirname(link))
+        os.symlink(real, link)
+        with mock.patch.object(wb, '_MVN', None), mock.patch.object(wb.shutil, 'which', return_value=link) as which:
+            self.assertEqual(os.path.realpath(real), wb.maven_path())
+            self.assertEqual(os.path.realpath(real), wb.maven_path())
+        which.assert_called_once_with('mvn')
+        with mock.patch.object(wb, '_MVN', None), mock.patch.object(wb.shutil, 'which', return_value=None):
+            with self.assertRaisesRegex(RuntimeError, 'mvn is not on the PATH'):
+                wb.maven_path()
+
+    def test_check_maven(self):
+        calls, versions, status = [], dict(JAVA_VERSIONS), {}
+
+        def fake(command, **k):
+            home = k['env']['JAVA_HOME']
+            major = next(m for m, h in wb.JDK_HOMES.items() if os.path.expanduser(h) == home)
+            calls.append((command, major, k['env']['PATH'].split(os.pathsep)[0]))
+            return subprocess.CompletedProcess(command, status.get(major, 0), maven_version(versions[major], home), '')
+
+        line = 'Apache Maven 3.9.4 (dfbb324ad4a7c8fb0bf182e6d91b0ae20e3d2dd9)'
+        with mock.patch.object(wb.subprocess, 'run', fake):
+            self.assertEqual({'mvn': MVN, 'versions': {major: line for major in wb.JDK_VERSIONS}}, wb.check_maven())
+            self.assertEqual([([MVN, '-v'], major, os.path.expanduser(wb.JDK_HOMES[major]) + '/bin')
+                              for major in wb.JDK_VERSIONS], calls)
+            # Maven does not start with JDK 8 (Maven 4 needs Java 17): the JDK and the output in the error
+            status[8] = 1
+            with self.assertRaisesRegex(RuntimeError, r'(?s)JDK 8.*exit 1.*Java version: 1\.8\.0_482'):
+                wb.check_maven()
+            # Maven runs on another Java than JAVA_HOME (a ~/.mavenrc that sets it, ...)
+            status[8], versions[11] = 0, '17.0.21.1'
+            with self.assertRaisesRegex(RuntimeError, r'(?s)JDK 11.*Java 17'):
+                wb.check_maven()
+
+        def hangs(command, **k):
+            raise subprocess.TimeoutExpired(command, k['timeout'])
+
+        with mock.patch.object(wb.subprocess, 'run', hangs):
+            with self.assertRaisesRegex(RuntimeError, 'JDK 8'):
+                wb.check_maven()
 
 
 if __name__ == '__main__':

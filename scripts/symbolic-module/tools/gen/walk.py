@@ -211,15 +211,15 @@ def evaluate(repo, work, logs):
     """The evaluation of a repository (id, name, commit, createdAt): {'id', 'name', 'commit', 'status': 'eligible' |
     'refused', 'reason', 'jdk', 'junit', 'oracles' (default filter, passing methods), 'new_oracles' (default filter),
     'targets' (Target as dict + 'passed': None without a build), 'base', 'test_files', 'parse_errors',
-    'base_parse_errors', 'base_parse_error_files', 'attempts' (jdk, exit, timeout, wall_s of each build),
-    'bad_reports', 'test' (measures of the test run), 'seconds'}. Never raises for one repository: an unexpected
-    failure is the reason 'error: <type>: <message>'. The clone (a new folder in `work`) is deleted afterwards; the
-    logs are in logs/<id>."""
+    'base_parse_errors', 'base_parse_error_files', 'attempts' (jdk, exit, timeout, wall_s and network of each build),
+    'bad_reports', 'test' (measures of the test run), 'reported' (targets in the reports), 'seconds'}. Never raises
+    for one repository: an unexpected failure is the reason 'error: <type>: <message>'. The clone (a new folder in
+    `work`) is deleted afterwards; the logs are in logs/<id>."""
     started = time.time()
     record = {'id': repo['id'], 'name': repo['name'], 'commit': repo['commit'], 'status': 'refused', 'reason': None,
               'jdk': None, 'junit': None, 'oracles': None, 'new_oracles': None, 'targets': [], 'base': None,
               'test_files': None, 'parse_errors': None, 'base_parse_errors': None, 'base_parse_error_files': [],
-              'attempts': [], 'bad_reports': [], 'test': None}
+              'attempts': [], 'bad_reports': [], 'test': None, 'reported': None}
     log_dir = os.path.join(logs, repo['id'])
     os.makedirs(log_dir, exist_ok=True)
     os.makedirs(work, exist_ok=True)
@@ -261,11 +261,13 @@ def _evaluate(repo, path, log_dir, record):
     if record['new_oracles'] < MIN_ORACLES:
         return f'fewer than {MIN_ORACLES} oracles in new tests ({record["new_oracles"]})'
     built = walk_build.build_and_test(path, mined.targets, os.path.join(log_dir, 'build.log'))
-    record.update(jdk=built['jdk'], bad_reports=built['bad_reports'], test=built['test'],
+    record.update(jdk=built['jdk'], bad_reports=built['bad_reports'], test=built['test'], reported=built['reported'],
                   attempts=[{'jdk': a['jdk'], 'exit': a['build']['exit'], 'timeout': a['build']['timeout'],
-                             'wall_s': a['build']['wall_s']} for a in built['attempts']])
+                             'wall_s': a['build']['wall_s'], 'network': a['network']} for a in built['attempts']])
     if built['jdk'] is None:
-        return 'does not build with any JDK'
+        # A network failure may not happen again: a reason of its own, for `run --retry`.
+        network = any(a['network'] for a in built['attempts'])
+        return 'does not build with any JDK' + (' (network)' if network else '')
     for t in targets:
         t['passed'] = built['results'].get((t['cls'], t['name']), False)
     record['oracles'] = sum(counted_oracles(t) for t in targets if t['passed'])
@@ -375,6 +377,7 @@ def _stop(started, until, limit):
 
 def _run(directory, maven_csv, info_csv, jobs, until, limit):
     walk_build.check_jdks()
+    maven = walk_build.check_maven()
     git = subprocess.run(['git', '--version'], capture_output=True, text=True, check=True).stdout.strip()
     repos = read_repositories(maven_csv, info_csv)
     groups, after = _walk_order(repos)

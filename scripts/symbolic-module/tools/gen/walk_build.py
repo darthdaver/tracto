@@ -7,13 +7,16 @@ Tests: ../../.venv/bin/python -m unittest tools/gen/test_walk_build.py
 The JDKs are tried from the Java version the pom declares upwards, then downwards. A build that fails or times out
 is recorded and the next JDK is tried; with the first build that succeeds the target tests run once (failing tests
 are a result, not a reason to change JDK). A target passes when its test method ran and every run of it (parameterized
-and repeated tests have several) passed.
+and repeated tests have several) passed. Every command runs the `mvn` of the PATH found once (maven_path), with the
+file locks of the Maven resolver (the builds of the walk run in parallel on one ~/.m2).
 """
 import collections
 import os
 import re
+import shutil
 import subprocess
 import sys
+import threading
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -34,7 +37,21 @@ JDK_HOMES = {
 # `rqs/bash/rq2_correctness_all.sh:88`
 RQ2_FLAGS = ['-Dgpg.skip=true', '-Dspotless.check.skip=true', '-Dmaven.compiler.failOnWarning=false',
              '-Dcheckstyle.skip=true', '-Dlicense.skip=true', '-Drat.skip=true', '-Ddependency-check.skip=true']
+# The file locks of the Maven resolver, as tools/deps/resolve_maven.py: the parallel builds of the walk write the same
+# local repository (~/.m2) at once.
+MAVEN_LOCKS = ['-Daether.syncContext.named.factory=file-lock', '-Daether.syncContext.named.nameMapper=file-gav']
+# The tests: a failing target does not skip the later modules (the results come from the reports); argLine blanked as
+# RQ2 does (rqs/src/main/java/star/tracto/rqs/mutation/Main.java, `mvn test -DargLine=`).
+TEST_FLAGS = ['-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false', '-Dmaven.test.failure.ignore=true',
+              '-DargLine=']
 DEFAULT_ORDER = [21, 17, 11, 8, 25, 26, 27]
+# A build whose output holds one of these (case ignored) failed on the network, maybe for a while only.
+NETWORK_ERRORS = ('Could not transfer artifact', 'Could not resolve dependencies', 'Connection reset',
+                  'Connect timed out', 'UnknownHostException')
+MAVEN_CHECK_SECONDS = 120
+
+_MVN = None  # the absolute path of mvn, found once (maven_path)
+_MVN_LOCK = threading.Lock()
 
 
 def _local(tag):
@@ -145,10 +162,51 @@ def check_jdks():
         if not os.path.isdir(home):
             raise RuntimeError('JDK %d: %s is missing' % (major, home))
         out = subprocess.run([home + '/bin/java', '-version'], capture_output=True, text=True)
-        match = re.search(r'version "(\d+)(?:\.(\d+))?', out.stderr)
-        found = None if not match else int(match.group(2)) if match.group(1) == '1' else int(match.group(1))
+        found = _java_major(out.stderr)
         if found != major:
             raise RuntimeError('JDK %d: %s runs Java %s' % (major, home, found))
+
+
+def maven_path():
+    """The `mvn` of the PATH as an absolute path, symlinks resolved, found once: every build of the walk uses the same
+    Maven, whatever happens to the PATH or to a `current` link meanwhile. Raises when there is none."""
+    global _MVN
+    with _MVN_LOCK:
+        if _MVN is None:
+            found = shutil.which('mvn')
+            if not found:
+                raise RuntimeError('mvn is not on the PATH')
+            _MVN = os.path.realpath(found)
+        return _MVN
+
+
+def _java_major(text):
+    match = re.search(r'version:? "?(\d+)(?:\.(\d+))?', text)
+    return None if not match else int(match.group(2)) if match.group(1) == '1' else int(match.group(1))
+
+
+def check_maven():
+    """`<mvn> -v` with each JDK (JAVA_HOME set as for a build): {'mvn': path, 'versions': {major: 'Apache Maven ...'
+    line}}. Raises with the JDK and the output when Maven fails, hangs or runs on another Java (a ~/.mavenrc that sets
+    JAVA_HOME, a Maven that needs a newer Java, ...)."""
+    mvn = maven_path()
+    versions = {}
+    for major in JDK_VERSIONS:
+        try:
+            out = subprocess.run([mvn, '-v'], capture_output=True, text=True, env=_env(major),
+                                 timeout=MAVEN_CHECK_SECONDS)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError('Maven with JDK %d: %s -v did not end in %d s' % (major, mvn, MAVEN_CHECK_SECONDS)) \
+                from None
+        text = out.stdout + out.stderr
+        line = re.search(r'^Apache Maven .*$', text, re.M)
+        java = re.search(r'^Java version: .*$', text, re.M)
+        found = _java_major(java.group(0)) if java else None
+        if out.returncode != 0 or not line or found != major:
+            raise RuntimeError('Maven with JDK %d (%s): %s -v gives exit %d, Java %s\n%s'
+                               % (major, os.path.expanduser(JDK_HOMES[major]), mvn, out.returncode, found, text))
+        versions[major] = line.group(0).strip()
+    return {'mvn': mvn, 'versions': versions}
 
 
 def _env(jdk):
@@ -168,39 +226,62 @@ def _clean_reports(repo):
         os.remove(path)
 
 
+def _log_size(log_path):
+    try:
+        return os.path.getsize(log_path)
+    except OSError:
+        return 0
+
+
+def _network_failure(log_path, start):
+    """Whether the log, from byte `start` on, shows a network failure (NETWORK_ERRORS)."""
+    try:
+        with open(log_path, 'rb') as f:
+            f.seek(start)
+            text = f.read().decode('utf-8', 'replace').lower()
+    except OSError:
+        return False
+    return any(error.lower() in text for error in NETWORK_ERRORS)
+
+
 def build_and_test(repo, targets, log_path, timeout=1800):
     """Builds the repository with the first JDK that can (`mvn clean install -DskipTests`, the flags of RQ2) and runs
-    the targets once with it: {'jdk', 'attempts': [{'jdk', 'build'}], 'test': run or None,
-    'bad_reports': [relative paths of the reports that do not parse], 'results': {(cls, name): passed}}. Without a JDK that builds, jdk is None and results is empty. A target without a run is False."""
+    the targets once with it: {'jdk', 'attempts': [{'jdk', 'build', 'network'}], 'test': run or None,
+    'bad_reports': [relative paths of the reports that do not parse], 'results': {(cls, name): passed},
+    'reported': targets that appear in the reports}. `network`: the output of that build shows a network failure.
+    Without a JDK that builds, jdk and reported are None and results is empty. A target without a run is False."""
     try:
         with open(os.path.join(repo, 'pom.xml'), encoding='utf-8', errors='replace') as f:
             declared = declared_java_version(f.read())
     except OSError:
         declared = None
-    out = {'jdk': None, 'attempts': [], 'test': None, 'results': {}, 'bad_reports': []}
+    out = {'jdk': None, 'attempts': [], 'test': None, 'results': {}, 'bad_reports': [], 'reported': None}
+    mvn = maven_path()
     for jdk in jdk_order(declared):
         env = _env(jdk)
-        build = run_process(['mvn', '-B', '-ntp', 'clean', 'install', '-DskipTests'] + RQ2_FLAGS, log_path, repo,
-                            timeout, env=env)
-        out['attempts'].append({'jdk': jdk, 'build': build})
+        start = _log_size(log_path)
+        build = run_process([mvn, '-B', '-ntp'] + MAVEN_LOCKS + ['clean', 'install', '-DskipTests'] + RQ2_FLAGS,
+                            log_path, repo, timeout, env=env)
+        out['attempts'].append({'jdk': jdk, 'build': build, 'network': _network_failure(log_path, start)})
         if build['exit'] != 0 or build['timeout']:
             continue
         _clean_reports(repo)
-        command = ['mvn', '-B', '-ntp', 'test', '-Dtest=' + _test_selector(targets),
-                   '-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false'] + RQ2_FLAGS
+        command = ([mvn, '-B', '-ntp'] + MAVEN_LOCKS + ['test', '-Dtest=' + _test_selector(targets)] + TEST_FLAGS
+                   + RQ2_FLAGS)
         out['jdk'] = jdk
         out['test'] = run_process(command, log_path, repo, timeout, env=env)
-        out['results'], out['bad_reports'] = _target_results(repo, targets)
+        out['results'], out['reported'], out['bad_reports'] = _target_results(repo, targets)
         break
     return out
 
 
 def _target_results(repo, targets):
     """Passed or not for each target; the display-name runs (`[1] a, b`) of a class go to its only target without
-    a run of its own; with the paths of the reports that do not parse."""
+    a run of its own; with the number of targets that have runs and the paths of the reports that do not parse."""
     runs, bad = _read(repo)
     found = _by_method(runs)
     results = {(t.cls, t.name): found.get((t.cls, t.name), False) for t in targets}
+    reported = {k for k in results if k in found}
     bracket = collections.defaultdict(list)
     for cls, name, passed in runs:
         if name.startswith('['):
@@ -209,4 +290,5 @@ def _target_results(repo, targets):
         missing = [k for k in results if k[0] == cls and k not in found]
         if len(missing) == 1:
             results[missing[0]] = all(passes)
-    return results, bad
+            reported.add(missing[0])
+    return results, sum((t.cls, t.name) in reported for t in targets), bad

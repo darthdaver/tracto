@@ -44,13 +44,19 @@ def measures(exit=0, wall=40.0):
     return {'exit': exit, 'timeout': False, 'wall_s': wall, 'cpu_s': 1.0, 'max_rss_mb': 100}
 
 
-def built(results, jdk=17):
-    """A build that fails with JDK 21 and succeeds with `jdk` (None: no JDK builds it)."""
-    attempts = [{'jdk': 21, 'build': measures(1, 3.0)}]
+def built(results, jdk=17, network=False):
+    """A build that fails with JDK 21 (`network`: on the network) and succeeds with `jdk` (None: no JDK builds it)."""
+    attempts = [{'jdk': 21, 'build': measures(1, 3.0), 'network': network}]
     if jdk is not None:
-        attempts.append({'jdk': jdk, 'build': measures()})
+        attempts.append({'jdk': jdk, 'build': measures(), 'network': False})
     return {'jdk': jdk, 'attempts': attempts, 'test': measures(0, 12.5) if jdk else None,
-            'results': results if jdk else {}, 'bad_reports': ['m/target/surefire-reports/TEST-x.xml'] if jdk else []}
+            'results': results if jdk else {}, 'bad_reports': ['m/target/surefire-reports/TEST-x.xml'] if jdk else [],
+            'reported': len(results) if jdk else None}
+
+
+MAVEN = {'mvn': '/opt/maven/bin/mvn',
+         'versions': {major: 'Apache Maven 3.9.4 (dfbb324ad4a7c8fb0bf182e6d91b0ae20e3d2dd9)'
+                      for major in walk_build.JDK_VERSIONS}}
 
 
 def write_inputs(folder, repos):
@@ -115,11 +121,15 @@ class FakeProjects:
 
     @contextlib.contextmanager
     def patched(self):
+        """The checks of the JDKs and of Maven as one mock (their order in its mock_calls)."""
+        checks = mock.Mock()
+        checks.check_maven.return_value = MAVEN
         with mock.patch.object(walk_git, 'fetch', side_effect=self.fetch), \
                 mock.patch.object(walk_git, 'mine', side_effect=self.mine), \
                 mock.patch.object(walk_build, 'build_and_test', side_effect=self.build), \
-                mock.patch.object(walk_build, 'check_jdks') as check_jdks, quiet():
-            yield check_jdks
+                mock.patch.object(walk_build, 'check_jdks', checks.check_jdks), \
+                mock.patch.object(walk_build, 'check_maven', checks.check_maven), quiet():
+            yield checks
 
 
 class WalkTest(unittest.TestCase):
@@ -223,7 +233,7 @@ class WalkTest(unittest.TestCase):
     # ------------------------------------------------------------------------------------------------- evaluation
 
     def evaluate(self, targets, results=None, jdk=17, fetched=True, created=BEFORE, base='b' * 40,
-                 base_parse_errors=0, mine_error=None, build_error=None):
+                 base_parse_errors=0, mine_error=None, build_error=None, network=False):
         """walk.evaluate with the clone, the mining and the build mocked; results: target -> passed (default all)."""
         repo = {'id': '42', 'name': 'owner/repo', 'commit': 'c' * 40, 'createdAt': created}
         results = {(t.cls, t.name): True for t in targets} if results is None else \
@@ -250,7 +260,7 @@ class WalkTest(unittest.TestCase):
             self.assertEqual(list(targets), list(given))
             if build_error:
                 raise build_error
-            return built(results, jdk)
+            return built(results, jdk, network)
 
         with mock.patch.object(walk_git, 'fetch', side_effect=fetch), \
                 mock.patch.object(walk_git, 'mine', side_effect=mine) as mine_mock, \
@@ -337,8 +347,18 @@ class WalkTest(unittest.TestCase):
 
         record, _, _ = self.evaluate([a, b, c], jdk=None)
         self.assertEqual(('refused', 'does not build with any JDK'), (record['status'], record['reason']))
-        self.assertEqual([{'jdk': 21, 'exit': 1, 'timeout': False, 'wall_s': 3.0}], record['attempts'])
+        self.assertEqual([{'jdk': 21, 'exit': 1, 'timeout': False, 'wall_s': 3.0, 'network': False}],
+                         record['attempts'])
         self.assertEqual([None, None, None], [t['passed'] for t in record['targets']])
+        self.assertIsNone(record['reported'])
+        # a build failed on the network: a reason of its own (retried with run --retry)
+        record, _, _ = self.evaluate([a, b, c], jdk=None, network=True)
+        self.assertEqual(('refused', 'does not build with any JDK (network)'), (record['status'], record['reason']))
+        self.assertEqual([True], [attempt['network'] for attempt in record['attempts']])
+        self.assertEqual('does not build with any JDK (network)', walk.reason_kind(record['reason']))
+        # a network failure with one JDK and a build with another: eligible
+        record, _, _ = self.evaluate([a, b, c], network=True)
+        self.assertEqual(('eligible', [True, False]), (record['status'], [x['network'] for x in record['attempts']]))
 
         u1, u2 = target('a.U1Test', 'u', 'unknown', oracles=6), target('a.U2Test', 'u', 'unknown', oracles=6)
         record, _, _ = self.evaluate([u1, u2, c], {u1: True, u2: True, c: False})
@@ -369,9 +389,10 @@ class WalkTest(unittest.TestCase):
         self.assertEqual({'id': '42', 'name': 'owner/repo', 'commit': 'c' * 40, 'status': 'eligible', 'reason': '',
                           'jdk': 17, 'junit': 'jupiter', 'oracles': 12, 'new_oracles': 12, 'base': 'b' * 40,
                           'test_files': 7, 'parse_errors': 1, 'base_parse_errors': 0, 'base_parse_error_files': [],
-                          'attempts': [{'jdk': 21, 'exit': 1, 'timeout': False, 'wall_s': 3.0},
-                                       {'jdk': 17, 'exit': 0, 'timeout': False, 'wall_s': 40.0}],
-                          'bad_reports': ['m/target/surefire-reports/TEST-x.xml'], 'test': measures(0, 12.5)},
+                          'attempts': [{'jdk': 21, 'exit': 1, 'timeout': False, 'wall_s': 3.0, 'network': False},
+                                       {'jdk': 17, 'exit': 0, 'timeout': False, 'wall_s': 40.0, 'network': False}],
+                          'bad_reports': ['m/target/surefire-reports/TEST-x.xml'], 'test': measures(0, 12.5),
+                          'reported': 2},
                          {k: v for k, v in record.items() if k not in ('targets', 'seconds')})
         self.assertIsInstance(record['seconds'], float)
         self.assertEqual({'file': 'src/test/java/a/ATest.java', 'cls': 'a.ATest', 'name': 'a', 'junit': 'jupiter',
@@ -389,9 +410,10 @@ class WalkTest(unittest.TestCase):
         return write_inputs(self.dir, repos)
 
     def run_walk(self, directory, maven, info, fake, **options):
-        with fake.patched() as check_jdks:
+        with fake.patched() as checks:
             walk.run(directory, maven, info, **options)
-        check_jdks.assert_called_once_with()
+        # the JDKs, then Maven with each of them, once
+        self.assertEqual([mock.call.check_jdks(), mock.call.check_maven()], checks.mock_calls)
         return walk.read_evaluations(os.path.join(directory, 'evaluations.jsonl'))
 
     def test_resume(self):
