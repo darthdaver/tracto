@@ -725,6 +725,78 @@ class CompressionTest(TempDirTest):
         self.assertFalse(os.path.exists(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '1')))
 
 
+class ManifestTest(TempDirTest):
+    def write(self, name, text):
+        path = os.path.join(self.dir, name)
+        with open(path, 'w') as f:
+            f.write(text)
+        return path
+
+    def sha(self, text):
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    def fake_run(self, command, **kwargs):
+        if command[0] == 'git' and 'rev-parse' in command:
+            return subprocess.CompletedProcess(command, 0, 'abc123\n', '')
+        if command[0] == 'git':
+            return subprocess.CompletedProcess(command, 0, ' M src/A.java\n', '')
+        if command[0].endswith('java'):
+            return subprocess.CompletedProcess(command, 0, '', 'openjdk version "21.0.6"\nmore\n')
+        if command[0] == 'mvn':
+            raise FileNotFoundError('mvn: not found')
+        return subprocess.CompletedProcess(command, 0, '*** zstd v1.5.6\n', '')
+
+    def manifest(self, run_dir, **overrides):
+        values = dict(jar=self.write('t.jar', 'jar'), config=self.write('c.json', '{}'), repos=self.write('r.csv', 'id\n1\n'))
+        values.update(overrides)
+        a = args(run_dir, **values)
+        with mock.patch.object(g.subprocess, 'run', self.fake_run), mock.patch.object(g.platform, 'platform', return_value='TestOS-1'):
+            return g.write_manifest(run_dir, a, ['generate.py', 'run', run_dir])
+
+    def test_manifest_fields(self):
+        run_dir = os.path.join(self.dir, 'run')
+        os.makedirs(run_dir)
+        path = self.manifest(run_dir)
+        self.assertEqual(os.path.dirname(path), os.path.join(run_dir, 'manifests'))
+        m = read_json_file(path)
+        self.assertEqual(m['argv'], ['generate.py', 'run', run_dir])
+        self.assertEqual(m['jarSha256'], self.sha('jar'))
+        self.assertEqual(m['configSha256'], self.sha('{}'))
+        self.assertEqual(m['reposSha256'], self.sha('id\n1\n'))
+        self.assertEqual(m['gitCommit'], 'abc123')
+        self.assertTrue(m['gitDirty'])
+        self.assertEqual(m['java'], 'openjdk version "21.0.6"')
+        self.assertIn('not found', m['mvn'])
+        self.assertEqual(m['zstd'], '*** zstd v1.5.6')
+        self.assertEqual(m['python'], sys.version.split()[0])
+        self.assertEqual(m['platform'], 'TestOS-1')
+        self.assertEqual(m['cutoff'], '2026-03-02T00:00:00Z')
+        self.assertEqual(m['seeds'], {'walk': 20261127, 'order': 20261128})
+        for key in ('seartSha256', 'splitSha256'):
+            self.assertIn(key, m)
+        self.assertRegex(os.path.basename(path), r'^\d{8}T\d{6}Z\.json$')
+
+    def test_missing_file_is_null(self):
+        run_dir = os.path.join(self.dir, 'run')
+        os.makedirs(run_dir)
+        m = read_json_file(self.manifest(run_dir, jar=os.path.join(self.dir, 'none.jar')))
+        self.assertIsNone(m['jarSha256'])
+
+    def test_each_start_writes_a_new_manifest(self):
+        run_dir = os.path.join(self.dir, 'run')
+        os.makedirs(run_dir)
+        with mock.patch.object(g.time, 'gmtime', return_value=time.gmtime(1800000000)):
+            first, second, third = (self.manifest(run_dir) for _ in range(3))
+        self.assertEqual(len({first, second, third}), 3)
+        self.assertTrue(second.endswith('-2.json') and third.endswith('-3.json'))
+        self.assertEqual(len(os.listdir(os.path.join(run_dir, 'manifests'))), 3)
+
+
+def read_json_file(path):
+    with open(path) as f:
+        return json.load(f)
+
+
 class CompressedFakeRunner(FakeRunner):
     outcomes = {}
 

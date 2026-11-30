@@ -44,6 +44,7 @@ import csv
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import signal
@@ -76,6 +77,10 @@ RETRYABLE = ('failed', 'timeout')
 ADMIT_PCT, PRESSURE_PCT, OVERHEAD_GIB = 80.0, 90.0, 2.0
 MEMORY_KILLS_BEFORE_FAILURE = 2
 CLONE_SECONDS, DEPS_SECONDS = 1800, 3600
+CUTOFF = '2026-03-02T00:00:00Z'
+SEEDS = {'walk': 20261127, 'order': 20261128}
+SEART_CSV = os.path.join(REPO_ROOT, 'resources', 'seart-github-repos-updated.csv')
+SPLIT_CSV = os.path.join(REPO_ROOT, 'resources', 'issta2027-split.csv')
 ZSTD_LEVEL, ZSTD_SECONDS = 3, 3600  # per file
 
 
@@ -735,6 +740,66 @@ def read_repos(path):
                  'codeLines': int(r['codeLines']) if r.get('codeLines', '').isdigit() else 0} for r in csv.DictReader(f)]
 
 
+# ----------------------------------------------------------------------------------------------------------- manifest
+
+def sha256_file(path):
+    """Streaming; None when the file does not exist."""
+    if not path or not os.path.isfile(path):
+        return None
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(1 << 20), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def tool_text(command, cwd=None):
+    """Stdout and stderr of a tool; the error text when it fails (the run goes on)."""
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=60, cwd=cwd, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)
+    text = done.stdout + done.stderr
+    return text if done.returncode == 0 else f'exit status {done.returncode}: {text}'
+
+
+def first_line(text):
+    lines = text.strip().splitlines()
+    return lines[0] if lines else ''
+
+
+def write_manifest(run_dir, args, argv):
+    """<run>/manifests/<UTC timestamp>.json: what a reader needs to reproduce the run; one per start."""
+    git = tool_text(['git', 'rev-parse', 'HEAD'], cwd=REPO_ROOT)
+    dirty = tool_text(['git', 'status', '--porcelain', '--', 'scripts/symbolic-module/src'], cwd=REPO_ROOT)
+    manifest = {
+        'argv': list(argv),
+        'jarSha256': sha256_file(args.jar),
+        'configSha256': sha256_file(args.config),
+        'reposSha256': sha256_file(args.repos),
+        'gitCommit': first_line(git),
+        'gitDirty': bool(dirty.strip()),
+        'java': first_line(tool_text([JAVA, '-version'])),
+        'mvn': first_line(tool_text(['mvn', '-version'])),
+        'zstd': first_line(tool_text(['zstd', '--version'])),
+        'python': sys.version.split()[0],
+        'platform': platform.platform(),
+        'cutoff': CUTOFF,
+        'seeds': dict(SEEDS),
+        'seartSha256': sha256_file(SEART_CSV),
+        'splitSha256': sha256_file(SPLIT_CSV),
+    }
+    directory = os.path.join(run_dir, 'manifests')
+    os.makedirs(directory, exist_ok=True)
+    stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
+    path, n = os.path.join(directory, f'{stamp}.json'), 1
+    while os.path.exists(path):
+        n += 1
+        path = os.path.join(directory, f'{stamp}-{n}.json')
+    write_json(path, manifest)
+    return path
+
+
 # ------------------------------------------------------------------------------------------------------------- report
 
 def report(run_dir):
@@ -802,6 +867,8 @@ def main():
             repos = [r for r in repos if r['id'] in only]
         if args.limit:
             repos = repos[:args.limit]
+        os.makedirs(args.run_dir, exist_ok=True)
+        log(f'manifest: {write_manifest(args.run_dir, args, sys.argv)}')
         sys.exit(Runner(args).run(repos))
     else:
         report(args.run_dir)
