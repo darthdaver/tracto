@@ -74,6 +74,7 @@ RETRYABLE = ('failed', 'timeout')
 ADMIT_PCT, PRESSURE_PCT, OVERHEAD_GIB = 80.0, 90.0, 2.0
 MEMORY_KILLS_BEFORE_FAILURE = 2
 CLONE_SECONDS, DEPS_SECONDS = 1800, 3600
+ZSTD_LEVEL, ZSTD_SECONDS = 3, 3600  # per file
 
 
 def log(message):
@@ -403,6 +404,45 @@ def remove_outputs(output, repo_id):
             shutil.rmtree(os.path.join(output, kind, repo_id), ignore_errors=True)
 
 
+class CompressionError(Exception):
+    """A JSON output that zstd could not compress or verify: it stays uncompressed."""
+
+    def __init__(self, path, reason):
+        super().__init__(f'{path}: {reason}')
+        self.path = path
+        self.reason = reason
+
+
+def compress_outputs(output, repo_id, log_path, job=None, timeout=ZSTD_SECONDS):
+    """Every JSON output of a repository becomes `<file>.zst` (zstd, then `zstd -t`, then the JSON is removed).
+    Returns the number of files and the bytes before and after."""
+    files = []
+    for kind in sorted(os.listdir(output)) if os.path.isdir(output) else []:
+        for root, _, names in os.walk(os.path.join(output, kind, repo_id)):
+            files.extend(os.path.join(root, n) for n in names if n.endswith('.json'))
+    result = {'files': 0, 'bytes': 0, 'compressedBytes': 0}
+    zstd = shutil.which('zstd')
+    if files and zstd is None:
+        raise CompressionError(output, 'zstd is not installed')
+    for path in sorted(files):
+        relative = os.path.relpath(path, output)
+        size = os.path.getsize(path)
+        steps = ([zstd, f'-{ZSTD_LEVEL}', '-q', '--no-progress', '-o', path + '.zst', path], [zstd, '-t', '-q', path + '.zst'])
+        for command in steps:
+            outcome = run_process(command, log_path, os.path.dirname(path), timeout, job)
+            if job is not None and job.cancelled():
+                raise Stopped()
+            if outcome['timeout'] or outcome['exit'] != 0:
+                if os.path.exists(path + '.zst'):
+                    os.remove(path + '.zst')
+                raise CompressionError(relative, 'timeout' if outcome['timeout'] else f'exit status {outcome["exit"]}')
+        os.remove(path)
+        result['files'] += 1
+        result['bytes'] += size
+        result['compressedBytes'] += os.path.getsize(path + '.zst')
+    return result
+
+
 class Job:
     def __init__(self, repo, runner=None):
         self.repo = repo
@@ -474,6 +514,15 @@ class Runner:
             shutil.rmtree(path, ignore_errors=True)
             remove_outputs(self.output, repo_id)
             return None
+        if result['status'] == 'done':
+            try:
+                result['compression'] = compress_outputs(self.output, repo_id, os.path.join(self.logs, repo_id, 'compression.log'), job)
+            except Stopped:
+                shutil.rmtree(path, ignore_errors=True)
+                remove_outputs(self.output, repo_id)
+                return None
+            except CompressionError as e:
+                result.update({'status': 'failed', 'reason': f'compression {e}'})
         result['seconds'] = round(time.time() - start, 1)
         if result['status'] in FINAL and not self.args.keep_repos:
             shutil.rmtree(path, ignore_errors=True)
@@ -582,6 +631,8 @@ class Runner:
         return used is not None and can_admit(running, self.reservation, self.limit, used)
 
     def run(self, repos):
+        if shutil.which('zstd') is None:
+            sys.exit('zstd is not installed: the outputs are compressed with it (brew install zstd, or apt install zstd)')
         signal.signal(signal.SIGINT, self.stop)
         signal.signal(signal.SIGTERM, self.stop)
         queue = collections.deque(self.to_run(repos))
@@ -655,6 +706,7 @@ def report(run_dir):
         'cpuHours': round(cpu / 3600, 1),
         'peakMemoryMb': max((s.get(stage, {}).get('max_rss_mb', 0) for s in statuses for stage in ('oracles', 'tokens')), default=0),
         'javaVersionSource': dict(collections.Counter(s.get('javaVersionSource') for s in statuses if 'javaVersionSource' in s)),
+        'compressedBytes': sum((s.get('compression') or {}).get('compressedBytes', 0) for s in done),
         'tokensOutputGb': round(sum(s.get('outputBytes', 0) for s in done) / GIB, 2),
         'deps': dict(collections.Counter((s.get('deps') or {}).get('status') for s in statuses if 'deps' in s)),
     }

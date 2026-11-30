@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -508,6 +509,92 @@ class FingerprintTest(TempDirTest):
         self.assertEqual('failed', outcome['status'])
         self.assertEqual('fingerprints: No space left on device', outcome['reason'])
         self.assertEqual([], os.listdir(os.path.join(self.dir, 'fingerprints')))
+
+@unittest.skipIf(shutil.which('zstd') is None, 'zstd is not installed')
+class CompressionTest(TempDirTest):
+    def outputs(self, repo_id='7'):
+        out = os.path.join(self.dir, 'output')
+        files = {}
+        for relative, text in (('raw-tokens-dataset-training/%s/a/b/x.json' % repo_id, '{"a": 1}' * 100),
+                               ('statistics-oracles-dataset-training/%s/y.json' % repo_id, '[1, 2, 3]'),
+                               ('statistics-oracles-dataset-training/%s/note.txt' % repo_id, 'keep')):
+            files[relative] = text
+            self.write(os.path.join('output', relative), text)
+        return out, files
+
+    def log_path(self):
+        os.makedirs(os.path.join(self.dir, 'logs'), exist_ok=True)
+        return os.path.join(self.dir, 'logs', 'compression.log')
+
+    def test_every_json_compressed_and_round_trips(self):
+        out, files = self.outputs()
+        result = g.compress_outputs(out, '7', self.log_path())
+        self.assertEqual(2, result['files'])
+        self.assertEqual(len(files['raw-tokens-dataset-training/7/a/b/x.json']) + 9, result['bytes'])
+        self.assertEqual(sum(os.path.getsize(os.path.join(root, f)) for root, _, fs in os.walk(out) for f in fs
+                             if f.endswith('.zst')), result['compressedBytes'])
+        for relative, text in files.items():
+            path = os.path.join(out, relative)
+            if relative.endswith('.json'):
+                self.assertFalse(os.path.exists(path))
+                data = subprocess.run(['zstd', '-d', '-q', '-c', path + '.zst'], capture_output=True, check=True).stdout
+                self.assertEqual(text.encode(), data)
+            else:
+                self.assertTrue(os.path.exists(path))
+
+    def test_other_repositories_untouched(self):
+        out, _ = self.outputs('7')
+        other, _ = self.outputs('70')
+        g.compress_outputs(out, '7', self.log_path())
+        self.assertTrue(os.path.exists(os.path.join(out, 'raw-tokens-dataset-training', '70', 'a', 'b', 'x.json')))
+        self.assertFalse(os.path.exists(os.path.join(out, 'raw-tokens-dataset-training', '70', 'a', 'b', 'x.json.zst')))
+
+    def test_a_failure_keeps_the_file_and_raises(self):
+        out, _ = self.outputs()
+        real = g.run_process
+
+        def fake(command, log_path, cwd, timeout, job=None, env=None):
+            if '-t' in command:
+                return {'exit': 1, 'timeout': False}
+            return real(command, log_path, cwd, timeout, job, env)
+        with mock.patch.object(g, 'run_process', fake):
+            with self.assertRaises(g.CompressionError) as caught:
+                g.compress_outputs(out, '7', self.log_path())
+        self.assertIn('raw-tokens-dataset-training/7/a/b/x.json', caught.exception.path)
+        self.assertTrue(os.path.exists(os.path.join(out, 'raw-tokens-dataset-training', '7', 'a', 'b', 'x.json')))
+        self.assertFalse(os.path.exists(os.path.join(out, 'raw-tokens-dataset-training', '7', 'a', 'b', 'x.json.zst')))
+
+    def test_status_failed_on_compression_error(self):
+        runner = CompressedFakeRunner(args(self.dir))
+        with mock.patch.object(g, 'compress_outputs', side_effect=g.CompressionError('k/1/x.json', 'exit status 1')):
+            result = runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
+        self.assertEqual('failed', result['status'])
+        self.assertEqual('compression k/1/x.json: exit status 1', result['reason'])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '1')))
+        self.assertEqual('failed', g.read_json(os.path.join(self.dir, 'status', '1.json'))['status'])
+
+    def test_status_of_a_done_repository_and_report(self):
+        runner = CompressedFakeRunner(args(self.dir))
+        result = runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
+        self.assertEqual('done', result['status'])
+        self.assertEqual(1, result['compression']['files'])
+        self.assertTrue(os.path.exists(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '1',
+                                                    'oracles-datapoints-0.json.zst')))
+        with mock.patch('builtins.print'):
+            summary = g.report(self.dir)
+        self.assertEqual(result['compression']['compressedBytes'], summary['compressedBytes'])
+
+    def test_stopped_during_compression_leaves_no_status(self):
+        runner = CompressedFakeRunner(args(self.dir))
+        with mock.patch.object(g, 'compress_outputs', side_effect=g.Stopped()):
+            result = runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
+        self.assertIsNone(result)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'status', '1.json')))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '1')))
+
+
+class CompressedFakeRunner(FakeRunner):
+    outcomes = {}
 
 
 if __name__ == '__main__':
