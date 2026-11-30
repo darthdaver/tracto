@@ -619,11 +619,18 @@ class Runner:
         self.lock = threading.Lock()
         self.running = {}
         self.memory_kills = collections.Counter()
+        self.manifest = None  # the name of the manifest of this start (run)
 
     # The status of a repository: None when it has none (never run, or stopped)
     def status(self, repo_id):
         path = os.path.join(self.status_dir, f'{repo_id}.json')
         return read_json(path) if os.path.exists(path) else None
+
+    def write_status(self, repo_id, result):
+        """Last: with the manifest of this start and the time it ends (UTC)."""
+        result['manifest'] = self.manifest
+        result['finishedAt'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        write_json(os.path.join(self.status_dir, f'{repo_id}.json'), result)
 
     def to_run(self, repos):
         selected = []
@@ -685,7 +692,7 @@ class Runner:
             remove_outputs(self.output, repo_id)
             result.update({'status': 'failed', 'reason': f'runner error {name}', 'error': str(error),
                            'seconds': round(time.time() - start, 1)})
-            write_json(os.path.join(self.status_dir, f'{repo_id}.json'), result)
+            self.write_status(repo_id, result)
         except Exception as e:
             log(f'{repo_id}: no status written ({type(e).__name__}: {e}): it runs again at the next start')
             return None
@@ -712,7 +719,7 @@ class Runner:
             shutil.rmtree(path, ignore_errors=True)
         if result['status'] != 'done':
             remove_outputs(self.output, repo_id)
-        write_json(os.path.join(self.status_dir, f'{repo_id}.json'), result)
+        self.write_status(repo_id, result)
         return result
 
     def generate(self, job, path, result):
@@ -828,6 +835,8 @@ class Runner:
             sys.exit('zstd is not installed: the outputs are compressed with it (brew install zstd, or apt install zstd)')
         signal.signal(signal.SIGINT, self.stop)
         signal.signal(signal.SIGTERM, self.stop)
+        self.manifest = os.path.basename(write_manifest(self.run_dir, self.args, sys.argv))
+        log(f'manifest: manifests/{self.manifest}')
         queue = collections.deque(self.to_run(repos))
         log(f'run: {len(repos)} repositories, {len(queue)} to run, at most {self.args.jobs} at a time, '
             f'memory limit {self.limit / GIB:.1f} GiB, reservation {self.reservation / GIB:.1f} GiB each')
@@ -848,9 +857,12 @@ class Runner:
                 if result is None and job.memory_kill:
                     self.memory_kills[job.repo['id']] += 1
                     if self.memory_kills[job.repo['id']] >= MEMORY_KILLS_BEFORE_FAILURE:
-                        write_json(os.path.join(self.status_dir, f'{job.repo["id"]}.json'),
-                                   {'id': job.repo['id'], 'name': job.repo['name'], 'commit': job.repo['commit'],
-                                    'status': 'failed', 'reason': 'memory pressure'})
+                        try:
+                            self.write_status(job.repo['id'], {'id': job.repo['id'], 'name': job.repo['name'],
+                                                               'commit': job.repo['commit'], 'status': 'failed',
+                                                               'reason': 'memory pressure'})
+                        except Exception as e:
+                            log(f'{job.repo["id"]}: no status written ({type(e).__name__}: {e}): it runs again at the next start')
                     else:
                         queue.append(job.repo)
                 elif result is not None:
@@ -1010,7 +1022,6 @@ def main():
         if args.limit:
             repos = repos[:args.limit]
         os.makedirs(args.run_dir, exist_ok=True)
-        log(f'manifest: {write_manifest(args.run_dir, args, sys.argv)}')
         sys.exit(Runner(args).run(repos))
     else:
         report(args.run_dir)

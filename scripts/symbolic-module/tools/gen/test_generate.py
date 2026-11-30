@@ -332,6 +332,15 @@ class RunnerTest(TempDirTest):
         patch = mock.patch.object(g, 'memory_used', lambda: 0)
         patch.start()
         self.addCleanup(patch.stop)
+        # The manifest of each start (its tools are not run here)
+        self.manifests = []
+
+        def write_manifest(run_dir, a, argv):
+            self.manifests.append(run_dir)
+            return os.path.join(run_dir, 'manifests', '20261130T120000Z.json')
+        patch = mock.patch.object(g, 'write_manifest', write_manifest)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def status(self, repo_id):
         path = os.path.join(self.dir, 'status', f'{repo_id}.json')
@@ -479,6 +488,23 @@ class RunnerTest(TempDirTest):
         with mock.patch('builtins.print'):
             self.assertEqual(0, Raising(args(self.dir, jobs=1)).run(REPOS))
         self.assertEqual(['done', None, 'done', 'done'], [(self.status(r['id']) or {}).get('status') for r in REPOS])
+
+    def test_every_status_names_the_manifest_of_its_start(self):
+        def memory_killed(job):
+            job.memory_kill = True
+            raise g.Stopped()
+
+        def broken(job):
+            raise ValueError('a bug of the runner')
+        FakeRunner.outcomes = {'2': memory_killed, '3': broken, '4': {'status': 'skipped', 'reason': 'no JUnit test'}}
+        self.assertEqual(0, FakeRunner(args(self.dir)).run(REPOS))
+        self.assertEqual([self.dir], self.manifests)  # one manifest per start
+        self.assertEqual(['done', 'failed', 'failed', 'skipped'], [self.status(r['id'])['status'] for r in REPOS])
+        self.assertEqual('memory pressure', self.status('2')['reason'])
+        for repo in REPOS:
+            status = self.status(repo['id'])
+            self.assertEqual('20261130T120000Z.json', status['manifest'])
+            self.assertRegex(status['finishedAt'], r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
 
     def test_memory_pressure_queues_again_then_fails(self):
         attempts = []
