@@ -633,6 +633,27 @@ class RunnerTest(TempDirTest):
             self.assertIsNone(runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner)))
         self.assertIsNone(self.status('1'))
 
+    def test_a_stop_file_drains_the_run(self):
+        # <run>/STOP: the running repositories end, no new one starts (logged once)
+        def creates_the_stop_file(job):
+            open(os.path.join(self.dir, 'STOP'), 'w').close()
+            return {'status': 'done', 'reason': None}
+        FakeRunner.outcomes = {'1': creates_the_stop_file}
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(3, FakeRunner(args(self.dir, jobs=1)).run(REPOS))
+        self.assertEqual(['done', None, None, None], [(self.status(r['id']) or {}).get('status') for r in REPOS])
+        self.assertEqual(1, output.getvalue().count('STOP exists'))
+        # Still there at the next start: nothing starts
+        FakeRunner.outcomes = {}
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(3, FakeRunner(args(self.dir, jobs=1)).run(REPOS))
+        self.assertEqual([None] * 3, [self.status(r['id']) for r in REPOS[1:]])
+        os.remove(os.path.join(self.dir, 'STOP'))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(0, FakeRunner(args(self.dir, jobs=1)).run(REPOS))
+        self.assertEqual(['done'] * 4, [self.status(r['id'])['status'] for r in REPOS])
+
     def test_no_repository_starts_when_the_disk_is_full(self):
         FakeRunner.outcomes = {}
         runner = FakeRunner(args(self.dir, min_free_disk_gb=10 ** 9))

@@ -901,7 +901,8 @@ class Runner:
         threading.Thread(target=self.watch_memory, daemon=True).start()
         pool = ThreadPoolExecutor(self.args.jobs)
         futures = {}
-        disk_full = False
+        disk_full = draining = False
+        stop_file = os.path.join(self.run_dir, 'STOP')
         while (queue or futures) and not self.stopping:
             for future in [f for f in futures if f.done()]:
                 job = futures.pop(future)
@@ -933,19 +934,22 @@ class Runner:
                 if not disk_full:
                     log(f'free disk {free / GIB:.0f} GiB under {self.args.min_free_disk_gb} GiB: no new repository')
                 disk_full = True
-            if queue and not disk_full and len(futures) < self.args.jobs and self.admits(len(futures)):
+            if not draining and os.path.exists(stop_file):  # the operator drains the run
+                log(f'{stop_file} exists: no new repository, the running ones end (remove it before the next start)')
+                draining = True
+            if queue and not disk_full and not draining and len(futures) < self.args.jobs and self.admits(len(futures)):
                 job = Job(queue.popleft(), self)
                 job.started = time.time()
                 with self.lock:
                     self.running[job.repo['id']] = job
                 futures[pool.submit(self.process, job)] = job
                 continue
-            if disk_full and not futures:
+            if (disk_full or draining) and not futures:
                 break
             time.sleep(1)
         pool.shutdown(wait=True)
-        log(f'run: {"stopped" if self.stopping else "paused (disk)" if disk_full else "complete"}')
-        return 2 if disk_full else 1 if self.stopping else 0
+        log(f'run: {"stopped" if self.stopping else "paused (disk)" if disk_full else "drained (STOP)" if draining else "complete"}')
+        return 2 if disk_full else 1 if self.stopping else 3 if draining else 0
 
 
 def processes_using(run_dir):
