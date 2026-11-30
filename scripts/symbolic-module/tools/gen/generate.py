@@ -46,6 +46,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -428,15 +429,24 @@ def compress_outputs(output, repo_id, log_path, job=None, timeout=ZSTD_SECONDS):
     """Every JSON output of a repository becomes `<file>.zst` (zstd, then `zstd -t`, then the JSON is removed).
     Returns the number of files and the bytes before and after."""
     files = []
+    directory = output
     try:
-        for kind in sorted(os.listdir(output)) if os.path.isdir(output) else []:
+        try:
+            kinds = sorted(os.listdir(output))
+        except FileNotFoundError:
+            kinds = []
+        for kind in kinds:
             directory = os.path.join(output, kind, repo_id)
-            if not os.path.isdir(directory):  # a kind this repository has no output in
+            try:
+                is_directory = stat.S_ISDIR(os.stat(directory).st_mode)
+            except (FileNotFoundError, NotADirectoryError):  # a kind this repository has no output in
+                continue
+            if not is_directory:
                 continue
             for root, _, names in os.walk(directory, onerror=raise_error):
                 files.extend(os.path.join(root, n) for n in names if n.endswith('.json'))
     except OSError as e:
-        failed = os.path.relpath(e.filename, output) if e.filename else os.path.relpath(directory, output)
+        failed = os.path.relpath(e.filename or directory, output)
         raise CompressionError(failed, str(e))
     result = {'files': 0, 'bytes': 0, 'compressedBytes': 0}
     zstd = shutil.which('zstd')

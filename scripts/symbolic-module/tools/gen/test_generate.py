@@ -640,6 +640,21 @@ class CompressionTest(TempDirTest):
                 g.compress_outputs(out, '7', self.log_path())
         self.assertEqual(os.path.join('raw-tokens-dataset-training', '7', 'a'), caught.exception.path)
 
+    def test_a_permission_error_on_the_repository_directory_fails_the_repository(self):
+        runner = CompressedFakeRunner(args(self.dir))
+        real = os.stat
+        target = os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '1')
+
+        def stat(path, *a, **k):
+            if os.fspath(path) == target:
+                raise PermissionError(13, 'Permission denied', target)
+            return real(path, *a, **k)
+        with mock.patch.object(g.os, 'stat', stat):
+            result = runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
+        self.assertEqual('failed', result['status'])
+        self.assertTrue(result['reason'].startswith('compression raw-tokens-dataset-training/1: '), result['reason'])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '1')))
+
     def test_stopped_during_compression_leaves_no_status(self):
         runner = CompressedFakeRunner(args(self.dir))
         with mock.patch.object(g, 'compress_outputs', side_effect=g.Stopped()):
