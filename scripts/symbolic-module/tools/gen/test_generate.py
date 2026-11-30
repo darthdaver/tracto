@@ -472,9 +472,9 @@ class RunnerTest(TempDirTest):
             text = f.read()
         self.assertIn('Traceback', text)
         self.assertIn('json.decoder.JSONDecodeError', text)
-        # Its outputs and its clone are removed
+        # Its outputs are removed; its clone is kept, as for any failure (the evidence)
         self.assertFalse(os.path.exists(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '2')))
-        self.assertFalse(os.path.exists(os.path.join(self.dir, 'work', '2')))
+        self.assertTrue(os.path.isdir(os.path.join(self.dir, 'work', '2')))
         self.assertTrue(os.path.exists(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '3')))
 
     def test_a_status_that_cannot_be_written_does_not_stop_the_run(self):

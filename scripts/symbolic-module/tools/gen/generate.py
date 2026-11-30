@@ -46,7 +46,7 @@ Subcommands:
            the start (`manifest`) and the time it ended (`finishedAt`, UTC). The outputs of a repository that is not
            done are removed; the clone of a done or skipped one is deleted (--keep-repos keeps it).
       An unexpected error of the runner fails its repository (`runner error <type>`, the traceback in
-      <run-dir>/logs/<id>/runner-error.log, outputs and clone removed); the run goes on.
+      <run-dir>/logs/<id>/runner-error.log, outputs removed, the clone kept as for any failure); the run goes on.
       Resumable: a repository with a status is not run again; the partial outputs of one without a status are removed
       before it runs. `--retry-failed`: the failed ones run again, not the timeouts. `--retry-timeouts`: the timeouts
       only, once, with the oracles and tokens limits doubled (the status keeps the one it replaces under `retry`).
@@ -730,11 +730,11 @@ class Runner:
             remove_outputs(self.output, repo['id'])
             return None
         except Exception as e:  # not KeyboardInterrupt nor SystemExit
-            return self.runner_error(job, path, start, result, e)
+            return self.runner_error(job, start, result, e)
 
-    def runner_error(self, job, path, start, result, error):
-        """The repository fails: traceback logged, outputs and clone removed, then the status; None when even that
-        fails (it runs again at the next start)."""
+    def runner_error(self, job, start, result, error):
+        """The repository fails: traceback logged, outputs removed (the clone kept, as for any failure), then the
+        status; None when even that fails (it runs again at the next start)."""
         repo_id = job.repo['id']
         name = type(error).__name__
         log(f'{repo_id}: runner error {name}: {error} (logs/{repo_id}/runner-error.log)')
@@ -745,7 +745,6 @@ class Runner:
         except OSError as e:
             log(f'{repo_id}: runner-error.log not written: {e}')
         try:
-            shutil.rmtree(path, ignore_errors=True)
             remove_outputs(self.output, repo_id)
             result.update({'status': 'failed', 'reason': f'runner error {name}', 'error': str(error),
                            'seconds': round(time.time() - start, 1)})
