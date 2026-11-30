@@ -132,6 +132,9 @@ before cloning repositories for the mining, before the large run, and before del
    An eligible candidate fills its cell (size × JUnit version) until the cell has **20 projects**; then 5 more per
    cell for validation. Every candidate and the reason it was refused are written to a CSV. A cell that is not full
    by the selection deadline is reported, never filled from another cell.
+   - (2026-11-30, the author) multi-module projects are eligible, and the correctness script (`rqs`) is extended to run
+     each target in its module before the experiments; no Docker (the reasons in `docs/issta2027-dataset-numbers.md`,
+     section 5, "Environment"); the selection runs on the Mac where the correctness experiment will run.
 7. **The repositories created after T** (decision 10): all go to the experiment set when they meet the same checks;
    `matevip/mateclaw` and `mateaix/mateclaw` count once.
 8. **Split** (decided 2026-11-26; seeded, written to CSV files and to the manifest):

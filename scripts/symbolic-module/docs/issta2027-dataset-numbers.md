@@ -174,6 +174,25 @@ targets; the size of the experiment set under each filter.
 The same measures between the targets and the fine-tuning data (other repositories) are computed after the
 generation (section 6, check 4, extended to near-duplicates).
 
+### Environment of the selection and of the correctness experiment
+
+Decided with the author on 2026-11-30. The selection builds and runs the tests on the machine where the correctness
+experiment will run them (macOS 27 on Apple silicon, Maven 3.9.4, Amazon Corretto JDKs), so that a target counted as
+passing can be run by the experiment:
+
+- **No Docker.** Tests that need external services started in containers (databases or brokers through
+  Testcontainers, Quarkus dev services) count as not passing; the other tests of the same projects still count.
+  Reasons: such tests depend on container images pulled at run time (tags that move), on the network and on timing,
+  so they are hard to reproduce; the experiment runs every generated oracle, and starting containers for each run
+  would cost hours per project; they run the containers of unknown projects on the machine; and the approach targets
+  the oracle of a test, which these tests do not need to show. Scope stated in the paper: tests that run without
+  external services.
+- **Multi-module projects are eligible** (multi-module is recorded per project); the correctness experiment's script,
+  which compiles the tests of the root module only, is extended to run each target in its module before the
+  experiments.
+- Projects whose build refuses the operating system (e.g. a Maven enforcer rule requiring Linux:
+  `tmseidel/ai-git-bot`) are refused: they could not run in the experiment either.
+
 ### Selection procedure
 
 Each size group is put in a seeded random order. Going down each order, a candidate is cloned with its history since
