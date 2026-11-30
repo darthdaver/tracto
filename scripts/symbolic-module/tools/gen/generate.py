@@ -742,8 +742,9 @@ class Runner:
                 job.finishing = True
             try:
                 result['compression'] = compress_outputs(self.output, repo_id, os.path.join(self.logs, repo_id, 'compression.log'), job)
-            except CompressionError as e:
-                result.update({'status': 'failed', 'reason': f'compression {e}'})
+            except CompressionError as e:  # a stable reason (report groups by it), the file and the error apart
+                result.update({'status': 'failed', 'reason': 'compression failed', 'error': e.reason,
+                               'failedPath': os.path.relpath(os.path.join(self.output, e.path), self.run_dir)})
             finally:
                 job.finishing = False
         result['seconds'] = round(time.time() - start, 1)
@@ -765,10 +766,12 @@ class Runner:
         result['javaFiles'] = len(fingerprints)
         result['javaFilesUnreadable'] = sum(1 for row in fingerprints if row[1] == UNREADABLE)
         result['javaFilesSymlinks'] = sum(1 for row in fingerprints if row[1] == SYMLINK)
+        fingerprints_path = os.path.join(self.run_dir, 'fingerprints', f'{repo_id}.tsv')
         try:
-            write_fingerprints(os.path.join(self.run_dir, 'fingerprints', f'{repo_id}.tsv'), fingerprints)
+            write_fingerprints(fingerprints_path, fingerprints)
         except OSError as e:
-            return {'status': 'failed', 'reason': f'fingerprints: {e}'}
+            return {'status': 'failed', 'reason': 'fingerprints failed', 'error': str(e),
+                    'failedPath': os.path.relpath(fingerprints_path, self.run_dir)}
         if not os.path.exists(os.path.join(path, 'pom.xml')):
             return {'status': 'skipped', 'reason': 'no pom.xml'}
         if not has_junit_tests(path):

@@ -853,7 +853,8 @@ class FingerprintTest(TempDirTest):
         with mock.patch.object(g.os, 'replace', side_effect=OSError('No space left on device')):
             outcome, _ = self.generate_with_clone(['A.java'])
         self.assertEqual('failed', outcome['status'])
-        self.assertEqual('fingerprints: No space left on device', outcome['reason'])
+        self.assertEqual(('fingerprints failed', 'fingerprints/7.tsv', 'No space left on device'),
+                         (outcome['reason'], outcome['failedPath'], outcome['error']))
         self.assertEqual([], os.listdir(os.path.join(self.dir, 'fingerprints')))
 
 @unittest.skipIf(shutil.which('zstd') is None, 'zstd is not installed')
@@ -937,9 +938,20 @@ class CompressionTest(TempDirTest):
         with mock.patch.object(g, 'compress_outputs', side_effect=g.CompressionError('k/1/x.json', 'exit status 1')):
             result = runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
         self.assertEqual('failed', result['status'])
-        self.assertEqual('compression k/1/x.json: exit status 1', result['reason'])
+        self.assertEqual(('compression failed', 'output/k/1/x.json', 'exit status 1'),
+                         (result['reason'], result['failedPath'], result['error']))
         self.assertFalse(os.path.exists(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '1')))
         self.assertEqual('failed', g.read_json(os.path.join(self.dir, 'status', '1.json'))['status'])
+
+    def test_report_groups_the_compression_failures(self):
+        # The path and the error are in their own keys: one reason, whatever the file
+        for repo_id, path in (('1', 'k/1/x.json'), ('2', 'k/2/y.json')):
+            runner = CompressedFakeRunner(args(self.dir))
+            with mock.patch.object(g, 'compress_outputs', side_effect=g.CompressionError(path, 'exit status 1')):
+                runner.process(g.Job({'id': repo_id, 'name': 'o/r', 'commit': 'c'}, runner))
+        with mock.patch('builtins.print'):
+            summary = g.report(self.dir)
+        self.assertEqual({'failed: compression failed': 2}, summary['byReason'])
 
     def test_status_of_a_done_repository_and_report(self):
         runner = CompressedFakeRunner(args(self.dir))
@@ -971,8 +983,9 @@ class CompressionTest(TempDirTest):
 
     def assert_failed_and_cleaned(self, result, reason):
         self.assertEqual('failed', result['status'])
-        self.assertIn(reason, result['reason'])
-        self.assertTrue(result['reason'].startswith('compression raw-tokens-dataset-training/1/oracles-datapoints-0.json: '))
+        self.assertEqual('compression failed', result['reason'])
+        self.assertIn(reason, result['error'])
+        self.assertEqual('output/raw-tokens-dataset-training/1/oracles-datapoints-0.json', result['failedPath'])
         self.assertEqual('failed', g.read_json(os.path.join(self.dir, 'status', '1.json'))['status'])
         self.assertFalse(os.path.exists(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '1')))
 
@@ -1020,7 +1033,8 @@ class CompressionTest(TempDirTest):
         with mock.patch.object(g.os, 'stat', stat):
             result = runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
         self.assertEqual('failed', result['status'])
-        self.assertTrue(result['reason'].startswith('compression raw-tokens-dataset-training/1: '), result['reason'])
+        self.assertEqual(('compression failed', 'output/raw-tokens-dataset-training/1'), (result['reason'], result['failedPath']))
+        self.assertIn('Permission denied', result['error'])
         self.assertFalse(os.path.exists(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '1')))
 
     def test_stopped_during_compression_leaves_no_status(self):
