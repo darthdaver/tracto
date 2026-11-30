@@ -83,6 +83,11 @@ SEEDS = {'walk': 20261127, 'order': 20261128}
 SEART_CSV = os.path.join(REPO_ROOT, 'resources', 'seart-github-repos-updated.csv')
 SPLIT_CSV = os.path.join(REPO_ROOT, 'resources', 'issta2027-split.csv')
 ZSTD_LEVEL, ZSTD_SECONDS = 3, 3600  # per file
+# The repositories of the list (resources/seart-github-repos*.csv), for the manifest
+SOURCE = ('SEART GitHub Search export of 2026-11-26: main language Java, at least 100 commits, 10 contributors, 10 stars, '
+          '50 issues, last commit on or after 2026-03-15; forks and non-permissive licences removed (tools/gen/repo_list.py)')
+# The code of a run: the module, the runner and the resolver (gitDirty)
+CODE_PATHS = ('scripts/symbolic-module/src', 'scripts/symbolic-module/tools/gen', 'scripts/symbolic-module/tools/deps')
 
 
 def log(message):
@@ -991,6 +996,15 @@ def tool_text(command, cwd=None):
     return text if done.returncode == 0 else f'exit status {done.returncode}: {text}'
 
 
+def tool_output(command, cwd=None):
+    """Stdout of a tool; None when it fails."""
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=60, cwd=cwd, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
 def first_line(text):
     lines = text.strip().splitlines()
     return lines[0] if lines else ''
@@ -999,14 +1013,17 @@ def first_line(text):
 def write_manifest(run_dir, args, argv):
     """<run>/manifests/<UTC timestamp>.json: what a reader needs to reproduce the run; one per start."""
     git = tool_text(['git', 'rev-parse', 'HEAD'], cwd=REPO_ROOT)
-    dirty = tool_text(['git', 'status', '--porcelain', '--', 'scripts/symbolic-module/src'], cwd=REPO_ROOT)
+    dirty = tool_output(['git', 'status', '--porcelain', '--', *CODE_PATHS], cwd=REPO_ROOT)
     manifest = {
         'argv': list(argv),
         'jarSha256': sha256_file(args.jar),
         'configSha256': sha256_file(args.config),
         'reposSha256': sha256_file(args.repos),
+        'generateSha256': sha256_file(os.path.abspath(__file__)),
+        'resolveMavenSha256': sha256_file(RESOLVE_MAVEN),
         'gitCommit': first_line(git),
-        'gitDirty': bool(dirty.strip()),
+        'gitDirty': None if dirty is None else bool(dirty.strip()),  # None: git failed
+        'source': SOURCE,
         'java': first_line(tool_text([JAVA, '-version'])),
         'mvn': first_line(tool_text(['mvn', '-version'])),
         'zstd': first_line(tool_text(['zstd', '--version'])),

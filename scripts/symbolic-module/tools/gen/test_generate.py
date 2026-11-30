@@ -1056,10 +1056,15 @@ class ManifestTest(TempDirTest):
     def sha(self, text):
         return hashlib.sha256(text.encode()).hexdigest()
 
+    git_status = None  # a callable replacing `git status`
+
     def fake_run(self, command, **kwargs):
         if command[0] == 'git' and 'rev-parse' in command:
             return subprocess.CompletedProcess(command, 0, 'abc123\n', '')
         if command[0] == 'git':
+            self.git_commands.append(command)
+            if self.git_status is not None:
+                return self.git_status(command)
             return subprocess.CompletedProcess(command, 0, ' M src/A.java\n', '')
         if command[0].endswith('java'):
             return subprocess.CompletedProcess(command, 0, '', 'openjdk version "21.0.6"\nmore\n')
@@ -1068,6 +1073,7 @@ class ManifestTest(TempDirTest):
         return subprocess.CompletedProcess(command, 0, '*** zstd v1.5.6\n', '')
 
     def manifest(self, run_dir, **overrides):
+        self.git_commands = []
         values = dict(jar=self.write('t.jar', 'jar'), config=self.write('c.json', '{}'), repos=self.write('r.csv', 'id\n1\n'))
         values.update(overrides)
         a = args(run_dir, **values)
@@ -1096,6 +1102,29 @@ class ManifestTest(TempDirTest):
         for key in ('seartSha256', 'splitSha256'):
             self.assertIn(key, m)
         self.assertRegex(os.path.basename(path), r'^\d{8}T\d{6}Z\.json$')
+        # The code of the run: the module, the runner and the resolver
+        self.assertEqual([['git', 'status', '--porcelain', '--', 'scripts/symbolic-module/src',
+                           'scripts/symbolic-module/tools/gen', 'scripts/symbolic-module/tools/deps']], self.git_commands)
+        with open(g.__file__, 'rb') as f:
+            self.assertEqual(hashlib.sha256(f.read()).hexdigest(), m['generateSha256'])
+        with open(g.RESOLVE_MAVEN, 'rb') as f:
+            self.assertEqual(hashlib.sha256(f.read()).hexdigest(), m['resolveMavenSha256'])
+        self.assertEqual('SEART GitHub Search export of 2026-11-26: main language Java, at least 100 commits, 10 '
+                         'contributors, 10 stars, 50 issues, last commit on or after 2026-03-15; forks and non-permissive '
+                         'licences removed (tools/gen/repo_list.py)', m['source'])
+
+    def test_git_failure_is_not_dirty_but_unknown(self):
+        run_dir = os.path.join(self.dir, 'run')
+        os.makedirs(run_dir)
+        self.git_status = lambda command: subprocess.CompletedProcess(command, 128, '', 'fatal: not a git repository\n')
+        self.assertIsNone(read_json_file(self.manifest(run_dir))['gitDirty'])
+
+        def missing(command):
+            raise FileNotFoundError('git')
+        self.git_status = missing
+        self.assertIsNone(read_json_file(self.manifest(run_dir))['gitDirty'])
+        self.git_status = lambda command: subprocess.CompletedProcess(command, 0, '', '')
+        self.assertIs(False, read_json_file(self.manifest(run_dir))['gitDirty'])
 
     def test_missing_file_is_null(self):
         run_dir = os.path.join(self.dir, 'run')
