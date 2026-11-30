@@ -126,17 +126,26 @@ deadline.
    **Every new test method is kept in the dataset with its measures** (decided by the author on 2026-11-30): nothing
    is dropped for leakage or similarity at this stage, so that the experiments can be repeated with more or less
    restrictive filters. The measures, per oracle, in `resources/issta2027-targets.csv`:
-   - `oldLines`: the lines of the method whose author or committer date is before T (`git blame -M -C -C`, which
-     follows lines moved or copied from other files of the same commit): a test written before T and merged after
-     it (e.g. a rebased pull request), or moved and edited;
+   - `oldLines`: the lines of the method whose author or committer date is before T (`git blame -w -M -C -C`, which
+     ignores whitespace changes and follows lines moved or copied from other files of the same commit): a test
+     written before T and merged after it (e.g. a rebased pull request), reformatted, or moved and edited;
    - `duplicate`: the oracle, with its test prefix and local names aside, already existed in a test of the
      repository at T (a copy of an older test);
    - `seen`: the assertion alone already appeared in a test at T;
    - `similarity`, `mostSimilar`: below.
 
    **Default filter** (the main experiment, and the eligibility of a project): `oldLines` = 0 and not `duplicate`.
+   Only oracles of JUnit 4 or Jupiter test classes count toward the 10. Test files: `*.java` under `src/test/`,
+   except `src/test/resources/` and archetype templates. A repository created before T whose history starts after T
+   (rewritten history), or with a test file at T that tree-sitter cannot parse, is refused (about 1% of the projects
+   in a probe on 134 repositories). The history since T is fetched shallow and deepened until every boundary commit
+   is dated before T.
 2. It **builds and these tests pass** at the pinned commit, because the experiments run the generated oracles. JDKs
-   tried: 8, 11, 17, 21, 25, 26, 27 (Amazon Corretto), the one matching the Java version the project declares first.
+   tried: 8, 11, 17, 21, 25, 26, 27 (Amazon Corretto), the one matching the Java version the project declares first
+   (21 first when none is declared). Build: `mvn clean install -DskipTests` with the flags of the correctness
+   experiment; tests: `mvn test -Dtest=<targets> -DargLine= -Dmaven.test.failure.ignore=true` (as the correctness
+   experiment, which blanks `argLine`), results read from the surefire reports. Whether a project is multi-module is
+   recorded.
 3. Its owner has a **single Maven repository** in the list (section 6).
 
 ### Similarity of the targets to the tests written before the cutoff
@@ -172,7 +181,8 @@ T and checked; an eligible candidate fills its group (size × JUnit version) unt
 to validation. Every candidate and the reason it was refused are written to a CSV file. A group that cannot be
 filled is reported as it is, never filled from another group.
 
-Candidates (Maven, owner with a single Maven repository): small 196, medium 249, large 266.
+Candidates (Maven, created before T, owner with a single Maven repository): small 194, medium 248, large 257; plus
+the 19 repositories created after T, evaluated apart.
 
 Results **(to fill)**: seed; candidates examined per group; refused by reason; accepted per group; oracles per group.
 
@@ -200,6 +210,13 @@ The experiment projects are excluded entirely from the fine-tuning. Similar proj
 
 Not guaranteed (threats to validity): a similar style between unrelated projects (same style guide, same template),
 which has no measurable definition; edited copies of files, which exact fingerprints do not catch.
+
+Threats on what counts as new (found by the final review of the selection code): seen only from the history since T,
+a test deleted before T and restored after it, a commented-out test re-enabled after T, and a pull request written
+before T but squash-merged after it look new; JUnit 3 tests (no annotation) migrated after T look new except for
+their old lines; targets declared in abstract classes are never reported as passing (they run under the names of the
+subclasses). Planned mitigation for the chosen projects: a search of the target bodies in their full history before
+T, recorded as one more measure (`seenInHistory`). **(to fill)**
 
 ## 7. Scope of the oracles
 

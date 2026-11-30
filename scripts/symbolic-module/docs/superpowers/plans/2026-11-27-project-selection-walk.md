@@ -283,8 +283,8 @@ class BuildTest(unittest.TestCase):
   - `evaluate(repo: dict, work: str, logs: str) -> dict` — `{'id', 'name', 'status': 'eligible' | 'refused',
     'reason', 'jdk', 'junit', 'oracles', 'targets': [Target as dict + 'passed']}` (`oracles`: the oracles under the
     default filter in passing methods); reasons: `clone`, `history starts after the cutoff although created before it`
-    (base None and `createdAt` before T), `unreadable test file at the cutoff` (a `base_parse_error_files` entry that
-    also holds a new method), `fewer than 10 oracles in new tests (N)` (default filter; no build then), `does not
+    (base None and `createdAt` before T), `unreadable test file at the cutoff (N)` (any test file at the cutoff that
+    tree-sitter cannot fully parse; ruling of the execution record), `fewer than 10 oracles in new tests (N)` (default filter; no build then), `does not
     build with any JDK`, `fewer than 10 oracles in new tests that
     pass (N)`, `JUnit version unknown`; the clone deleted afterwards.
   - `assign(order: dict[str, list[str]], evaluations: dict[str, dict]) -> dict[str, tuple[str, str]]` — id →
@@ -363,3 +363,54 @@ experiment, validation, oracles; the after-T results.
   author, with any cell that is not full.
 - [ ] **Step 5: Commit** the two resources files and the two docs, message
   `[SYMBOLIC MODULE] The experiment, validation and fine-tuning projects of the ISSTA 2027 datasets`.
+
+
+## Execution record (2026-11-27 to 2026-11-30)
+
+Tasks 1–4 implemented by subagents, each reviewed (spec and quality), then a final whole-branch review and one fix
+wave (commits e5b2b80b..4a683f00; 84 walk tests). Rulings made by the controller during the execution, each with its
+cost if wrong:
+
+- Ruling: execute in the current working tree, no new worktree — the author works on this branch and the venv/tmp paths are relative to it — cost if wrong: untracked files of the author nearby (implementers add only their own files).
+- | T3 -> T4 | check_jdks() | T4 text does not call it. Ruling: `walk.py run` calls walk_build.check_jdks() once at start — T3 says "called once when the walk starts" — cost: none |
+- Ruling: --shallow-since=2026-03-02T00:00:00Z instead of the bare date — git reads a bare date at the current time of day; the exact T is the spec — cost if wrong: none.
+- Ruling: deepen only when shallow, and repeat --deepen=1 (max 10) until every shallow commit is before T; otherwise fetch fails — one deepen leaves merged pre-T branches shallow and makes old lines look new (leakage) — cost: a few candidates refused.
+- Ruling: committer time >= T also required per line — spec step 6 says author and committer dates — cost: a few targets fewer.
+- Ruling: blame with -M -C -C (moves/copies within the commit, including into new files) — a test moved to another file and edited after T otherwise counts as new (leakage); copied blocks of >= 40 chars are then attributed to their older origin — cost: copied-but-new tests dropped (conservative).
+- Ruling: Minor 4 (broad except: a base file that raises loses its methods from the name/body/duplicate/similarity rules) enters the fix round — an old test can then look new, with blame as the only backstop; record base parse failures separately — cost: one more field.
+- Task 2: minor (deferred): -C -C does not follow copy-paste-modify into an existing file from an untouched file — Ruling: kept; consistent with the similarity decision (resemblance is not leakage; recorded by duplicates/similarity) — cost if wrong: some copy-modified tests stay targets, visible in the similarity analysis.
+- Ruling: Task 3 dispatched while the Task 2 re-review runs (the reviewer is read-only on a packaged diff; one implementer at a time is kept) — saves a day on the calendar — cost if wrong: Task 3 rebuilt on a Target change (it uses only cls and name).
+- Ruling (for Task 4, from the Task 2 re-review out-of-scope note): refuse a candidate when base_parse_errors > 0 (any test file at the cutoff unreadable or partly parsed), reason 'unreadable test file at the cutoff (N)', instead of only when the file also holds a new method — a copy from an unreadable file into another existing file escapes the name/body/duplicate rules and blame — cost: some candidates refused; counted in the first 30 evaluations, revisited if frequent.
+- Ruling: Important 4 — the walk adds -DargLine= (parity with RQ2) and records multiModule per evaluation; multi-module projects stay eligible until the author decides (RQ2 extended, or single-module only as an extra refusal before the real walk) — cost if wrong: an extra refusal reason added before the walk starts.
+- Ruling: resolver locking for the shared ~/.m2 uses the options of tools/deps (file-lock + file-gav, already used with Maven 3.9.4), not file-gaecv — consistency with what is known to work — cost: none.
+- Ruling: fix wave also takes final-review minors 1 (exclude src/test/resources and archetype-resources), 3 (only junit4/jupiter oracles count), 8 (targets seen in reports), 9 (dated walk log lines); minors 4-7 documented as threats by the controller — cost: none.
+
+Minor findings left as they are (judged harmless or conservative by the reviews):
+
+- Task 1: minor (deferred): varargs parameters (spread_parameter) not normalized
+- Task 1: minor (deferred): only one declarator accepted for `T a = assertX(..)` oracles (module uses getVariable(0))
+- Task 1: minor (deferred): junit_flavour regex may match an import inside a comment or string
+- Task 1: minor (deferred): no test pins oracles inside anonymous classes / if / try blocks
+- Task 1: minor (deferred): switch case-group scope too narrow (a local of one case not renamed in a later case) — conservative
+- Task 1: minor (deferred): pattern variables (instanceof String s) not renamed, contrary to the docstring — conservative
+- Task 1: minor (deferred): resource scope includes catch clauses; method references x::foo not exempt from renaming
+- Task 2: minor (deferred): -C -C does not follow copy-paste-modify into an existing file from an untouched file — Ruling: kept; consistent with the similarity decision (resemblance is not leakage; recorded by duplicates/similarity) — cost if wrong: some copy-modified tests stay targets, visible in the similarity analysis.
+- Task 2: minor (deferred): no time limit on local git calls in mine; -C -C is 13x slower on tracto
+- Task 2: minor (deferred): fetch raises FileExistsError on an existing path (documented for Task 4)
+- Task 2: minor (deferred): test filter hides a ResourceWarning whose cause is generate.run_process (os.wait4 reaping a Popen)
+- Task 2: minor (deferred): record `git --version` with the walk output (blame heuristics vary); fetch/checkout use the user's global git config and hooks; Mined.targets typing
+- Task 3: minor (deferred): any .../target/surefire-reports folder accepted, incl. one committed under src (cleaned before the run, so no phantom pass)
+- Task 3: minor (deferred): TestFactory/TestTemplate/@DisplayName runs not matched -> read False (conservative undercount); check on real projects in the smoke run
+- Task 3: minor (deferred): several display-name-only targets of one class all read False; same (class, method) across modules ANDed; no $ nested case in the module test
+- Task 3: minor (deferred): redundant clean after `clean install`
+- Task 3: minor (deferred): docstring line over 120 chars (walk_build.py:148)
+- Task 2: minor (deferred): the --depth=1 fallback runs after any failure of the --shallow-since fetch; a timeout/network error then a post-T commit returns False without a reason line
+- Task 2: minor (deferred): theoretical — dropping every unsent shallow entry could delete .git/shallow (fails closed)
+- Task 4: minor (deferred): parallel-determinism test never reaches a full cell; near a full cell -j changes 'not examined' vs 'eligible, cell full' reasons (sets identical)
+- Task 4: minor (deferred): evaluate can raise (makedirs/mkdtemp outside the try) despite its docstring
+- Task 4: minor (deferred): runs.json written only at start and end (crash leaves end null)
+- Task 4: minor (deferred): duplicate ids in the info CSV not caught (real file has none)
+- Task 4: minor (deferred): transient network failure -> permanent 'clone' refusal; build timeouts more likely under -j 3; shared ~/.m2 written by concurrent `mvn install` (walk_build has no resolver file locks)
+- Task 4: minor (deferred): Ctrl-C waits for running builds (use --until)
+- Final: minor (deferred): a retried candidate past its group's full point reads 'not examined' (sets unchanged; in the backup and runs.json 'retried')
+- Final: minor (deferred): '(network)' patterns also match permanently missing artifacts; fetch retries also cover permanent git failures (150 s of pauses each)
