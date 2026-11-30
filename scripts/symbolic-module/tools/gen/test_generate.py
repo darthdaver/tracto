@@ -475,6 +475,40 @@ class FingerprintTest(TempDirTest):
         self.assertEqual(['A.java', 'src/B.java'], [line.split('\t')[0] for line in lines[1:]])
         self.assertEqual([], [n for n in os.listdir(os.path.join(self.dir, 'fingerprints')) if n != '7.tsv'])
 
+    def generate_with_clone(self, files, symlinks=()):
+        def fake_clone(repo, commit, path, log_path, job=None):
+            os.makedirs(path)
+            for name in files:
+                with open(os.path.join(path, name), 'w') as f:
+                    f.write('class X {}')
+            for name in symlinks:
+                os.symlink(os.path.join(path, 'missing-target'), os.path.join(path, name))
+            return True
+        runner = g.Runner(args(self.dir))
+        job = g.Job({'id': '7', 'name': 'o/r', 'commit': 'c'})
+        os.makedirs(os.path.join(runner.logs, '7'))
+        result = {}
+        with mock.patch.object(g, 'clone', fake_clone):
+            outcome = runner.generate(job, os.path.join(runner.work, '7'), result)
+        return outcome, result
+
+    def test_unreadable_file_is_listed_and_counted(self):
+        outcome, result = self.generate_with_clone(['A.java'], ['Broken.java'])
+        self.assertEqual('no pom.xml', outcome['reason'])
+        self.assertEqual((2, 1), (result['javaFiles'], result['javaFilesUnreadable']))
+        with open(os.path.join(self.dir, 'fingerprints', '7.tsv')) as f:
+            rows = [line.split('\t') for line in f.read().splitlines()[1:]]
+        self.assertEqual(['A.java', 'Broken.java'], [r[0] for r in rows])
+        self.assertEqual(['unreadable', '0'], rows[1][1:])
+        self.assertNotEqual('unreadable', rows[0][1])
+
+    def test_write_failure_fails_the_repository_and_leaves_no_temp_file(self):
+        with mock.patch.object(g.os, 'replace', side_effect=OSError('No space left on device')):
+            outcome, _ = self.generate_with_clone(['A.java'])
+        self.assertEqual('failed', outcome['status'])
+        self.assertEqual('fingerprints: No space left on device', outcome['reason'])
+        self.assertEqual([], os.listdir(os.path.join(self.dir, 'fingerprints')))
+
 
 if __name__ == '__main__':
     unittest.main()

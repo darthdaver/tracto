@@ -294,6 +294,9 @@ def can_admit(running, reservation, limit, used):
 
 # --------------------------------------------------------------------------------------------------------- repository
 
+UNREADABLE = 'unreadable'
+
+
 def normalize_java(text):
     """The code of a Java file without comments and whitespace (the literals are kept exactly, text blocks included)."""
     out = []
@@ -334,10 +337,15 @@ def java_fingerprints(repo):
         for name in files:
             if name.endswith('.java'):
                 path = os.path.join(root, name)
-                with open(path, 'rb') as f:
-                    text = f.read().decode('utf-8', errors='replace')
+                relative = os.path.relpath(path, repo).replace(os.sep, '/')
+                try:
+                    with open(path, 'rb') as f:
+                        text = f.read().decode('utf-8', errors='replace')
+                except OSError:
+                    found.append((relative, UNREADABLE, 0))  # kept in the list: nothing is lost silently
+                    continue
                 digest = hashlib.sha256(normalize_java(text).encode('utf-8')).hexdigest()
-                found.append((os.path.relpath(path, repo).replace(os.sep, '/'), digest, len(text.splitlines())))
+                found.append((relative, digest, len(text.splitlines())))
     return sorted(found)
 
 
@@ -345,11 +353,15 @@ def write_fingerprints(path, fingerprints):
     """Atomically (a file is either absent or complete)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     temporary = f'{path}.tmp{os.getpid()}'
-    with open(temporary, 'w') as f:
-        f.write('path\tsha256\tlines\n')
-        for row in fingerprints:
-            f.write('\t'.join(map(str, row)) + '\n')
-    os.replace(temporary, path)
+    try:
+        with open(temporary, 'w', encoding='utf-8', errors='replace') as f:
+            f.write('path\tsha256\tlines\n')
+            for row in fingerprints:
+                f.write('\t'.join(map(str, row)) + '\n')
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
 
 
 def has_junit_tests(repo):
@@ -478,8 +490,12 @@ class Runner:
             return {'status': 'failed', 'reason': 'clone'}
         # Before anything writes into the clone: the evidence of the leakage check
         fingerprints = java_fingerprints(path)
-        write_fingerprints(os.path.join(self.run_dir, 'fingerprints', f'{repo_id}.tsv'), fingerprints)
         result['javaFiles'] = len(fingerprints)
+        result['javaFilesUnreadable'] = sum(1 for row in fingerprints if row[1] == UNREADABLE)
+        try:
+            write_fingerprints(os.path.join(self.run_dir, 'fingerprints', f'{repo_id}.tsv'), fingerprints)
+        except OSError as e:
+            return {'status': 'failed', 'reason': f'fingerprints: {e}'}
         if not os.path.exists(os.path.join(path, 'pom.xml')):
             return {'status': 'skipped', 'reason': 'no pom.xml'}
         if not has_junit_tests(path):
