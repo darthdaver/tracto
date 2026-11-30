@@ -584,6 +584,36 @@ class CompressionTest(TempDirTest):
             summary = g.report(self.dir)
         self.assertEqual(result['compression']['compressedBytes'], summary['compressedBytes'])
 
+    def process_with(self, **patches):
+        runner = CompressedFakeRunner(args(self.dir))
+        real_remove, real_run = os.remove, g.run_process
+
+        def remove(path, *a, **k):
+            if path.endswith('.json'):
+                raise OSError('Read-only file system')
+            return real_remove(path, *a, **k)
+
+        def run(command, *a, **k):
+            if patches.get('popen') and '-t' not in command:
+                raise OSError('No space left on device')
+            return real_run(command, *a, **k)
+        with mock.patch.object(g.os, 'remove', remove if patches.get('remove') else real_remove), \
+                mock.patch.object(g, 'run_process', run):
+            return runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
+
+    def assert_failed_and_cleaned(self, result, reason):
+        self.assertEqual('failed', result['status'])
+        self.assertIn(reason, result['reason'])
+        self.assertTrue(result['reason'].startswith('compression raw-tokens-dataset-training/1/oracles-datapoints-0.json: '))
+        self.assertEqual('failed', g.read_json(os.path.join(self.dir, 'status', '1.json'))['status'])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '1')))
+
+    def test_an_os_error_removing_the_source_fails_the_repository(self):
+        self.assert_failed_and_cleaned(self.process_with(remove=True), 'Read-only file system')
+
+    def test_an_os_error_starting_zstd_fails_the_repository(self):
+        self.assert_failed_and_cleaned(self.process_with(popen=True), 'No space left on device')
+
     def test_stopped_during_compression_leaves_no_status(self):
         runner = CompressedFakeRunner(args(self.dir))
         with mock.patch.object(g, 'compress_outputs', side_effect=g.Stopped()):

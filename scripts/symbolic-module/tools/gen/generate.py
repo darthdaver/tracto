@@ -413,33 +413,56 @@ class CompressionError(Exception):
         self.reason = reason
 
 
+def raise_error(error):
+    raise error
+
+
+def remove_quietly(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 def compress_outputs(output, repo_id, log_path, job=None, timeout=ZSTD_SECONDS):
     """Every JSON output of a repository becomes `<file>.zst` (zstd, then `zstd -t`, then the JSON is removed).
     Returns the number of files and the bytes before and after."""
     files = []
-    for kind in sorted(os.listdir(output)) if os.path.isdir(output) else []:
-        for root, _, names in os.walk(os.path.join(output, kind, repo_id)):
-            files.extend(os.path.join(root, n) for n in names if n.endswith('.json'))
+    try:
+        for kind in sorted(os.listdir(output)) if os.path.isdir(output) else []:
+            for root, _, names in os.walk(os.path.join(output, kind, repo_id), onerror=raise_error):
+                files.extend(os.path.join(root, n) for n in names if n.endswith('.json'))
+    except OSError as e:
+        raise CompressionError(output, str(e))
     result = {'files': 0, 'bytes': 0, 'compressedBytes': 0}
     zstd = shutil.which('zstd')
     if files and zstd is None:
         raise CompressionError(output, 'zstd is not installed')
     for path in sorted(files):
         relative = os.path.relpath(path, output)
-        size = os.path.getsize(path)
-        steps = ([zstd, f'-{ZSTD_LEVEL}', '-q', '--no-progress', '-o', path + '.zst', path], [zstd, '-t', '-q', path + '.zst'])
-        for command in steps:
-            outcome = run_process(command, log_path, os.path.dirname(path), timeout, job)
-            if job is not None and job.cancelled():
-                raise Stopped()
-            if outcome['timeout'] or outcome['exit'] != 0:
-                if os.path.exists(path + '.zst'):
-                    os.remove(path + '.zst')
-                raise CompressionError(relative, 'timeout' if outcome['timeout'] else f'exit status {outcome["exit"]}')
-        os.remove(path)
+        try:
+            size = os.path.getsize(path)
+            steps = ([zstd, f'-{ZSTD_LEVEL}', '-q', '--no-progress', '-o', path + '.zst', path],
+                     # The zstd CLI stores the XXH64 checksum of the content it read (on by default) and `zstd -t`
+                     # decompresses and checks it: a file that passes decodes to the bytes read from the source
+                     [zstd, '-t', '-q', path + '.zst'])
+            for command in steps:
+                outcome = run_process(command, log_path, os.path.dirname(path), timeout, job)
+                if job is not None and job.cancelled():
+                    raise Stopped()
+                if outcome['timeout'] or outcome['exit'] != 0:
+                    raise CompressionError(relative, 'timeout' if outcome['timeout'] else f'exit status {outcome["exit"]}')
+            os.remove(path)
+            compressed = os.path.getsize(path + '.zst')
+        except (OSError, CompressionError) as e:
+            remove_quietly(path + '.zst')
+            raise e if isinstance(e, CompressionError) else CompressionError(relative, str(e))
+        except Stopped:
+            remove_quietly(path + '.zst')
+            raise
         result['files'] += 1
         result['bytes'] += size
-        result['compressedBytes'] += os.path.getsize(path + '.zst')
+        result['compressedBytes'] += compressed
     return result
 
 
