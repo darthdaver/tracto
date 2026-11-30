@@ -810,7 +810,7 @@ class DependencyLicencesTest(TempDirTest):
     def pom(self, g_, a, v, text):
         return self.write(os.path.join('m2', *g_.split('.'), a, v, f'{a}-{v}.pom'), text)
 
-    def artifact(self, g_, a, v, classifier='', provided=False):
+    def artifact(self, g_, a, v, classifier='', provided='jar'):
         return {'groupId': g_, 'artifactId': a, 'version': v, 'classifier': classifier, 'provided': provided}
 
     def rows(self, *artifacts):
@@ -833,18 +833,19 @@ class DependencyLicencesTest(TempDirTest):
     def test_no_licence_found(self):
         self.pom('org.x', 'a', '1', pom_xml())
         row = self.rows(self.artifact('org.x', 'a', '1'))[0]
-        self.assertEqual((row['licences'], row['licenceSource']), ('', 'not found'))
+        self.assertEqual((row['licences'], row['licenceSource']), ('', 'no licence declared'))
+        self.assertEqual(row['provided'], 'jar')
 
     def test_missing_pom_is_not_found_not_an_error(self):
         self.pom('org.x', 'a', '1', pom_xml(parent=('org.x', 'missing', '1')))
         self.pom('org.x', 'b', '1', '<project><not closed')
         for a in ('a', 'b', 'nothing'):
             row = self.rows(self.artifact('org.x', a, '1'))[0]
-            self.assertEqual(row['licenceSource'], 'not found')
+            self.assertEqual(row['licenceSource'], 'pom missing')
 
     def test_parent_cycle_ends(self):
         self.pom('org.x', 'a', '1', pom_xml(parent=('org.x', 'a', '1')))
-        self.assertEqual(self.rows(self.artifact('org.x', 'a', '1'))[0]['licenceSource'], 'not found')
+        self.assertEqual(self.rows(self.artifact('org.x', 'a', '1'))[0]['licenceSource'], 'no licence declared')
 
     def test_rows_sorted(self):
         self.pom('org.x', 'b', '1', pom_xml(['MIT']))
@@ -863,8 +864,62 @@ class DependencyLicencesTest(TempDirTest):
 
     def test_summary(self):
         self.assertIsNone(g.licence_summary(None))
-        self.assertEqual(g.licence_summary([{'licenceSource': 'pom'}, {'licenceSource': 'not found'}]),
-                         {'artifacts': 2, 'withLicence': 1, 'notFound': 1})
+        self.assertEqual(g.licence_summary([{'licenceSource': 'pom'}, {'licenceSource': 'pom missing'},
+                                            {'licenceSource': 'no licence declared'}, {'licenceSource': 'parent a:b:1'}]),
+                         {'artifacts': 4, 'withLicence': 2, 'noLicenceDeclared': 1, 'pomMissing': 1})
+
+    def generate(self, report, fail=None):
+        runner = g.Runner(args(self.dir))
+        runner.m2 = os.path.join(self.dir, 'm2')
+        job = g.Job({'id': '7', 'name': 'o/r', 'commit': 'c'})
+        os.makedirs(os.path.join(runner.logs, '7'))
+
+        def clone(name, commit, path, log_path, job):
+            os.makedirs(os.path.join(path, 'processed_libs'))
+            open(os.path.join(path, 'pom.xml'), 'w').close()
+            if report is not None:
+                g.write_json(os.path.join(path, 'processed_libs', 'dependencies.json'), report)
+            return True
+        stage = lambda *a, **k: ({'timeout': True, 'exit': 0}, '')
+        result = {}
+        with mock.patch.object(g, 'clone', clone), mock.patch.object(g, 'has_junit_tests', lambda p: True), \
+                mock.patch.object(g, 'run_process', lambda *a, **k: {'exit': 0, 'timeout': False}), \
+                mock.patch.object(runner, 'stage', stage):
+            if fail:
+                with mock.patch.object(g, 'dependency_licences', side_effect=fail):
+                    outcome = runner.generate(job, os.path.join(runner.work, '7'), result)
+            else:
+                outcome = runner.generate(job, os.path.join(runner.work, '7'), result)
+        return runner, outcome, result
+
+    def test_wiring_success(self):
+        self.pom('org.x', 'a', '1', pom_xml(['MIT']))
+        runner, outcome, result = self.generate({'cached': True, 'artifacts': [self.artifact('org.x', 'a', '1')]})
+        self.assertEqual(result['dependencyLicences'], {'artifacts': 1, 'withLicence': 1, 'noLicenceDeclared': 0,
+                                                        'pomMissing': 0, 'cached': True})
+        self.assertTrue(os.path.exists(os.path.join(runner.run_dir, 'dependencies', '7.tsv')))
+
+    def test_wiring_no_report(self):
+        runner, outcome, result = self.generate(None)
+        self.assertIsNone(result['dependencyLicences'])
+        self.assertFalse(os.path.exists(os.path.join(runner.run_dir, 'dependencies', '7.tsv')))
+
+    def test_wiring_exception_is_recorded_and_generation_goes_on(self):
+        runner, outcome, result = self.generate({'artifacts': []}, fail=RecursionError('deep'))
+        self.assertIn('RecursionError', result['dependencyLicences']['error'])
+        self.assertEqual(outcome, {'status': 'timeout', 'reason': 'oracles'})
+
+    def test_non_dict_artifact_does_not_fail(self):
+        runner, outcome, result = self.generate({'artifacts': ['x']})
+        self.assertIn('error', result['dependencyLicences'])
+        self.assertEqual(outcome['status'], 'timeout')
+
+    def test_stale_tsv_removed_at_the_start_of_an_attempt(self):
+        runner = FakeRunner(args(self.dir))
+        stale = self.write(os.path.join('dependencies', '1.tsv'), 'old')
+        FakeRunner.outcomes = {}
+        runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
+        self.assertFalse(os.path.exists(stale))
 
 
 class CompressedFakeRunner(FakeRunner):

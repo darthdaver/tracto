@@ -373,6 +373,10 @@ def write_fingerprints(path, fingerprints):
             os.remove(temporary)
 
 
+NO_LICENCE = 'no licence declared'
+POM_MISSING = 'pom missing'
+
+
 def read_pom(m2, group, artifact, version):
     """The root element of a POM of the local Maven repository, namespaces stripped; None if missing or unparsable."""
     if not (group and artifact and version):
@@ -400,10 +404,11 @@ def dependency_licences(report, m2):
     rows = []
     for artifact in report.get('artifacts') or []:
         group, name, version = (artifact.get(k) or '' for k in ('groupId', 'artifactId', 'version'))
-        licences, source = [], 'not found'
+        licences, source = [], NO_LICENCE
         for level in range(11):
             root = read_pom(m2, group, name, version)
             if root is None:
+                source = POM_MISSING
                 break
             licences = pom_licences(root)
             if licences:
@@ -415,7 +420,7 @@ def dependency_licences(report, m2):
             group, name, version = (((parent.findtext(k) or '').strip()) for k in ('groupId', 'artifactId', 'version'))
         rows.append({'groupId': artifact.get('groupId') or '', 'artifactId': artifact.get('artifactId') or '',
                      'version': artifact.get('version') or '', 'classifier': artifact.get('classifier') or '',
-                     'provided': bool(artifact.get('provided')), 'licences': ';'.join(licences),
+                     'provided': artifact.get('provided', ''), 'licences': ';'.join(licences),
                      'licenceSource': source})
     return sorted(rows, key=lambda r: (r['groupId'], r['artifactId'], r['version'], r['classifier']))
 
@@ -440,8 +445,9 @@ def licence_summary(rows):
     """The counts for the status; None when there is no dependency report."""
     if rows is None:
         return None
-    found = sum(1 for r in rows if r['licenceSource'] != 'not found')
-    return {'artifacts': len(rows), 'withLicence': found, 'notFound': len(rows) - found}
+    count = lambda source: sum(1 for r in rows if r['licenceSource'] == source)
+    return {'artifacts': len(rows), 'noLicenceDeclared': count(NO_LICENCE), 'pomMissing': count(POM_MISSING),
+            'withLicence': len(rows) - count(NO_LICENCE) - count(POM_MISSING)}
 
 
 def has_junit_tests(repo):
@@ -632,6 +638,7 @@ class Runner:
         shutil.rmtree(path, ignore_errors=True)
         previous = self.status(repo_id)
         remove_outputs(self.output, repo_id)
+        remove_quietly(os.path.join(self.run_dir, 'dependencies', f'{repo_id}.tsv'))
         result = {'id': repo_id, 'name': repo['name'], 'commit': repo['commit'], 'codeLines': repo.get('codeLines'),
                   'jar': self.jar, 'xmx': self.args.xmx}
         if self.args.retry_timeouts and previous is not None:
@@ -691,16 +698,14 @@ class Runner:
             report = read_json(report_path)
             result['deps'].update({k: report.get(k) for k in ('status', 'mode', 'modules', 'counts', 'error', 'cached')})
         # The declared licences of the dependencies (information: a failure here does not fail the repository)
-        rows = None
+        result['dependencyLicences'] = None
         if os.path.exists(report_path):
             try:
                 rows = dependency_licences(report, self.m2)
                 write_dependency_licences(os.path.join(self.run_dir, 'dependencies', f'{repo_id}.tsv'), rows)
-                result['dependencyLicences'] = licence_summary(rows)
-            except OSError as e:
-                result['dependencyLicences'] = {'error': str(e)}
-        else:
-            result['dependencyLicences'] = None
+                result['dependencyLicences'] = dict(licence_summary(rows), cached=report.get('cached'))
+            except Exception as e:  # information only: never a reason to fail the repository
+                result['dependencyLicences'] = {'error': f'{type(e).__name__}: {e}'}
         # The oracles stage
         outcome, text = self.stage(job, 'oracles', [JAVA, *self.jvm, '-jar', self.jar, 'oracles', repo_id, path, self.output,
                                                     MODULE, JAVA_VERSION_ARG, self.config], self.limits()[0], result)
