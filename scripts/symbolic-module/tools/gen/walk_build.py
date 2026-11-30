@@ -105,30 +105,37 @@ def _report_files(repo):
                     yield os.path.join(folder, name)
 
 
-def _runs(repo):
-    """Every testcase of the reports: (class, name as reported, passed)."""
+def _read(repo):
+    """The reports of the repository: every testcase (class, name as reported, passed) and the relative paths
+    (sorted) of the reports that do not parse (cut by a kill, ...): their tests count as not run."""
     runs = []
+    bad = []
     for path in sorted(_report_files(repo)):
         try:
             root = ET.parse(path).getroot()
         except ET.ParseError:
-            continue  # a report cut by a kill: its tests count as not run
+            bad.append(os.path.relpath(path, repo))
+            continue
         for case in root.iter('testcase'):
             passed = not any(_local(c.tag) in ('failure', 'error', 'skipped') for c in case)
             runs.append((case.get('classname') or '', case.get('name') or '', passed))
-    return runs
+    return runs, sorted(bad)
+
+
+def _by_method(runs):
+    results = {}
+    for cls, name, passed in runs:
+        method = re.split(r'[(\[]', name, 1)[0]
+        if method:
+            results[(cls, method)] = results.get((cls, method), True) and passed
+    return results
 
 
 def surefire_results(repo):
     """(class binary name, method) -> passed, from every `TEST-*.xml` of a `target/surefire-reports` folder of the
     repository. A run `m(String)[1]` or `m()[2]` belongs to `m`, which passes when all its runs do; a run whose name
     starts with `[` (a display name) has no method here."""
-    results = {}
-    for cls, name, passed in _runs(repo):
-        method = re.split(r'[(\[]', name, 1)[0]
-        if method:
-            results[(cls, method)] = results.get((cls, method), True) and passed
-    return results
+    return _by_method(_read(repo)[0])
 
 
 def check_jdks():
@@ -163,14 +170,14 @@ def _clean_reports(repo):
 
 def build_and_test(repo, targets, log_path, timeout=1800):
     """Builds the repository with the first JDK that can (`mvn clean install -DskipTests`, the flags of RQ2) and runs
-    the targets once with it: {'jdk', 'attempts': [{'jdk', 'build'}], 'test': run or None, 'results': {(cls, name):
-    passed}}. Without a JDK that builds, jdk is None and results is empty. A target without a run is False."""
+    the targets once with it: {'jdk', 'attempts': [{'jdk', 'build'}], 'test': run or None,
+    'bad_reports': [relative paths of the reports that do not parse], 'results': {(cls, name): passed}}. Without a JDK that builds, jdk is None and results is empty. A target without a run is False."""
     try:
         with open(os.path.join(repo, 'pom.xml'), encoding='utf-8', errors='replace') as f:
             declared = declared_java_version(f.read())
     except OSError:
         declared = None
-    out = {'jdk': None, 'attempts': [], 'test': None, 'results': {}}
+    out = {'jdk': None, 'attempts': [], 'test': None, 'results': {}, 'bad_reports': []}
     for jdk in jdk_order(declared):
         env = _env(jdk)
         build = run_process(['mvn', '-B', '-ntp', 'clean', 'install', '-DskipTests'] + RQ2_FLAGS, log_path, repo,
@@ -183,22 +190,23 @@ def build_and_test(repo, targets, log_path, timeout=1800):
                    '-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false'] + RQ2_FLAGS
         out['jdk'] = jdk
         out['test'] = run_process(command, log_path, repo, timeout, env=env)
-        out['results'] = _target_results(repo, targets)
+        out['results'], out['bad_reports'] = _target_results(repo, targets)
         break
     return out
 
 
 def _target_results(repo, targets):
     """Passed or not for each target; the display-name runs (`[1] a, b`) of a class go to its only target without
-    a run of its own."""
-    found = surefire_results(repo)
+    a run of its own; with the paths of the reports that do not parse."""
+    runs, bad = _read(repo)
+    found = _by_method(runs)
     results = {(t.cls, t.name): found.get((t.cls, t.name), False) for t in targets}
     bracket = collections.defaultdict(list)
-    for cls, name, passed in _runs(repo):
+    for cls, name, passed in runs:
         if name.startswith('['):
             bracket[cls].append(passed)
     for cls, passes in bracket.items():
         missing = [k for k in results if k[0] == cls and k not in found]
         if len(missing) == 1:
             results[missing[0]] = all(passes)
-    return results
+    return results, bad

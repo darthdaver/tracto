@@ -116,6 +116,7 @@ class BuildTest(unittest.TestCase):
         self.assertIsNone(out['jdk'])
         self.assertEqual(7, len(out['attempts']))
         self.assertEqual({}, out['results'])
+        self.assertEqual([], out['bad_reports'])
 
     def test_bracket_run_goes_to_the_only_missing_target(self):
         reports = self.repo + '/target/surefire-reports/TEST-c.FooTest.xml'
@@ -129,6 +130,21 @@ class BuildTest(unittest.TestCase):
             out = wb.build_and_test(self.repo, [target('c.FooTest', 'n'), target('c.FooTest', 'p')],
                                     self.dir.name + '/log')
         self.assertEqual({('c.FooTest', 'n'): True, ('c.FooTest', 'p'): False}, out['results'])
+
+    def test_truncated_report_is_listed(self):
+        folder = self.repo + '/core/target/surefire-reports/'
+
+        def fake(command, *a, **k):
+            if 'test' in command:
+                write(folder + 'TEST-c.FooTest.xml', report('c.FooTest', [('a', '')]))
+                write(folder + 'TEST-c.BarTest.xml', report('c.BarTest', [('b', '')])[:-40])
+            return run_ok()
+
+        with mock.patch.object(wb, 'run_process', fake):
+            out = wb.build_and_test(self.repo, [target('c.FooTest', 'a'), target('c.BarTest', 'b')],
+                                    self.dir.name + '/log')
+        self.assertEqual({('c.FooTest', 'a'): True, ('c.BarTest', 'b'): False}, out['results'])
+        self.assertEqual(['core/target/surefire-reports/TEST-c.BarTest.xml'], out['bad_reports'])
 
     def test_commands(self):
         calls = []
