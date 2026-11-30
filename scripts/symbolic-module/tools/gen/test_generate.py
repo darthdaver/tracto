@@ -369,6 +369,17 @@ class RunnerTest(TempDirTest):
             g.write_json(os.path.join(self.dir, 'status', f'{repo["id"]}.json'), status)
         self.assertEqual(['1'], [r['id'] for r in runner.to_run(REPOS[:3])])
 
+    def test_retry_failed_selects_the_failed_ones_only(self):
+        # The timeouts have their own pass (--retry-timeouts): a timeout is not selected, retried or not
+        statuses = [{'status': 'failed', 'reason': 'memory pressure'}, {'status': 'timeout', 'reason': 'tokens'},
+                    {'status': 'timeout', 'reason': 'tokens', 'retry': {'previous': {'status': 'timeout'}, 'limits': [1, 1]}},
+                    {'status': 'done'}]
+        runner = FakeRunner(args(self.dir, retry_failed=True))
+        for repo, status in zip(REPOS, statuses):
+            g.write_json(os.path.join(self.dir, 'status', f'{repo["id"]}.json'), status)
+        self.assertEqual(['1'], [r['id'] for r in runner.to_run(REPOS)])
+        self.assertEqual((60, 60), runner.limits())
+
     def test_retry_timeouts_doubles_the_limits(self):
         limits = []
 

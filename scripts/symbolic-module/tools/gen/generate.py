@@ -26,8 +26,8 @@ Subcommands:
         5. writes <run-dir>/status/<id>.json (done, skipped, failed or timeout, the reason, the time, CPU and peak
            memory of each stage, the datapoints, the dependencies, the source of the Java version) and deletes the
            clone.
-      Resumable: a repository with a status is not run again (`--retry-failed`: the failed ones and the timeouts are; `--retry-timeouts`: the timeouts only, with the
-      oracles and tokens limits doubled);
+      Resumable: a repository with a status is not run again (`--retry-failed`: the failed ones are, not the timeouts;
+      `--retry-timeouts`: the timeouts only, once, with the oracles and tokens limits doubled);
       its partial outputs are removed before a run. Memory: a repository starts only when the reservations of the
       running ones (heap + 2 GiB each) leave room in the memory limit (the cgroup limit of the container; on macOS the
       physical memory) and the memory in use (that the kernel cannot reclaim: the page cache left out; on macOS from
@@ -72,7 +72,6 @@ MEMINFO = '/proc/meminfo'
 PLATFORM = sys.platform
 GIB = 1 << 30
 FINAL = ('done', 'skipped')
-RETRYABLE = ('failed', 'timeout')
 # Memory: admission and pressure, in percent of the limit; the overhead reserved per repository besides the heap (the
 # JVM outside the heap, Maven, git)
 ADMIT_PCT, PRESSURE_PCT, OVERHEAD_GIB = 80.0, 90.0, 2.0
@@ -633,7 +632,8 @@ class Runner:
                 # The retry pass: the timeouts only, once (a status without 'retry'); none without status
                 if status is not None and status['status'] == 'timeout' and not status.get('retry'):
                     selected.append(repo)
-            elif status is None or (self.args.retry_failed and status['status'] in RETRYABLE):
+            elif status is None or (self.args.retry_failed and status['status'] == 'failed'):
+                # --retry-failed: the failed ones only (the timeouts have their own pass)
                 selected.append(repo)
         return selected
 
