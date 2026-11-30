@@ -55,6 +55,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
 MODULE = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
@@ -372,6 +373,77 @@ def write_fingerprints(path, fingerprints):
             os.remove(temporary)
 
 
+def read_pom(m2, group, artifact, version):
+    """The root element of a POM of the local Maven repository, namespaces stripped; None if missing or unparsable."""
+    if not (group and artifact and version):
+        return None
+    path = os.path.join(m2, *group.split('.'), artifact, version, f'{artifact}-{version}.pom')
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError, ValueError):
+        return None
+    for element in root.iter():
+        if isinstance(element.tag, str) and '}' in element.tag:
+            element.tag = element.tag.split('}', 1)[1]
+    return root
+
+
+def pom_licences(root):
+    """The sorted, distinct names of <licenses><license><name> (empty ones ignored)."""
+    names = {(n.text or '').strip() for n in root.findall('./licenses/license/name')}
+    return sorted(n for n in names if n)
+
+
+def dependency_licences(report, m2):
+    """One row per artifact of the dependency report: coordinates and the licences its POM (else the nearest parent
+    declaring some, up to 10 levels) declares. Properties in versions are not resolved: not found."""
+    rows = []
+    for artifact in report.get('artifacts') or []:
+        group, name, version = (artifact.get(k) or '' for k in ('groupId', 'artifactId', 'version'))
+        licences, source = [], 'not found'
+        for level in range(11):
+            root = read_pom(m2, group, name, version)
+            if root is None:
+                break
+            licences = pom_licences(root)
+            if licences:
+                source = 'pom' if level == 0 else f'parent {group}:{name}:{version}'
+                break
+            parent = root.find('./parent')
+            if parent is None:
+                break
+            group, name, version = (((parent.findtext(k) or '').strip()) for k in ('groupId', 'artifactId', 'version'))
+        rows.append({'groupId': artifact.get('groupId') or '', 'artifactId': artifact.get('artifactId') or '',
+                     'version': artifact.get('version') or '', 'classifier': artifact.get('classifier') or '',
+                     'provided': bool(artifact.get('provided')), 'licences': ';'.join(licences),
+                     'licenceSource': source})
+    return sorted(rows, key=lambda r: (r['groupId'], r['artifactId'], r['version'], r['classifier']))
+
+
+def write_dependency_licences(path, rows):
+    """Atomically (a file is either absent or complete)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temporary = f'{path}.tmp{os.getpid()}'
+    keys = ('groupId', 'artifactId', 'version', 'classifier', 'provided', 'licences', 'licenceSource')
+    try:
+        with open(temporary, 'w', encoding='utf-8', errors='replace') as f:
+            f.write('\t'.join(keys) + '\n')
+            for row in rows:
+                f.write('\t'.join(str(row[k]).replace('\t', ' ').replace('\n', ' ') for k in keys) + '\n')
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+
+
+def licence_summary(rows):
+    """The counts for the status; None when there is no dependency report."""
+    if rows is None:
+        return None
+    found = sum(1 for r in rows if r['licenceSource'] != 'not found')
+    return {'artifacts': len(rows), 'withLicence': found, 'notFound': len(rows) - found}
+
+
 def has_junit_tests(repo):
     """A Java file under a `src/test` folder that imports JUnit (the pipeline generates from JUnit assertions only)."""
     for root, dirs, files in os.walk(repo):
@@ -510,6 +582,7 @@ class Runner:
         for d in (self.output, self.status_dir, self.work, self.logs):
             os.makedirs(d, exist_ok=True)
         self.jar = os.path.abspath(args.jar)
+        self.m2 = os.path.expanduser('~/.m2/repository')
         self.config = os.path.abspath(args.config)
         self.jvm = [f'-Xmx{args.xmx}']
         self.reservation = heap_bytes(args.xmx) + int(OVERHEAD_GIB * GIB)
@@ -617,6 +690,17 @@ class Runner:
         if os.path.exists(report_path):
             report = read_json(report_path)
             result['deps'].update({k: report.get(k) for k in ('status', 'mode', 'modules', 'counts', 'error', 'cached')})
+        # The declared licences of the dependencies (information: a failure here does not fail the repository)
+        rows = None
+        if os.path.exists(report_path):
+            try:
+                rows = dependency_licences(report, self.m2)
+                write_dependency_licences(os.path.join(self.run_dir, 'dependencies', f'{repo_id}.tsv'), rows)
+                result['dependencyLicences'] = licence_summary(rows)
+            except OSError as e:
+                result['dependencyLicences'] = {'error': str(e)}
+        else:
+            result['dependencyLicences'] = None
         # The oracles stage
         outcome, text = self.stage(job, 'oracles', [JAVA, *self.jvm, '-jar', self.jar, 'oracles', repo_id, path, self.output,
                                                     MODULE, JAVA_VERSION_ARG, self.config], self.limits()[0], result)

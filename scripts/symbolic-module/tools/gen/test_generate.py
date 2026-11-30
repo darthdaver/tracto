@@ -797,6 +797,76 @@ def read_json_file(path):
         return json.load(f)
 
 
+
+def pom_xml(licences=(), parent=None, namespace=True):
+    ns = ' xmlns="http://maven.apache.org/POM/4.0.0"' if namespace else ''
+    lic = ''.join(f'<license><name>{n}</name></license>' for n in licences)
+    par = '' if parent is None else (f'<parent><groupId>{parent[0]}</groupId><artifactId>{parent[1]}</artifactId>'
+                                     f'<version>{parent[2]}</version></parent>')
+    return f'<project{ns}>{par}<licenses>{lic}</licenses></project>' if licences else f'<project{ns}>{par}</project>'
+
+
+class DependencyLicencesTest(TempDirTest):
+    def pom(self, g_, a, v, text):
+        return self.write(os.path.join('m2', *g_.split('.'), a, v, f'{a}-{v}.pom'), text)
+
+    def artifact(self, g_, a, v, classifier='', provided=False):
+        return {'groupId': g_, 'artifactId': a, 'version': v, 'classifier': classifier, 'provided': provided}
+
+    def rows(self, *artifacts):
+        return g.dependency_licences({'artifacts': list(artifacts)}, os.path.join(self.dir, 'm2'))
+
+    def test_licence_of_the_pom(self):
+        self.pom('org.x', 'a', '1', pom_xml(['Zed', 'Apache 2'], namespace=False))
+        row = self.rows(self.artifact('org.x', 'a', '1'))[0]
+        self.assertEqual(row['licences'], 'Apache 2;Zed')
+        self.assertEqual(row['licenceSource'], 'pom')
+
+    def test_licence_inherited_from_the_parent(self):
+        self.pom('org.x', 'a', '1', pom_xml(parent=('org.x', 'p', '2')))
+        self.pom('org.x', 'p', '2', pom_xml(parent=('org.x', 'gp', '3')))
+        self.pom('org.x', 'gp', '3', pom_xml(['MIT']))
+        row = self.rows(self.artifact('org.x', 'a', '1'))[0]
+        self.assertEqual(row['licences'], 'MIT')
+        self.assertEqual(row['licenceSource'], 'parent org.x:gp:3')
+
+    def test_no_licence_found(self):
+        self.pom('org.x', 'a', '1', pom_xml())
+        row = self.rows(self.artifact('org.x', 'a', '1'))[0]
+        self.assertEqual((row['licences'], row['licenceSource']), ('', 'not found'))
+
+    def test_missing_pom_is_not_found_not_an_error(self):
+        self.pom('org.x', 'a', '1', pom_xml(parent=('org.x', 'missing', '1')))
+        self.pom('org.x', 'b', '1', '<project><not closed')
+        for a in ('a', 'b', 'nothing'):
+            row = self.rows(self.artifact('org.x', a, '1'))[0]
+            self.assertEqual(row['licenceSource'], 'not found')
+
+    def test_parent_cycle_ends(self):
+        self.pom('org.x', 'a', '1', pom_xml(parent=('org.x', 'a', '1')))
+        self.assertEqual(self.rows(self.artifact('org.x', 'a', '1'))[0]['licenceSource'], 'not found')
+
+    def test_rows_sorted(self):
+        self.pom('org.x', 'b', '1', pom_xml(['MIT']))
+        rows = self.rows(self.artifact('org.y', 'a', '1'), self.artifact('org.x', 'b', '1', 'tests'),
+                         self.artifact('org.x', 'b', '1'))
+        self.assertEqual([(r['groupId'], r['classifier']) for r in rows], [('org.x', ''), ('org.x', 'tests'), ('org.y', '')])
+
+    def test_write_tsv(self):
+        path = os.path.join(self.dir, 'out', 'dependencies', 'r.tsv')
+        g.write_dependency_licences(path, [{'groupId': 'g', 'artifactId': 'a', 'version': '1', 'classifier': '',
+                                            'provided': True, 'licences': 'MIT', 'licenceSource': 'pom'}])
+        with open(path, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+        self.assertEqual(lines[0], 'groupId\tartifactId\tversion\tclassifier\tprovided\tlicences\tlicenceSource')
+        self.assertEqual(lines[1], 'g\ta\t1\t\tTrue\tMIT\tpom')
+
+    def test_summary(self):
+        self.assertIsNone(g.licence_summary(None))
+        self.assertEqual(g.licence_summary([{'licenceSource': 'pom'}, {'licenceSource': 'not found'}]),
+                         {'artifacts': 2, 'withLicence': 1, 'notFound': 1})
+
+
 class CompressedFakeRunner(FakeRunner):
     outcomes = {}
 
