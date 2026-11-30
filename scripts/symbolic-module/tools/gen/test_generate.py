@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of generate.py (offline): python3 -m unittest tools/gen/test_generate.py"""
 import csv
+import hashlib
 import json
 import os
 import shutil
@@ -419,6 +420,60 @@ class RunnerTest(TempDirTest):
         self.assertEqual(5, summary['datapoints'])
         self.assertEqual(1.0, summary['cpuHours'])
         self.assertEqual({'detected': 1}, summary['javaVersionSource'])
+
+
+class FingerprintTest(TempDirTest):
+    def test_comments_and_whitespace_do_not_count(self):
+        self.assertEqual(g.normalize_java('int a = 1; // x\n/* y */ int b;'), g.normalize_java('int a=1;\n\tint b;'))
+
+    def test_literals_keep_their_content(self):
+        self.assertIn('"http://x/*y*/"', g.normalize_java('String s = "http://x/*y*/";'))
+        self.assertIn("'/'", g.normalize_java("char c = '/'; // c"))
+        self.assertIn('//kept', g.normalize_java('String t = """\n  //kept\n  """;'))  # text block kept as is
+        self.assertIn('"a b"', g.normalize_java('String s = "a b";'))
+        self.assertIn('"\\"//x"', g.normalize_java('String s = "\\"//x"; // c'))  # escaped quote does not end it
+        self.assertEqual("'\\''x", g.normalize_java("'\\'' /* c */ x"))
+
+    def test_files_sorted_target_and_git_left_out(self):
+        self.write('b/B.java', 'class B {}\n')
+        self.write('A.java', 'class A {}\n\n')
+        self.write('target/T.java', 'class T {}')
+        self.write('m/target/U.java', 'class U {}')
+        self.write('.git/G.java', 'class G {}')
+        self.write('notes.txt', 'x')
+        result = g.java_fingerprints(self.dir)
+        self.assertEqual(['A.java', 'b/B.java'], [r[0] for r in result])
+        self.assertEqual(2, result[0][2])
+        self.assertEqual(1, result[1][2])
+        self.assertEqual(hashlib.sha256(b'classA{}').hexdigest(), result[0][1])
+
+    def test_invalid_utf8_is_fingerprinted(self):
+        with open(os.path.join(self.dir, 'Bad.java'), 'wb') as f:
+            f.write(b'class B { String s = "\xff\xfe"; }\n')
+        result = g.java_fingerprints(self.dir)
+        self.assertEqual(['Bad.java'], [r[0] for r in result])
+        self.assertEqual(64, len(result[0][1]))
+
+    def test_written_after_the_clone(self):
+        def fake_clone(repo, commit, path, log_path, job=None):
+            os.makedirs(os.path.join(path, 'src'))
+            for name in ('A.java', 'src/B.java'):
+                with open(os.path.join(path, name), 'w') as f:
+                    f.write('class X {}')
+            return True
+        runner = g.Runner(args(self.dir))
+        job = g.Job({'id': '7', 'name': 'o/r', 'commit': 'c'})
+        os.makedirs(os.path.join(runner.logs, '7'))
+        result = {}
+        with mock.patch.object(g, 'clone', fake_clone):
+            outcome = runner.generate(job, os.path.join(runner.work, '7'), result)
+        self.assertEqual('no pom.xml', outcome['reason'])
+        self.assertEqual(2, result['javaFiles'])
+        with open(os.path.join(self.dir, 'fingerprints', '7.tsv')) as f:
+            lines = f.read().splitlines()
+        self.assertEqual('path\tsha256\tlines', lines[0])
+        self.assertEqual(['A.java', 'src/B.java'], [line.split('\t')[0] for line in lines[1:]])
+        self.assertEqual([], [n for n in os.listdir(os.path.join(self.dir, 'fingerprints')) if n != '7.tsv'])
 
 
 if __name__ == '__main__':

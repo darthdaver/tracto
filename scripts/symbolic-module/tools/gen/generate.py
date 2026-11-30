@@ -16,7 +16,8 @@ Subcommands:
       [--min-free-disk-gb G] [--retry-failed] [--only id,...] [--limit N] [--keep-repos] [--deps-cache DIR]
       Generates the oracles and the tokens datasets of each repository into <run-dir>/output (the layout of the bash
       scripts: output/raw-tokens-dataset-training/<id>/...), with at most N repositories at a time. For each one:
-        1. clones the pinned commit only (no history) into <run-dir>/work/<id>;
+        1. clones the pinned commit only (no history) into <run-dir>/work/<id> and writes <run-dir>/fingerprints/<id>.tsv (path, sha256 of the code without
+           comments and whitespace, lines of every Java file; before anything writes into the clone);
         2. skips it when no test file under a `src/test` folder imports JUnit (`org.junit`): nothing to generate;
         3. resolves its dependencies (tools/deps/resolve_maven.py; a failure is logged, the generation goes on without
            them, as in the A/B runs);
@@ -39,6 +40,7 @@ Subcommands:
 import argparse
 import collections
 import csv
+import hashlib
 import json
 import os
 import re
@@ -292,6 +294,64 @@ def can_admit(running, reservation, limit, used):
 
 # --------------------------------------------------------------------------------------------------------- repository
 
+def normalize_java(text):
+    """The code of a Java file without comments and whitespace (the literals are kept exactly, text blocks included)."""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        two = text[i:i + 2]
+        if text.startswith('"""', i):
+            end = i + 3
+            while end < n and not text.startswith('"""', end):
+                end += 2 if text[end] == '\\' else 1
+            out.append(text[i:end + 3])
+            i = end + 3
+        elif c in '"\'':
+            end = i + 1
+            while end < n and text[end] != c and text[end] != '\n':
+                end += 2 if text[end] == '\\' else 1
+            out.append(text[i:end + 1])
+            i = end + 1
+        elif two == '//':
+            end = text.find('\n', i)
+            i = n if end < 0 else end
+        elif two == '/*':
+            end = text.find('*/', i + 2)
+            i = n if end < 0 else end + 2
+        else:
+            if not c.isspace():
+                out.append(c)
+            i += 1
+    return ''.join(out)
+
+
+def java_fingerprints(repo):
+    """(relative path, sha256 of the normalized text, lines) of every Java file of the checkout, sorted by path."""
+    found = []
+    for root, dirs, files in os.walk(repo):
+        dirs[:] = [d for d in dirs if d not in ('.git', 'target')]
+        for name in files:
+            if name.endswith('.java'):
+                path = os.path.join(root, name)
+                with open(path, 'rb') as f:
+                    text = f.read().decode('utf-8', errors='replace')
+                digest = hashlib.sha256(normalize_java(text).encode('utf-8')).hexdigest()
+                found.append((os.path.relpath(path, repo).replace(os.sep, '/'), digest, len(text.splitlines())))
+    return sorted(found)
+
+
+def write_fingerprints(path, fingerprints):
+    """Atomically (a file is either absent or complete)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temporary = f'{path}.tmp{os.getpid()}'
+    with open(temporary, 'w') as f:
+        f.write('path\tsha256\tlines\n')
+        for row in fingerprints:
+            f.write('\t'.join(map(str, row)) + '\n')
+    os.replace(temporary, path)
+
+
 def has_junit_tests(repo):
     """A Java file under a `src/test` folder that imports JUnit (the pipeline generates from JUnit assertions only)."""
     for root, dirs, files in os.walk(repo):
@@ -416,6 +476,10 @@ class Runner:
             if self.stopping or job.memory_kill:
                 raise Stopped()
             return {'status': 'failed', 'reason': 'clone'}
+        # Before anything writes into the clone: the evidence of the leakage check
+        fingerprints = java_fingerprints(path)
+        write_fingerprints(os.path.join(self.run_dir, 'fingerprints', f'{repo_id}.tsv'), fingerprints)
+        result['javaFiles'] = len(fingerprints)
         if not os.path.exists(os.path.join(path, 'pom.xml')):
             return {'status': 'skipped', 'reason': 'no pom.xml'}
         if not has_junit_tests(path):
