@@ -616,7 +616,8 @@ class Runner:
         self.reservation = heap_bytes(args.xmx) + int(OVERHEAD_GIB * GIB)
         self.limit = memory_limit()
         self.stopping = False
-        self.lock = threading.Lock()
+        # Reentrant: the signal handler (stop) runs in the main thread, which may hold it when the signal arrives
+        self.lock = threading.RLock()
         self.running = {}
         self.memory_kills = collections.Counter()
         self.manifest = None  # the name of the manifest of this start (run)
@@ -826,6 +827,20 @@ class Runner:
                 kill_group(youngest.process.pid)
         return True
 
+    def no_other_processes(self):
+        """True when no process names a path of the run folder: the stages of an earlier start that was killed
+        (kill -9) would write into the outputs of this one."""
+        pids = processes_using(self.run_dir)
+        if pids is None:
+            log(f'run: refused: the processes using {self.run_dir} cannot be looked up (pgrep); --force starts anyway')
+            return False
+        if pids:
+            log(f'run: refused: {len(pids)} processes use {self.run_dir} (an earlier start still running?):')
+            print(tool_text(['ps', '-ww', '-o', 'pid=,command=', '-p', ','.join(map(str, pids))]).rstrip(), flush=True)
+            log('run: stop them (kill <pid>), or start with --force')
+            return False
+        return True
+
     def admits(self, running):
         used = measured_memory()
         return used is not None and can_admit(running, self.reservation, self.limit, used)
@@ -833,8 +848,11 @@ class Runner:
     def run(self, repos):
         if shutil.which('zstd') is None:
             sys.exit('zstd is not installed: the outputs are compressed with it (brew install zstd, or apt install zstd)')
+        if not self.args.force and not self.no_other_processes():
+            return 1
         signal.signal(signal.SIGINT, self.stop)
         signal.signal(signal.SIGTERM, self.stop)
+        signal.signal(signal.SIGHUP, self.stop)
         self.manifest = os.path.basename(write_manifest(self.run_dir, self.args, sys.argv))
         log(f'manifest: manifests/{self.manifest}')
         queue = collections.deque(self.to_run(repos))
@@ -886,6 +904,25 @@ class Runner:
         pool.shutdown(wait=True)
         log(f'run: {"stopped" if self.stopping else "paused (disk)" if disk_full else "complete"}')
         return 2 if disk_full else 1 if self.stopping else 0
+
+
+def processes_using(run_dir):
+    """The pids of the processes whose command line names a path in the run folder (the module JVM, zstd, the
+    resolver and Maven do), this one left out; None when they cannot be looked up."""
+    roots = sorted({os.path.abspath(run_dir), os.path.realpath(run_dir)})
+    pids = set()
+    for root in roots:
+        pattern = re.sub(r'([\\.^$|?*+()\[\]{}])', r'\\\1', os.path.join(root, ''))  # extended regular expression
+        try:
+            done = subprocess.run(['pgrep', '-f', pattern], capture_output=True, text=True, timeout=60,
+                                  stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if done.returncode not in (0, 1):  # 1: none
+            return None
+        pids.update(int(p) for p in done.stdout.split() if p.isdigit())
+    pids.discard(os.getpid())
+    return sorted(pids)
 
 
 def read_repos(path):
@@ -1008,6 +1045,7 @@ def main():
     r.add_argument('--only', default=None)
     r.add_argument('--limit', type=int, default=None)
     r.add_argument('--keep-repos', action='store_true')
+    r.add_argument('--force', action='store_true')
     p = sub.add_parser('report')
     p.add_argument('run_dir')
     args = parser.parse_args()

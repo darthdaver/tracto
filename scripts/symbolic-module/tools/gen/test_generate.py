@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -29,7 +30,8 @@ def read_csv(path):
 
 def args(run_dir, **overrides):
     values = dict(run_dir=run_dir, jar='tracto.jar', config='config.json', jobs=2, xmx='1g', oracles_timeout=60,
-                  tokens_timeout=60, min_free_disk_gb=0, deps_cache=None, retry_failed=False, retry_timeouts=False, keep_repos=False)
+                  tokens_timeout=60, min_free_disk_gb=0, deps_cache=None, retry_failed=False, retry_timeouts=False, keep_repos=False,
+                  repos=None, force=False)
     values.update(overrides)
     return types.SimpleNamespace(**values)
 
@@ -341,6 +343,16 @@ class RunnerTest(TempDirTest):
         patch = mock.patch.object(g, 'write_manifest', write_manifest)
         patch.start()
         self.addCleanup(patch.stop)
+        # No process of an earlier start (the lookup is tested by LeftoverProcessesTest)
+        self.lookups = []
+
+        def processes_using(run_dir):
+            self.lookups.append(run_dir)
+            return self.leftovers
+        self.leftovers = []
+        patch = mock.patch.object(g, 'processes_using', processes_using)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def status(self, repo_id):
         path = os.path.join(self.dir, 'status', f'{repo_id}.json')
@@ -506,6 +518,50 @@ class RunnerTest(TempDirTest):
             self.assertEqual('20261130T120000Z.json', status['manifest'])
             self.assertRegex(status['finishedAt'], r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
 
+    def test_sighup_stops_the_run_as_sigterm(self):
+        # A closed terminal or ssh session: the running stages are stopped, not left behind
+        handlers = {}
+        FakeRunner.outcomes = {}
+        runner = FakeRunner(args(self.dir))
+        with mock.patch.object(g.signal, 'signal', lambda number, handler: handlers.__setitem__(number, handler)):
+            runner.run(REPOS[:1])
+        for number in (g.signal.SIGINT, g.signal.SIGTERM, g.signal.SIGHUP):
+            self.assertEqual(runner.stop, handlers.get(number), number)
+
+    def test_a_signal_while_the_lock_is_held_does_not_deadlock(self):
+        # The handler runs in the main thread, which may hold the lock of the runner when the signal arrives
+        runner = FakeRunner(args(self.dir))
+        ended = threading.Event()
+
+        def handler_inside_the_lock():
+            with runner.lock:
+                runner.stop()
+            ended.set()
+        with mock.patch('builtins.print'):
+            threading.Thread(target=handler_inside_the_lock, daemon=True).start()
+            self.assertTrue(ended.wait(5))
+        self.assertTrue(runner.stopping)
+
+    def test_refuses_to_start_while_processes_use_the_run_folder(self):
+        # An earlier start killed without its stages (kill -9): their JVMs would write into the outputs of this one
+        self.leftovers = [4242]
+        FakeRunner.outcomes = {}
+        runner = FakeRunner(args(self.dir))
+        with mock.patch.object(g, 'tool_text', return_value='4242 java -jar x.jar oracles 1'):
+            self.assertEqual(1, runner.run(REPOS))
+        self.assertEqual([runner.run_dir], self.lookups)
+        self.assertEqual([None] * 4, [self.status(r['id']) for r in REPOS])
+        self.assertEqual([], self.manifests)  # not a start
+        # Nor when they cannot be looked up
+        self.leftovers = None
+        self.assertEqual(1, FakeRunner(args(self.dir)).run(REPOS))
+        self.assertEqual([None] * 4, [self.status(r['id']) for r in REPOS])
+        # --force: no lookup, the run starts
+        self.leftovers, self.lookups = [4242], []
+        self.assertEqual(0, FakeRunner(args(self.dir, force=True)).run(REPOS))
+        self.assertEqual([], self.lookups)
+        self.assertEqual(['done'] * 4, [self.status(r['id'])['status'] for r in REPOS])
+
     def test_memory_pressure_queues_again_then_fails(self):
         attempts = []
 
@@ -575,6 +631,39 @@ class RunnerTest(TempDirTest):
         self.assertEqual(5, summary['datapoints'])
         self.assertEqual(1.0, summary['cpuHours'])
         self.assertEqual({'detected': 1}, summary['javaVersionSource'])
+
+
+class LeftoverProcessesTest(TempDirTest):
+    def test_lookup_of_the_processes_of_the_run_folder(self):
+        run_dir = os.path.join(self.dir, 'run+1')
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, f'123\n{os.getpid()}\n45\n', '')
+        with mock.patch.object(g.subprocess, 'run', run):
+            self.assertEqual([45, 123], g.processes_using(run_dir))  # this process left out
+        # A path inside the folder, the folder itself escaped (an extended regular expression)
+        pattern = os.path.realpath(run_dir).replace('+', '\\+') + os.sep
+        self.assertIn(['pgrep', '-f', pattern], calls)
+        with mock.patch.object(g.subprocess, 'run', lambda c, **k: subprocess.CompletedProcess(c, 1, '', '')):
+            self.assertEqual([], g.processes_using(run_dir))
+        with mock.patch.object(g.subprocess, 'run', lambda c, **k: subprocess.CompletedProcess(c, 3, '', 'fatal')):
+            self.assertIsNone(g.processes_using(run_dir))
+        with mock.patch.object(g.subprocess, 'run', side_effect=FileNotFoundError('pgrep')):
+            self.assertIsNone(g.processes_using(run_dir))
+
+    @unittest.skipIf(shutil.which('pgrep') is None, 'pgrep is not installed')
+    def test_a_process_naming_a_path_of_the_run_folder_is_found(self):
+        run_dir = os.path.join(self.dir, 'run')
+        other = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', os.path.join(run_dir, 'output', 'x')])
+        try:
+            self.assertIn(other.pid, g.processes_using(run_dir))
+            self.assertNotIn(other.pid, g.processes_using(os.path.join(self.dir, 'ru')))  # another folder
+        finally:
+            other.kill()
+            other.wait()
+        self.assertEqual([], g.processes_using(run_dir))
 
 
 class FingerprintTest(TempDirTest):
