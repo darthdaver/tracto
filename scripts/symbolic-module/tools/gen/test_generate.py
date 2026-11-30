@@ -150,6 +150,17 @@ class RepositoryTest(TempDirTest):
             self.assertFalse(os.path.exists(os.path.join(self.dir, 'output', kind, '7')))
             self.assertTrue(os.path.exists(os.path.join(self.dir, 'output', kind, '77', 'a.json')))
 
+    def test_tokens_statistics_of_one_repository_removed(self):
+        # The module writes them directly in the kind folder: statistics-tokens-dataset-training/
+        # oracles-datapoints-<id>-<n>.json (TokensDataset.java), compressed when the repository is done
+        flat = os.path.join('output', 'statistics-tokens-dataset-training')
+        for name in ('oracles-datapoints-7-0.json', 'oracles-datapoints-7-12.json.zst', 'oracles-datapoints-70-1.json',
+                     'oracles-datapoints-17-1.json', 'oracles-datapoints-7-x.json'):
+            self.write(os.path.join(flat, name))
+        g.remove_outputs(os.path.join(self.dir, 'output'), '7')
+        self.assertEqual(['oracles-datapoints-17-1.json', 'oracles-datapoints-7-x.json', 'oracles-datapoints-70-1.json'],
+                         sorted(os.listdir(os.path.join(self.dir, flat))))
+
 
 # Recorded on the MacBook Pro M5 Pro (64 GB, macOS 27.2), 2026-11-24, with Chrome, Mail and other applications open
 SYSCTL_MEMSIZE = '68719476736\n'
@@ -602,6 +613,28 @@ class CompressionTest(TempDirTest):
                 self.assertEqual(text.encode(), data)
             else:
                 self.assertTrue(os.path.exists(path))
+
+    def files(self, out):
+        return sorted(os.path.relpath(os.path.join(root, n), out) for root, _, names in os.walk(out) for n in names)
+
+    def test_the_layout_of_the_module(self):
+        # The tokens statistics are written directly in the kind folder (TokensDataset.java): compressed with the
+        # repository, removed with it; repository 7 leaves the files of repository 70 alone
+        out = os.path.join(self.dir, 'output')
+        ours = ['raw-oracles-dataset-training/7/oracles-datapoints-7-0.json',
+                'raw-tokens-dataset-training/7/oracles-datapoints-7-0.json',
+                'statistics-oracles-dataset-training/7/statistics-7.json',
+                'statistics-tokens-dataset-training/oracles-datapoints-7-0.json',
+                'statistics-tokens-dataset-training/oracles-datapoints-7-1.json']
+        theirs = ['raw-tokens-dataset-training/70/oracles-datapoints-70-1.json',
+                  'statistics-tokens-dataset-training/oracles-datapoints-70-1.json']
+        for relative in ours + theirs:
+            self.write(os.path.join('output', relative), '{"a": 1}')
+        result = g.compress_outputs(out, '7', self.log_path())
+        self.assertEqual(len(ours), result['files'])
+        self.assertEqual(sorted([r + '.zst' for r in ours] + theirs), self.files(out))
+        g.remove_outputs(out, '7')
+        self.assertEqual(sorted(theirs), self.files(out))
 
     def test_other_repositories_untouched(self):
         out, _ = self.outputs('7')

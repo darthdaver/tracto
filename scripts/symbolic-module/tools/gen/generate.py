@@ -482,11 +482,26 @@ def clone(repo, commit, path, log_path, job=None):
     return head == commit
 
 
+def is_flat_output(name, repo_id):
+    """A file of the repository written directly in a kind folder: the module writes the tokens statistics as
+    statistics-tokens-dataset-training/oracles-datapoints-<id>-<n>.json (TokensDataset.java), `.zst` once compressed."""
+    return re.fullmatch(rf'oracles-datapoints-{re.escape(repo_id)}-[0-9]+\.json(\.zst)?', name) is not None
+
+
 def remove_outputs(output, repo_id):
-    """The partial outputs of a repository (an earlier attempt that did not end)."""
+    """The partial outputs of a repository (an earlier attempt that did not end): <kind>/<id> and its files directly in
+    a kind folder."""
     if os.path.isdir(output):
         for kind in os.listdir(output):
-            shutil.rmtree(os.path.join(output, kind, repo_id), ignore_errors=True)
+            folder = os.path.join(output, kind)
+            shutil.rmtree(os.path.join(folder, repo_id), ignore_errors=True)
+            try:
+                names = os.listdir(folder)
+            except OSError:  # not a folder
+                continue
+            for name in names:
+                if is_flat_output(name, repo_id):
+                    remove_quietly(os.path.join(folder, name))
 
 
 class CompressionError(Exception):
@@ -510,8 +525,9 @@ def remove_quietly(path):
 
 
 def compress_outputs(output, repo_id, log_path, job=None, timeout=ZSTD_SECONDS):
-    """Every JSON output of a repository becomes `<file>.zst` (zstd, then `zstd -t`, then the JSON is removed).
-    Returns the number of files and the bytes before and after."""
+    """Every JSON output of a repository (<kind>/<id>/..., and its files directly in a kind folder) becomes
+    `<file>.zst` (zstd, then `zstd -t`, then the JSON is removed). Returns the number of files and the bytes before and
+    after."""
     files = []
     directory = output
     try:
@@ -520,6 +536,12 @@ def compress_outputs(output, repo_id, log_path, job=None, timeout=ZSTD_SECONDS):
         except FileNotFoundError:
             kinds = []
         for kind in kinds:
+            directory = os.path.join(output, kind)
+            try:
+                names = os.listdir(directory)
+            except (FileNotFoundError, NotADirectoryError):  # not a folder
+                continue
+            files.extend(os.path.join(directory, n) for n in names if n.endswith('.json') and is_flat_output(n, repo_id))
             directory = os.path.join(output, kind, repo_id)
             try:
                 is_directory = stat.S_ISDIR(os.stat(directory).st_mode)
