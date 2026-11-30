@@ -435,6 +435,51 @@ class RunnerTest(TempDirTest):
         self.assertFalse(os.path.exists(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '1')))
         self.assertEqual(['1'], [r['id'] for r in FakeRunner(args(self.dir)).to_run(REPOS[:1])])
 
+    def test_an_unexpected_exception_fails_the_repository_and_the_run_goes_on(self):
+        # E.g. a dependencies.json cut short (the resolver killed by its timeout): read_json raises
+        def broken(job):
+            json.loads('{"artifacts": [')
+        FakeRunner.outcomes = {'2': broken}
+        runner = FakeRunner(args(self.dir, jobs=1))
+        self.assertEqual(0, runner.run(REPOS))
+        self.assertEqual(['done', 'failed', 'done', 'done'], [self.status(r['id'])['status'] for r in REPOS])
+        status = self.status('2')
+        self.assertEqual('runner error JSONDecodeError', status['reason'])
+        self.assertIn('Expecting value', status['error'])
+        with open(os.path.join(self.dir, 'logs', '2', 'runner-error.log')) as f:
+            text = f.read()
+        self.assertIn('Traceback', text)
+        self.assertIn('json.decoder.JSONDecodeError', text)
+        # Its outputs and its clone are removed
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '2')))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'work', '2')))
+        self.assertTrue(os.path.exists(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '3')))
+
+    def test_a_status_that_cannot_be_written_does_not_stop_the_run(self):
+        # The repository keeps no status (run again at the next start), the others run
+        FakeRunner.outcomes = {}
+        real = g.write_json
+
+        def write_json(path, value):
+            if path.endswith(os.path.join('status', '2.json')):
+                raise OSError('No space left on device')
+            return real(path, value)
+        with mock.patch.object(g, 'write_json', write_json), mock.patch('builtins.print'):
+            self.assertEqual(0, FakeRunner(args(self.dir, jobs=1)).run(REPOS))
+        self.assertEqual(['done', None, 'done', 'done'], [(self.status(r['id']) or {}).get('status') for r in REPOS])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '2')))
+
+    def test_an_exception_out_of_process_does_not_stop_the_run(self):
+        class Raising(FakeRunner):
+            def process(self, job):
+                if job.repo['id'] == '2':
+                    raise RuntimeError('a bug of the runner')
+                return super().process(job)
+        FakeRunner.outcomes = {}
+        with mock.patch('builtins.print'):
+            self.assertEqual(0, Raising(args(self.dir, jobs=1)).run(REPOS))
+        self.assertEqual(['done', None, 'done', 'done'], [(self.status(r['id']) or {}).get('status') for r in REPOS])
+
     def test_memory_pressure_queues_again_then_fails(self):
         attempts = []
 

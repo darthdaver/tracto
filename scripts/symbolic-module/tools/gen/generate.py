@@ -53,6 +53,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -651,33 +652,59 @@ class Runner:
         return outcome, read_text(log_path, 'replace')
 
     def process(self, job):
+        """One attempt at a repository: its status, or None when it keeps none (stopped). An unexpected exception fails
+        the repository (the traceback in logs/<id>/runner-error.log): one repository never stops the run."""
         repo = job.repo
-        repo_id = repo['id']
+        path = os.path.join(self.work, repo['id'])
         start = time.time()
+        result = {'id': repo['id'], 'name': repo['name'], 'commit': repo['commit'], 'codeLines': repo.get('codeLines'),
+                  'jar': self.jar, 'xmx': self.args.xmx}
+        try:
+            return self.attempt(job, path, start, result)
+        except Stopped:
+            shutil.rmtree(path, ignore_errors=True)
+            remove_outputs(self.output, repo['id'])
+            return None
+        except Exception as e:  # not KeyboardInterrupt nor SystemExit
+            return self.runner_error(job, path, start, result, e)
+
+    def runner_error(self, job, path, start, result, error):
+        """The repository fails: traceback logged, outputs and clone removed, then the status; None when even that
+        fails (it runs again at the next start)."""
+        repo_id = job.repo['id']
+        name = type(error).__name__
+        log(f'{repo_id}: runner error {name}: {error} (logs/{repo_id}/runner-error.log)')
+        try:
+            os.makedirs(os.path.join(self.logs, repo_id), exist_ok=True)
+            with open(os.path.join(self.logs, repo_id, 'runner-error.log'), 'a') as f:
+                f.write(''.join(traceback.format_exception(type(error), error, error.__traceback__)))
+        except OSError as e:
+            log(f'{repo_id}: runner-error.log not written: {e}')
+        try:
+            shutil.rmtree(path, ignore_errors=True)
+            remove_outputs(self.output, repo_id)
+            result.update({'status': 'failed', 'reason': f'runner error {name}', 'error': str(error),
+                           'seconds': round(time.time() - start, 1)})
+            write_json(os.path.join(self.status_dir, f'{repo_id}.json'), result)
+        except Exception as e:
+            log(f'{repo_id}: no status written ({type(e).__name__}: {e}): it runs again at the next start')
+            return None
+        return result
+
+    def attempt(self, job, path, start, result):
+        repo_id = job.repo['id']
         shutil.rmtree(os.path.join(self.logs, repo_id), ignore_errors=True)
         os.makedirs(os.path.join(self.logs, repo_id))
-        path = os.path.join(self.work, repo_id)
         shutil.rmtree(path, ignore_errors=True)
         previous = self.status(repo_id)
         remove_outputs(self.output, repo_id)
         remove_quietly(os.path.join(self.run_dir, 'dependencies', f'{repo_id}.tsv'))
-        result = {'id': repo_id, 'name': repo['name'], 'commit': repo['commit'], 'codeLines': repo.get('codeLines'),
-                  'jar': self.jar, 'xmx': self.args.xmx}
         if self.args.retry_timeouts and previous is not None:
             result['retry'] = {'previous': previous, 'limits': list(self.limits())}
-        try:
-            result.update(self.generate(job, path, result))
-        except Stopped:
-            shutil.rmtree(path, ignore_errors=True)
-            remove_outputs(self.output, repo_id)
-            return None
+        result.update(self.generate(job, path, result))  # Stopped: no status (process)
         if result['status'] == 'done':
             try:
                 result['compression'] = compress_outputs(self.output, repo_id, os.path.join(self.logs, repo_id, 'compression.log'), job)
-            except Stopped:
-                shutil.rmtree(path, ignore_errors=True)
-                remove_outputs(self.output, repo_id)
-                return None
             except CompressionError as e:
                 result.update({'status': 'failed', 'reason': f'compression {e}'})
         result['seconds'] = round(time.time() - start, 1)
@@ -813,7 +840,11 @@ class Runner:
                 job = futures.pop(future)
                 with self.lock:
                     self.running.pop(job.repo['id'], None)
-                result = future.result()
+                try:
+                    result = future.result()
+                except Exception as e:  # the last guard: process() keeps its errors
+                    log(f'{job.repo["id"]}: runner error {type(e).__name__}: {e}; no status, it runs again at the next start')
+                    result = None
                 if result is None and job.memory_kill:
                     self.memory_kills[job.repo['id']] += 1
                     if self.memory_kills[job.repo['id']] >= MEMORY_KILLS_BEFORE_FAILURE:
