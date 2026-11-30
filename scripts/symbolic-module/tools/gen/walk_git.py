@@ -146,6 +146,11 @@ def _cut_after_cutoff(path):
     return [sha for sha in shallow if sha not in before]
 
 
+def _log(message):
+    """A line of the output of the walk: its local date and time (ISO), then the message."""
+    print(datetime.now().isoformat(timespec='seconds') + ' ' + message, flush=True)
+
+
 class _NetworkFailure(Exception):
     """A git command on the network failed or timed out: the fetch starts again."""
 
@@ -420,7 +425,7 @@ def mine(path, commit):
 
     elapsed = time.time() - started
     if elapsed > SLOW_SECONDS:
-        generate.log('walk_git: %s mined in %d s (similarity %d s, %d targets, %d methods at the base)' % (
+        _log('walk_git: %s mined in %d s (similarity %d s, %d targets, %d methods at the base)' % (
             path, elapsed, time.time() - similarity_started, len(targets), len(at_base)))
     return Mined(base=base, targets=targets, test_files=len(files), parse_errors=len(broken),
                  base_parse_errors=len(base_broken), base_parse_error_files=sorted(base_broken))

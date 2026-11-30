@@ -11,9 +11,11 @@ on or after T are evaluated apart, all of them.
 
 Evaluation: the history since T (walk_git.fetch), the new test methods (walk_git.mine), a build and a run of them
 (walk_build.build_and_test). Every new method is recorded with its measures. The default filter decides the
-eligibility only: an oracle counts when no line of its method was written before T and it is not a copy of an oracle
-at T; at least 10 such oracles (no build otherwise), then at least 10 in passing methods. The JUnit version of a
-project: the one of most of its passing target classes with such an oracle (ties: more oracles, then Jupiter).
+eligibility only: an oracle counts when its class is JUnit 4 or Jupiter (TestNG and unknown classes are kept, not
+counted), no line of its method was written before T and it is not a copy of an oracle at T; at least 10 such oracles
+(no build otherwise), then at least 10 in passing methods. The JUnit version of a project: the one of most of its
+passing target classes with such an oracle (ties: more oracles, then Jupiter). Recorded too: whether the root pom has
+modules (multiModule; counted among the experiment and validation projects in summary.json).
 
 Assignment: the groups in turn (small, medium, large), each down its order; an eligible candidate goes to its cell
 (group, JUnit version): 20 experiment projects, then 5 validation projects, then 'eligible, cell full'. A candidate
@@ -21,13 +23,17 @@ not evaluated yet stops its group: the assignment depends on the orders and the 
 which the evaluations finished.
 
 Subcommands:
-  run --dir DIR [-j 3] [--until ISO-DATETIME] [--limit N] [--maven CSV] [--info CSV]
-      Checks the JDKs, then evaluates the repositories created after T, then the candidates of the groups in turn,
-      -j at a time. Each finished evaluation is one line of DIR/evaluations.jsonl (the logs of a repository in
-      DIR/logs/<id>); a group whose two cells are full gets no new candidate. Resumable: the evaluations of the file are
-      reused, a line cut by an interruption is evaluated again. --until: no evaluation starts after that time (local
-      time without a zone); --limit: at most N new evaluations. The runs (start, end, git --version) are kept in
-      DIR/runs.json; DIR/summary.json is written after each evaluation.
+  run --dir DIR [-j 3] [--until ISO-DATETIME] [--limit N] [--retry REASONS] [--maven CSV] [--info CSV]
+      Checks the JDKs and Maven with each of them, then evaluates the repositories created after T, then the candidates
+      of the groups in turn, -j at a time. Each finished evaluation is one line of DIR/evaluations.jsonl (the logs of a
+      repository in DIR/logs/<id>); a group whose two cells are full gets no new candidate. Resumable: the evaluations
+      of the file are reused, a line cut by an interruption is evaluated again. --until: no evaluation starts after
+      that time (local time without a zone); --limit: at most N new evaluations; --retry: the evaluations whose reason
+      starts with one of these comma-separated prefixes (`clone,error:,mining error:,does not build with any JDK
+      (network)`: failures that may not happen again) are removed from the file, kept in
+      DIR/evaluations.jsonl.<date and time>.bak, and evaluated again. The runs (start, end, versions of git, Maven,
+      Python and tree-sitter, mvn path, options, the evaluations retried) are kept in DIR/runs.json; DIR/summary.json
+      is written after each evaluation. Every line of the output starts with its date and time.
   split --dir DIR [--out CSV] [--targets CSV] [--maven CSV] [--info CSV]
       The set of every Maven repository (experiment, validation, fine-tuning or excluded, with the reason) and one row
       per oracle of the new test methods of the experiment and validation projects; DIR/summary.json. Same
@@ -43,9 +49,11 @@ import collections
 import csv
 import dataclasses
 import fcntl
+import importlib.metadata
 import io
 import json
 import os
+import platform
 import random
 import re
 import shutil
@@ -61,7 +69,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import walk_build  # noqa: E402
 import walk_git  # noqa: E402
-from generate import log  # noqa: E402
 
 SEED = 20261127
 BOUNDS = (13207, 50647)
@@ -177,9 +184,10 @@ def full_groups(order, evaluations):
 # --------------------------------------------------------------------------------------------------------- evaluation
 
 def counted_oracles(target):
-    """The oracles of a target (a dict) under the default filter, passing aside: none when a line of the method was
-    written before T, else those that are not copies of an oracle at T."""
-    if target['old_lines']:
+    """The oracles of a target (a dict) under the default filter, passing aside: none in a class that is not JUnit 4 or
+    Jupiter (TestNG, unknown) or when a line of the method was written before T, else those that are not copies of an
+    oracle at T."""
+    if target['junit'] not in JUNITS or target['old_lines']:
         return 0
     copies = set(target['duplicate_oracles'])
     return sum(1 for index in range(1, target['oracles'] + 1) if index not in copies)
@@ -212,14 +220,15 @@ def evaluate(repo, work, logs):
     'refused', 'reason', 'jdk', 'junit', 'oracles' (default filter, passing methods), 'new_oracles' (default filter),
     'targets' (Target as dict + 'passed': None without a build), 'base', 'test_files', 'parse_errors',
     'base_parse_errors', 'base_parse_error_files', 'attempts' (jdk, exit, timeout, wall_s and network of each build),
-    'bad_reports', 'test' (measures of the test run), 'reported' (targets in the reports), 'seconds'}. Never raises
-    for one repository: an unexpected failure is the reason 'error: <type>: <message>'. The clone (a new folder in
-    `work`) is deleted afterwards; the logs are in logs/<id>."""
+    'bad_reports', 'test' (measures of the test run), 'reported' (targets in the reports), 'multiModule' (the root pom
+    has modules; None without a clone or a pom that parses), 'seconds'}. Never raises for one repository: an
+    unexpected failure is the reason 'error: <type>: <message>'. The clone (a new folder in `work`) is deleted
+    afterwards; the logs are in logs/<id>."""
     started = time.time()
     record = {'id': repo['id'], 'name': repo['name'], 'commit': repo['commit'], 'status': 'refused', 'reason': None,
               'jdk': None, 'junit': None, 'oracles': None, 'new_oracles': None, 'targets': [], 'base': None,
               'test_files': None, 'parse_errors': None, 'base_parse_errors': None, 'base_parse_error_files': [],
-              'attempts': [], 'bad_reports': [], 'test': None, 'reported': None}
+              'attempts': [], 'bad_reports': [], 'test': None, 'reported': None, 'multiModule': None}
     log_dir = os.path.join(logs, repo['id'])
     os.makedirs(log_dir, exist_ok=True)
     os.makedirs(work, exist_ok=True)
@@ -242,6 +251,7 @@ def _evaluate(repo, path, log_dir, record):
         f.write(f'# {repo["name"]} at {repo["commit"]}, {datetime.now().isoformat(timespec="seconds")}\n')
     if not walk_git.fetch(repo['name'], repo['commit'], path, git_log):
         return 'clone'
+    record['multiModule'] = walk_build.multi_module(path)
     try:
         mined = walk_git.mine(path, repo['commit'])
     except Exception as e:  # ValueError: the history cut after T; CalledProcessError: a git failure
@@ -274,7 +284,7 @@ def _evaluate(repo, path, log_dir, record):
     if record['oracles'] < MIN_ORACLES:
         return f'fewer than {MIN_ORACLES} oracles in new tests that pass ({record["oracles"]})'
     record['junit'] = junit_label(targets)
-    if record['junit'] == 'unknown':
+    if record['junit'] == 'unknown':  # not reached: only the oracles of JUnit 4 and Jupiter classes count
         return 'JUnit version unknown'
     return None
 
@@ -353,10 +363,51 @@ def _now():
     return datetime.now().isoformat(timespec='seconds')
 
 
+def log(message):
+    """A line of the output of the walk: its local date and time (ISO), then the message."""
+    print(f'{_now()} {message}', flush=True)
+
+
+def _retry(path, prefixes):
+    """Removes from the evaluations file the evaluations whose reason starts with one of `prefixes`, so that they are
+    evaluated again; the file before is kept next to it (<file>.<date and time>.bak). Their ids (by number) and the
+    name of the backup; ([], None) and the file untouched when none matches."""
+    if not prefixes or not os.path.exists(path):
+        return [], None
+    with open(path, 'rb') as f:
+        data = f.read()
+    kept, again = [], []
+    for line in data.split(b'\n')[:-1]:
+        record = json.loads(line)
+        if (record.get('reason') or '').startswith(tuple(prefixes)):
+            again.append(record['id'])
+        else:
+            kept.append(line + b'\n')
+    if not again:
+        return [], None
+    stamp = datetime.now().strftime('%Y%m%dT%H%M%S')
+    backup, number = f'{path}.{stamp}.bak', 1
+    while os.path.exists(backup):
+        number += 1
+        backup = f'{path}.{stamp}-{number}.bak'
+    temporary = f'{path}.tmp{os.getpid()}'
+    for target, content, mode in ((backup, data, 'xb'), (temporary, b''.join(kept), 'wb')):  # a backup never replaced
+        with open(target, mode) as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+    os.replace(temporary, path)
+    again.sort(key=int)
+    log(f'walk: --retry {",".join(prefixes)}: {len(again)} evaluations removed, evaluated again '
+        f'({" ".join(again)}); the file before in {backup}')
+    return again, os.path.basename(backup)
+
+
 # ---------------------------------------------------------------------------------------------------------------- run
 
-def run(directory, maven_csv=MAVEN_CSV, info_csv=INFO_CSV, jobs=3, until=None, limit=None):
-    """The walk (see the module documentation); one at a time in a folder. The evaluations of the folder."""
+def run(directory, maven_csv=MAVEN_CSV, info_csv=INFO_CSV, jobs=3, until=None, limit=None, retry=()):
+    """The walk (see the module documentation); one at a time in a folder. `retry`: the reason prefixes of the
+    evaluations to do again. The evaluations of the folder."""
     os.makedirs(directory, exist_ok=True)
     lock = open(os.path.join(directory, '.lock'), 'w')
     try:
@@ -364,7 +415,7 @@ def run(directory, maven_csv=MAVEN_CSV, info_csv=INFO_CSV, jobs=3, until=None, l
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError(f'another walk runs in {directory}') from None
-        return _run(directory, maven_csv, info_csv, jobs, until, limit)
+        return _run(directory, maven_csv, info_csv, jobs, until, limit, list(retry))
     finally:
         lock.close()
 
@@ -375,10 +426,12 @@ def _stop(started, until, limit):
     return until is not None and datetime.now(until.tzinfo) > until
 
 
-def _run(directory, maven_csv, info_csv, jobs, until, limit):
+def _run(directory, maven_csv, info_csv, jobs, until, limit, retry):
     walk_build.check_jdks()
     maven = walk_build.check_maven()
     git = subprocess.run(['git', '--version'], capture_output=True, text=True, check=True).stdout.strip()
+    versions = {'python': platform.python_version(), 'tree_sitter': importlib.metadata.version('tree-sitter'),
+                'tree_sitter_java': importlib.metadata.version('tree-sitter-java')}
     repos = read_repositories(maven_csv, info_csv)
     groups, after = _walk_order(repos)
     order = {group: [r['id'] for r in groups[group]] for group in GROUPS}
@@ -386,17 +439,23 @@ def _run(directory, maven_csv, info_csv, jobs, until, limit):
     _drop_cut_line(path)
     evaluations = read_evaluations(path)
     _check(evaluations, repos)
+    retried, backup = _retry(path, retry)
+    for id in retried:
+        del evaluations[id]
     work, logs = os.path.join(directory, 'work'), os.path.join(directory, 'logs')
     shutil.rmtree(work, ignore_errors=True)  # the clones of interrupted evaluations
     runs_path = os.path.join(directory, 'runs.json')
     runs = _read_json(runs_path, [])
-    this = {'start': _now(), 'end': None, 'git': git, 'jobs': jobs, 'until': until.isoformat() if until else None,
-            'limit': limit, 'evaluated': 0}
+    this = {'start': _now(), 'end': None, 'git': git, 'mvn': maven['mvn'],
+            'maven': {str(major): line for major, line in maven['versions'].items()}, **versions, 'jobs': jobs,
+            'until': until.isoformat() if until else None, 'limit': limit, 'retry': retry, 'retried': retried,
+            'backup': backup, 'evaluated': 0}
     runs.append(this)
     _write_json(runs_path, runs)
     queue = collections.deque(r for r in after + _in_turn([groups[group] for group in GROUPS])
                               if r['id'] not in evaluations)
-    log(f'walk: {len(evaluations)} evaluations reused, {len(queue)} repositories left, {jobs} at a time ({git})')
+    log(f'walk: {len(evaluations)} evaluations reused, {len(queue)} repositories left, {jobs} at a time ({git}; '
+        f'{maven["mvn"]}, {maven["versions"][walk_build.JDK_VERSIONS[0]]})')
     write_lock = threading.Lock()
 
     with open(path, 'a') as out, ThreadPoolExecutor(jobs) as pool:
@@ -543,13 +602,19 @@ def _kinds(reasons):
     return dict(sorted(collections.Counter(reason_kind(r) for r in reasons).items()))
 
 
+def _multi_modules(evaluations, ids):
+    """How many of the projects have a root pom with modules."""
+    return sum(bool(evaluations[id].get('multiModule')) for id in ids)
+
+
 def summary(repos, groups, evaluations, runs):
     """The numbers of the walk: per group the candidates examined, refused by reason, and per cell the experiment and
     validation projects and their oracles; the repositories created after T; the split."""
     rows = split_rows(repos, groups, evaluations)
     assigned = assign({group: [r['id'] for r in groups[group]] for group in GROUPS}, evaluations)
     result = {'seed': SEED, 'cutoff': walk_git.CUTOFF, 'bounds': list(BOUNDS),
-              'git': sorted({r['git'] for r in runs}), 'runs': runs,
+              'git': sorted({r['git'] for r in runs}),
+              'maven': sorted({line for r in runs for line in (r.get('maven') or {}).values()}), 'runs': runs,
               'start': runs[0]['start'] if runs else None, 'end': runs[-1]['end'] if runs else None, 'groups': {}}
     for group in GROUPS:
         examined = [evaluations[r['id']] for r in groups[group] if r['id'] in evaluations]
@@ -562,7 +627,9 @@ def summary(repos, groups, evaluations, runs):
             cells[junit] = {EXPERIMENT: len(members[EXPERIMENT]), VALIDATION: len(members[VALIDATION]),
                             CELL_FULL: len(members[CELL_FULL]),
                             'oracles': {chosen: sum(evaluations[id]['oracles'] for id in members[chosen])
-                                        for chosen in (EXPERIMENT, VALIDATION)}}
+                                        for chosen in (EXPERIMENT, VALIDATION)},
+                            'multiModule': {chosen: _multi_modules(evaluations, members[chosen])
+                                            for chosen in (EXPERIMENT, VALIDATION)}}
         result['groups'][group] = {
             'candidates': len(groups[group]), 'examined': len(examined),
             'eligible': sum(e['status'] == 'eligible' for e in examined),
@@ -578,11 +645,14 @@ def summary(repos, groups, evaluations, runs):
     result['afterCutoff'] = {
         'repositories': len(after), 'examined': sum(row['id'] in evaluations for row in after),
         'experiment': len(chosen), 'oracles': sum(evaluations[row['id']]['oracles'] for row in chosen),
+        'multiModule': _multi_modules(evaluations, [row['id'] for row in chosen]),
         'cells': dict(sorted(collections.Counter(f'{row["sizeGroup"]}/{row["junit"]}' for row in chosen).items())),
         'excluded': _kinds(row['reason'] for row in after if row['set'] == 'excluded'), 'results': results}
     result['split'] = {
         'sets': dict(sorted(collections.Counter(row['set'] for row in rows).items())),
-        'excluded': _kinds(row['reason'] for row in rows if row['set'] == 'excluded')}
+        'excluded': _kinds(row['reason'] for row in rows if row['set'] == 'excluded'),
+        'multiModule': {chosen: _multi_modules(evaluations, [row['id'] for row in rows if row['set'] == chosen])
+                        for chosen in (EXPERIMENT, VALIDATION)}}
     return result
 
 
@@ -602,6 +672,10 @@ def split(directory, maven_csv=MAVEN_CSV, info_csv=INFO_CSV, out=SPLIT_CSV, targ
     return rows
 
 
+def _prefixes(text):
+    return [prefix.strip() for prefix in text.split(',') if prefix.strip()]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -609,6 +683,8 @@ def main(argv=None):
     r.add_argument('-j', '--jobs', type=int, default=3)
     r.add_argument('--until', type=datetime.fromisoformat, default=None)
     r.add_argument('--limit', type=int, default=None)
+    r.add_argument('--retry', type=_prefixes, default=[], metavar='REASONS',
+                   help='comma-separated reason prefixes of the evaluations to do again')
     s = sub.add_parser('split')
     s.add_argument('--out', default=SPLIT_CSV)
     s.add_argument('--targets', default=TARGETS_CSV)
@@ -618,7 +694,7 @@ def main(argv=None):
         p.add_argument('--info', default=INFO_CSV)
     args = parser.parse_args(argv)
     if args.command == 'run':
-        run(args.dir, args.maven, args.info, args.jobs, args.until, args.limit)
+        run(args.dir, args.maven, args.info, args.jobs, args.until, args.limit, retry=args.retry)
     else:
         split(args.dir, args.maven, args.info, args.out, args.targets)
 

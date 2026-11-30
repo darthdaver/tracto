@@ -3,10 +3,13 @@
 ../../.venv/bin/python -m unittest tools/gen/test_walk.py"""
 import contextlib
 import csv
+import importlib.metadata
 import io
 import json
 import os
+import platform
 import random
+import re
 import shutil
 import sys
 import tempfile
@@ -73,9 +76,10 @@ def write_inputs(folder, repos):
     return maven, info
 
 
-def evaluation(repo, status='eligible', junit='jupiter', oracles=12, reason='', targets=()):
+def evaluation(repo, status='eligible', junit='jupiter', oracles=12, reason='', targets=(), multi=False):
     return {'id': repo['id'], 'name': repo['name'], 'commit': repo['commit'], 'status': status, 'reason': reason,
-            'junit': junit if status == 'eligible' else None, 'oracles': oracles, 'targets': list(targets)}
+            'junit': junit if status == 'eligible' else None, 'oracles': oracles, 'targets': list(targets),
+            'multiModule': multi}
 
 
 def write_evaluations(folder, records):
@@ -99,24 +103,37 @@ def quiet():
 
 class FakeProjects:
     """fetch, mine and build_and_test of fake projects: commit -> (junit, oracles); any other commit cannot be
-    fetched. Every target passes; `delays` (commit -> seconds) slow the mining down."""
+    fetched. Every target passes; `delays` (commit -> seconds) slow the mining down; `failures` (commit -> 'clone',
+    'mine', 'build' or 'network') make an evaluation fail; the projects of `multi` have modules. The output of the
+    walk in `output`."""
 
-    def __init__(self, projects, delays=None):
-        self.projects, self.delays = projects, delays or {}
+    def __init__(self, projects, delays=None, failures=None, multi=()):
+        self.projects, self.delays, self.failures, self.multi = projects, delays or {}, failures or {}, set(multi)
         self.fetched, self.lock = [], threading.Lock()
+        self.output = io.StringIO()
 
     def fetch(self, name, commit, path, log_path, url=None):
         os.makedirs(path)  # raises when the folder exists, as walk_git.fetch does
+        with open(os.path.join(path, 'pom.xml'), 'w') as f:
+            f.write('<project><modules><module>core</module></modules></project>' if commit in self.multi
+                    else '<project/>')
         with self.lock:
             self.fetched.append(commit)
-        return commit in self.projects
+        return commit in self.projects and self.failures.get(commit) != 'clone'
 
     def mine(self, path, commit):
         time.sleep(self.delays.get(commit, 0))
+        if self.failures.get(commit) == 'mine':
+            raise RuntimeError('git failed')
         junit, oracles = self.projects[commit]
         return mined([target(cls='a.T' + commit, junit=junit, oracles=oracles)])
 
     def build(self, repo, targets, log_path, timeout=1800):
+        failure = self.failures.get(targets[0].cls[len('a.T'):])
+        if failure == 'build':
+            raise RuntimeError('boom')
+        if failure == 'network':
+            return built({}, jdk=None, network=True)
         return built({(t.cls, t.name): True for t in targets})
 
     @contextlib.contextmanager
@@ -128,7 +145,8 @@ class FakeProjects:
                 mock.patch.object(walk_git, 'mine', side_effect=self.mine), \
                 mock.patch.object(walk_build, 'build_and_test', side_effect=self.build), \
                 mock.patch.object(walk_build, 'check_jdks', checks.check_jdks), \
-                mock.patch.object(walk_build, 'check_maven', checks.check_maven), quiet():
+                mock.patch.object(walk_build, 'check_maven', checks.check_maven), \
+                contextlib.redirect_stdout(self.output):
             yield checks
 
 
@@ -233,7 +251,7 @@ class WalkTest(unittest.TestCase):
     # ------------------------------------------------------------------------------------------------- evaluation
 
     def evaluate(self, targets, results=None, jdk=17, fetched=True, created=BEFORE, base='b' * 40,
-                 base_parse_errors=0, mine_error=None, build_error=None, network=False):
+                 base_parse_errors=0, mine_error=None, build_error=None, network=False, pom='<project/>'):
         """walk.evaluate with the clone, the mining and the build mocked; results: target -> passed (default all)."""
         repo = {'id': '42', 'name': 'owner/repo', 'commit': 'c' * 40, 'createdAt': created}
         results = {(t.cls, t.name): True for t in targets} if results is None else \
@@ -245,7 +263,7 @@ class WalkTest(unittest.TestCase):
             self.assertEqual(os.path.join(self.logs, '42'), os.path.dirname(log_path))
             os.makedirs(path)  # raises when the folder exists, as walk_git.fetch does
             with open(os.path.join(path, 'pom.xml'), 'w') as f:
-                f.write('<project/>')
+                f.write(pom)
             paths.append(path)
             return fetched
 
@@ -294,7 +312,8 @@ class WalkTest(unittest.TestCase):
         self.assertEqual((12, 9, 17), (record['new_oracles'], record['oracles'], record['jdk']))
 
         # eligible: the JUnit version of most passing target classes (2 Jupiter classes against 1 JUnit 4 class
-        # with more oracles); a failing class and a class of unknown version are not counted
+        # with more oracles); a failing class and a class of unknown version (TestNG, ...) are not counted, nor its
+        # oracles
         d = target('a.DTest', 'd', 'junit4', oracles=8)
         e = target('a.ETest', 'e', 'junit4', oracles=5)
         e2 = target('a.E2Test', 'e2', 'junit4', oracles=4)
@@ -304,10 +323,11 @@ class WalkTest(unittest.TestCase):
                                      {a: True, b: True, d: True, e: False, e2: False, unknown: True, part: True,
                                       old: True, copy: True})
         self.assertEqual(('eligible', '', 'jupiter'), (record['status'], record['reason'], record['junit']))
-        self.assertEqual(4 + 5 + 8 + 1 + 2, record['oracles'])
-        # the old method and the copies count nowhere, but are kept with their measures
+        self.assertEqual((4 + 5 + 8 + 2, 4 + 5 + 8 + 5 + 4 + 2), (record['oracles'], record['new_oracles']))
+        # the old method, the copies and the class of unknown version count nowhere, but are kept with their measures
         rows = {t['name']: t for t in record['targets']}
         self.assertEqual(9, len(rows))
+        self.assertEqual(('unknown', 1, True), (rows['u']['junit'], rows['u']['oracles'], rows['u']['passed']))
         self.assertEqual((6, 2, True), (rows['old']['oracles'], rows['old']['old_lines'], rows['old']['passed']))
         self.assertEqual([1, 2, 3], list(rows['copy']['duplicate_oracles']))
         self.assertEqual(([2], [1, 3]), (list(rows['part']['duplicate_oracles']), list(rows['part']['seen_oracles'])))
@@ -360,10 +380,13 @@ class WalkTest(unittest.TestCase):
         record, _, _ = self.evaluate([a, b, c], network=True)
         self.assertEqual(('eligible', [True, False]), (record['status'], [x['network'] for x in record['attempts']]))
 
+        # the oracles of classes of unknown version (TestNG, ...) do not count: no build
         u1, u2 = target('a.U1Test', 'u', 'unknown', oracles=6), target('a.U2Test', 'u', 'unknown', oracles=6)
-        record, _, _ = self.evaluate([u1, u2, c], {u1: True, u2: True, c: False})
-        self.assertEqual(('refused', 'JUnit version unknown', 'unknown', 12),
-                         (record['status'], record['reason'], record['junit'], record['oracles']))
+        record, _, build = self.evaluate([u1, u2, c], {u1: True, u2: True, c: False})
+        self.assertEqual(('refused', 'fewer than 10 oracles in new tests (3)', 3),
+                         (record['status'], record['reason'], record['new_oracles']))
+        build.assert_not_called()
+        self.assertEqual(['u', 'u', 'c'], [t['name'] for t in record['targets']])
 
         # an unexpected failure is recorded, the clone deleted
         record, _, _ = self.evaluate([a, b, c], build_error=RuntimeError('boom'))
@@ -392,13 +415,18 @@ class WalkTest(unittest.TestCase):
                           'attempts': [{'jdk': 21, 'exit': 1, 'timeout': False, 'wall_s': 3.0, 'network': False},
                                        {'jdk': 17, 'exit': 0, 'timeout': False, 'wall_s': 40.0, 'network': False}],
                           'bad_reports': ['m/target/surefire-reports/TEST-x.xml'], 'test': measures(0, 12.5),
-                          'reported': 2},
+                          'reported': 2, 'multiModule': False},
                          {k: v for k, v in record.items() if k not in ('targets', 'seconds')})
         self.assertIsInstance(record['seconds'], float)
         self.assertEqual({'file': 'src/test/java/a/ATest.java', 'cls': 'a.ATest', 'name': 'a', 'junit': 'jupiter',
                           'start_line': 10, 'end_line': 13, 'oracles': 6, 'old_lines': 0, 'duplicate_oracles': [],
                           'seen_oracles': [2], 'similarity': 0.5, 'most_similar': 'a.ATest#z', 'passed': True},
                          json.loads(json.dumps(record['targets'][0])))
+        # a root pom with modules; refused projects keep it too
+        record, _, _ = self.evaluate([a], pom='<project><modules><module>core</module></modules></project>')
+        self.assertEqual(('refused', True), (record['status'], record['multiModule']))
+        record, _, _ = self.evaluate([a], fetched=False)
+        self.assertIsNone(record['multiModule'])
 
     # ------------------------------------------------------------------------------------------------------ the run
 
@@ -457,6 +485,69 @@ class WalkTest(unittest.TestCase):
         for name in ('split.csv', 'targets.csv'):
             self.assertEqual(read_bytes(os.path.join(full, name)), read_bytes(os.path.join(resumed, name)))
 
+    def test_retry(self):
+        maven, info = self.walk_inputs()
+        groups, after = walk.candidates(maven, info)
+        order = {g: [r['id'] for r in groups[g]] for g in walk.GROUPS}
+        everyone = after + [r for g in walk.GROUPS for r in groups[g]]
+        projects = {r['commit']: (('jupiter', 'junit4')[i % 2], 10 + i) for i, r in enumerate(everyone) if i % 5}
+        clean = os.path.join(self.dir, 'clean')
+        complete = self.run_walk(clean, maven, info, FakeProjects(projects), jobs=1)
+
+        # transient failures: a clone, a mining, a build that raises, a build failed on the network
+        flaky = [everyone[i] for i in (1, 3, 6, 8)]
+        failures = dict(zip([r['commit'] for r in flaky], ['clone', 'mine', 'build', 'network']))
+        directory = os.path.join(self.dir, 'retried')
+        path = os.path.join(directory, 'evaluations.jsonl')
+        first = self.run_walk(directory, maven, info, FakeProjects(projects, failures=failures), jobs=2)
+        self.assertEqual(['clone', 'mining error: RuntimeError: git failed', 'error: RuntimeError: boom',
+                          'does not build with any JDK (network)'], [first[r['id']]['reason'] for r in flaky])
+        self.assertNotEqual(walk.assign(order, complete), walk.assign(order, first))
+        before = read_bytes(path)
+
+        prefixes = ['clone', 'error:', 'mining error:', 'does not build with any JDK (network)']
+        fake = FakeProjects(projects)
+        evaluations = self.run_walk(directory, maven, info, fake, jobs=2, retry=prefixes)
+        # evaluated again: the evaluations of these reasons (the projects that cannot be cloned too), only them
+        again = {id for id, e in first.items() if e['reason'].startswith(tuple(prefixes))}
+        self.assertEqual({r['id'] for r in flaky} | {r['id'] for r in everyone if r['commit'] not in projects}, again)
+        self.assertEqual(sorted(again), sorted(r['id'] for r in everyone if r['commit'] in fake.fetched))
+        self.assertEqual(walk.assign(order, complete), walk.assign(order, evaluations))
+        self.assertEqual(set(complete), set(evaluations))
+        # the other lines unchanged and first, the new evaluations after them; the file before kept next to it
+        kept = [line for line in before.splitlines(keepends=True) if json.loads(line)['id'] not in again]
+        now = read_bytes(path).splitlines(keepends=True)
+        self.assertEqual(kept, now[:len(kept)])
+        self.assertEqual(sorted(again), sorted(json.loads(line)['id'] for line in now[len(kept):]))
+        (backup,) = [n for n in os.listdir(directory) if n.startswith('evaluations.jsonl.')]
+        self.assertRegex(backup, r'^evaluations\.jsonl\.\d{8}T\d{6}(-\d+)?\.bak$')
+        self.assertEqual(before, read_bytes(os.path.join(directory, backup)))
+        with open(os.path.join(directory, 'runs.json')) as f:
+            runs = json.load(f)
+        self.assertEqual((prefixes, sorted(again, key=int), backup),
+                         (runs[-1]['retry'], runs[-1]['retried'], runs[-1]['backup']))
+        self.assertEqual(([], [], None), (runs[0]['retry'], runs[0]['retried'], runs[0]['backup']))
+        for folder in (clean, directory):
+            with quiet():
+                walk.split(folder, maven, info, os.path.join(folder, 's.csv'), os.path.join(folder, 't.csv'))
+        for name in ('s.csv', 't.csv'):
+            self.assertEqual(read_bytes(os.path.join(clean, name)), read_bytes(os.path.join(directory, name)))
+
+        # nothing to retry: no backup, the file as it was
+        after_retry = read_bytes(path)
+        self.run_walk(directory, maven, info, FakeProjects(projects), jobs=1, retry=['does not build'])
+        self.assertEqual(after_retry, read_bytes(path))
+        self.assertEqual([backup], [n for n in os.listdir(directory) if n.startswith('evaluations.jsonl.')])
+
+    def test_retry_option(self):
+        with mock.patch.object(walk, 'run') as run:
+            walk.main(['run', '--dir', self.dir, '--retry', 'clone,error:, mining error:,,does not build with any JDK '
+                       '(network)'])
+            walk.main(['run', '--dir', self.dir])
+        self.assertEqual(['clone', 'error:', 'mining error:', 'does not build with any JDK (network)'],
+                         run.call_args_list[0].kwargs['retry'])
+        self.assertEqual([], run.call_args_list[1].kwargs['retry'])
+
     def test_evaluations_file(self):
         path = os.path.join(self.dir, 'evaluations.jsonl')
         self.assertEqual({}, walk.read_evaluations(path))
@@ -478,7 +569,8 @@ class WalkTest(unittest.TestCase):
         # small: Jupiter and JUnit 4 in turn, both cells full after 50; medium: cannot be cloned
         projects = {r['commit']: (('jupiter', 'junit4')[i % 2], 10) for i, r in enumerate(groups['small'])}
         projects.update({r['commit']: ('junit4', 30) for r in after})
-        fake = FakeProjects(projects)
+        multi = [after[0]['commit']] + [groups['small'][i]['commit'] for i in (0, 1, 2, 40, 41, 49, 50)]
+        fake = FakeProjects(projects, multi=multi)
         directory = os.path.join(self.dir, 'walk')
         evaluations = self.run_walk(directory, maven, info, fake, jobs=1)
         with open(os.path.join(directory, 'evaluations.jsonl')) as f:
@@ -498,6 +590,20 @@ class WalkTest(unittest.TestCase):
         self.assertTrue(summary['git'][0].startswith('git version'))
         self.assertEqual(1, len(summary['runs']))
         self.assertIsNotNone(summary['end'])
+        # multi-module projects: the 6 of the small group (Jupiter 0, 2 then 40; JUnit 4 1 then 41, 49), the 50th not
+        # examined; one created after T
+        self.assertEqual(True, evaluations[groups['small'][40]['id']]['multiModule'])
+        self.assertEqual(False, evaluations[groups['small'][3]['id']]['multiModule'])
+        cells = summary['groups']['small']['cells']
+        self.assertEqual(({'experiment': 2, 'validation': 1}, {'experiment': 1, 'validation': 2}),
+                         (cells['jupiter']['multiModule'], cells['junit4']['multiModule']))
+        self.assertEqual(1, summary['afterCutoff']['multiModule'])
+        self.assertEqual({'experiment': 4, 'validation': 3}, summary['split']['multiModule'])
+        # every line of the log starts with its date and time
+        lines = fake.output.getvalue().splitlines()
+        self.assertEqual(len(evaluations) + 2, len(lines))
+        for line in lines:
+            self.assertRegex(line, r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d ')
 
     def test_limit_and_until(self):
         maven, info = self.walk_inputs()
@@ -511,6 +617,18 @@ class WalkTest(unittest.TestCase):
             runs = json.load(f)
         self.assertEqual([None, 2, 2], [r['limit'] for r in runs])
         self.assertEqual([0, 2, 2], [r['evaluated'] for r in runs])
+        # the versions of the tools of each run
+        line = 'Apache Maven 3.9.4 (dfbb324ad4a7c8fb0bf182e6d91b0ae20e3d2dd9)'
+        self.assertEqual({'mvn': '/opt/maven/bin/mvn', 'maven': {str(major): line for major in walk_build.JDK_VERSIONS},
+                          'python': platform.python_version(),
+                          'tree_sitter': importlib.metadata.version('tree-sitter'),
+                          'tree_sitter_java': importlib.metadata.version('tree-sitter-java')},
+                         {k: runs[-1][k] for k in ('mvn', 'maven', 'python', 'tree_sitter', 'tree_sitter_java')})
+        self.assertTrue(runs[-1]['git'].startswith('git version'))
+        for run in runs:
+            self.assertRegex(run['start'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$')
+        with open(os.path.join(directory, 'summary.json')) as f:
+            self.assertEqual([line], json.load(f)['maven'])
 
     def test_parallel_runs_give_the_same_files(self):
         maven, info = self.walk_inputs(small=8, medium=6, large=5, after=3)
@@ -562,18 +680,22 @@ class WalkTest(unittest.TestCase):
                  passed=True),
         ]
         fresh_targets = [dict(json.loads(json.dumps(target('c.CTest', 'c', 'junit4', oracles=1).__dict__)),
+                              passed=True),
+                         # a TestNG class: its oracles do not count, its rows are kept
+                         dict(json.loads(json.dumps(target('c.NgTest', 'n', 'unknown', oracles=1).__dict__)),
                               passed=True)]
         records = []
         for i, r in enumerate(small[:27]):
             if i == 3:
                 records.append(evaluation(r, 'refused', reason='fewer than 10 oracles in new tests (4)'))
             else:
-                records.append(evaluation(r, oracles=10 + i, targets=fresh_targets if i == 26 else ()))
+                records.append(evaluation(r, oracles=10 + i, targets=fresh_targets if i == 26 else (),
+                                          multi=i in (0, 21, 26)))
         medium = groups['medium']  # the first one not evaluated: the second not reached
         records.append(evaluation(medium[1], junit='junit4'))
-        records.append(evaluation(by_id['40'], junit='junit4', oracles=14, targets=lib_targets))
-        records.append(evaluation(by_id['800'], junit='junit4', oracles=15, targets=fresh_targets))
-        records.append(evaluation(by_id['900'], oracles=12, targets=fresh_targets))
+        records.append(evaluation(by_id['40'], junit='junit4', oracles=14, targets=lib_targets, multi=True))
+        records.append(evaluation(by_id['800'], junit='junit4', oracles=15, targets=fresh_targets, multi=True))
+        records.append(evaluation(by_id['900'], oracles=12, targets=fresh_targets, multi=True))
         records.append(evaluation(by_id['950'], oracles=20))
         records.append(evaluation(by_id['960'], oracles=11))
         records.append(evaluation(by_id['970'], oracles=11))
@@ -626,8 +748,10 @@ class WalkTest(unittest.TestCase):
                           'oldLines', 'duplicate', 'seen', 'similarity', 'mostSimilar'], list(oracles[0]))
         self.assertEqual([('40', 'src/test/java/a/ATest.java', '1'), ('40', 'src/test/java/a/ATest.java', '2'),
                           ('40', 'src/test/java/a/ATest.java', '3'), ('40', 'src/test/java/b/ZTest.java', '1'),
-                          ('40', 'src/test/java/b/ZTest.java', '2'), ('800', 'src/test/java/c/CTest.java', '1')],
+                          ('40', 'src/test/java/b/ZTest.java', '2'), ('800', 'src/test/java/c/CTest.java', '1'),
+                          ('800', 'src/test/java/c/NgTest.java', '1')],
                          [(r['id'], r['file'], r['oracle']) for r in oracles])
+        self.assertEqual('unknown', oracles[-1]['junit'])
         self.assertEqual({'id': '40', 'name': 'solo/lib', 'file': 'src/test/java/a/ATest.java', 'class': 'a.ATest',
                           'method': 'a', 'oracle': '2', 'startLine': '20', 'endLine': '23', 'junit': 'jupiter',
                           'passed': 'true', 'oldLines': '0', 'duplicate': 'true', 'seen': 'false',
@@ -652,9 +776,14 @@ class WalkTest(unittest.TestCase):
                          {k: summary['groups']['small'][k] for k in ('candidates', 'examined', 'eligible', 'refused')})
         self.assertEqual({'experiment': 20, 'validation': 5, 'eligible, cell full': 1,
                           'oracles': {'experiment': sum(10 + i for i in range(21) if i != 3),
-                                      'validation': sum(range(31, 36))}},
+                                      'validation': sum(range(31, 36))},
+                          'multiModule': {'experiment': 1, 'validation': 1}},  # small[26]: cell full
                          summary['groups']['small']['cells']['jupiter'])
-        self.assertEqual({'repositories': 7, 'examined': 6, 'experiment': 3, 'oracles': 15 + 20 + 11,
+        self.assertEqual({'experiment': 1, 'validation': 0},
+                         summary['groups']['large']['cells']['junit4']['multiModule'])
+        # 800 and 40 and small[0] (experiment), small[21] (validation); 900 excluded
+        self.assertEqual({'experiment': 3, 'validation': 1}, summary['split']['multiModule'])
+        self.assertEqual({'repositories': 7, 'examined': 6, 'experiment': 3, 'oracles': 15 + 20 + 11, 'multiModule': 1,
                           'cells': {'medium/jupiter': 1, 'small/junit4': 1, 'small/jupiter': 1},
                           'excluded': {'does not build with any JDK': 1, 'duplicate': 2, 'not examined': 1}},
                          {k: v for k, v in summary['afterCutoff'].items() if k != 'results'})

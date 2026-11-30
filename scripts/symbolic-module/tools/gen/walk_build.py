@@ -106,6 +106,17 @@ def declared_java_version(pom):
     return None
 
 
+def multi_module(repo):
+    """Whether the root pom.xml of the repository has modules (a `<modules>` of the project with a `<module>`; the
+    modules of profiles left out); None when it is missing or does not parse."""
+    try:
+        with open(os.path.join(repo, 'pom.xml'), 'rb') as f:
+            root = ET.fromstring(f.read())
+    except (OSError, ET.ParseError):
+        return None
+    return any((m.text or '').strip() for block in _children(root, 'modules') for m in _children(block, 'module'))
+
+
 def jdk_order(declared):
     """The JDKs to try: those from the declared version up (ascending), then the older ones (descending)."""
     if declared is None:

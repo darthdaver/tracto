@@ -2,6 +2,8 @@
 """Tests of walk_git.py (offline, fixture repositories fetched through file://):
 ../../.venv/bin/python -m unittest tools/gen/test_walk_git.py"""
 import collections
+import contextlib
+import io
 import os
 import random
 import shutil
@@ -401,6 +403,12 @@ class MineTest(unittest.TestCase):
 
     def test_generated_star_files_ignored(self):
         self.assertNotIn('z', self.targets('history'))
+
+    def test_a_slow_mining_is_logged_with_its_date(self):
+        output = io.StringIO()
+        with mock.patch.object(wg, 'SLOW_SECONDS', -1), contextlib.redirect_stdout(output):
+            wg.mine(self.clones['history'], self.fixtures['history'].commits['move'])
+        self.assertRegex(output.getvalue(), r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d walk_git: .* mined in ')
 
     def test_targets_sorted_and_mining_repeatable(self):
         fixture = self.fixtures['history']

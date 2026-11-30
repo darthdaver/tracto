@@ -80,6 +80,21 @@ class BuildTest(unittest.TestCase):
         self.assertIsNone(d(pom()))
         self.assertIsNone(d('<project/>'))
 
+    def test_multi_module(self):
+        pom_path = self.repo + '/pom.xml'
+        self.assertIsNone(wb.multi_module(self.repo))  # no pom
+        for text, expected in (('<project><modules><module>core</module></modules></project>', True),
+                               ('<project xmlns="http://maven.apache.org/POM/4.0.0"><modules>\n  <module>a</module>'
+                                '\n</modules></project>', True),
+                               ('<project><modules/></project>', False),
+                               ('<project><modules><module> </module></modules></project>', False),
+                               ('<project><profiles><profile><modules><module>x</module></modules></profile>'
+                                '</profiles></project>', False),  # only the modules built by default
+                               (pom(), False),
+                               ('<project><modules>', None)):  # does not parse
+            write(pom_path, text)
+            self.assertEqual(expected, wb.multi_module(self.repo), text)
+
     def test_jdk_order(self):
         self.assertEqual([17, 21, 25, 26, 27, 11, 8], wb.jdk_order(17))
         self.assertEqual([21, 17, 11, 8, 25, 26, 27], wb.jdk_order(None))
