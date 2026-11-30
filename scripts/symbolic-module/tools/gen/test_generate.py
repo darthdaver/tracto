@@ -614,6 +614,32 @@ class CompressionTest(TempDirTest):
     def test_an_os_error_starting_zstd_fails_the_repository(self):
         self.assert_failed_and_cleaned(self.process_with(popen=True), 'No space left on device')
 
+    def test_a_kind_without_this_repository_is_not_an_error(self):
+        runner = CompressedFakeRunner(args(self.dir))
+        os.makedirs(os.path.join(self.dir, 'output', 'statistics-oracles-dataset-training', '2'))
+        os.makedirs(os.path.join(self.dir, 'output', 'other-kind', '2'))
+        result = runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
+        self.assertEqual('done', result['status'])
+        self.assertEqual(1, result['compression']['files'])
+
+    def test_done_without_any_output_file(self):
+        runner = CompressedFakeRunner(args(self.dir))
+        os.makedirs(os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '2'))
+        with mock.patch.object(CompressedFakeRunner, 'write_output', lambda self, repo_id: None):
+            result = runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
+        self.assertEqual('done', result['status'])
+        self.assertEqual(0, result['compression']['files'])
+
+    def test_a_walk_error_names_the_directory_relative_to_the_output(self):
+        out, _ = self.outputs()
+        def broken(top, onerror=None, **k):
+            onerror(PermissionError(13, 'Permission denied', os.path.join(top, 'a')))
+            return iter(())
+        with mock.patch.object(g.os, 'walk', broken):
+            with self.assertRaises(g.CompressionError) as caught:
+                g.compress_outputs(out, '7', self.log_path())
+        self.assertEqual(os.path.join('raw-tokens-dataset-training', '7', 'a'), caught.exception.path)
+
     def test_stopped_during_compression_leaves_no_status(self):
         runner = CompressedFakeRunner(args(self.dir))
         with mock.patch.object(g, 'compress_outputs', side_effect=g.Stopped()):

@@ -430,10 +430,14 @@ def compress_outputs(output, repo_id, log_path, job=None, timeout=ZSTD_SECONDS):
     files = []
     try:
         for kind in sorted(os.listdir(output)) if os.path.isdir(output) else []:
-            for root, _, names in os.walk(os.path.join(output, kind, repo_id), onerror=raise_error):
+            directory = os.path.join(output, kind, repo_id)
+            if not os.path.isdir(directory):  # a kind this repository has no output in
+                continue
+            for root, _, names in os.walk(directory, onerror=raise_error):
                 files.extend(os.path.join(root, n) for n in names if n.endswith('.json'))
     except OSError as e:
-        raise CompressionError(output, str(e))
+        failed = os.path.relpath(e.filename, output) if e.filename else os.path.relpath(directory, output)
+        raise CompressionError(failed, str(e))
     result = {'files': 0, 'bytes': 0, 'compressedBytes': 0}
     zstd = shutil.which('zstd')
     if files and zstd is None:
