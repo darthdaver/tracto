@@ -191,7 +191,29 @@ passing can be run by the experiment:
   which compiles the tests of the root module only, is extended to run each target in its module before the
   experiments.
 - Projects whose build refuses the operating system (e.g. a Maven enforcer rule requiring Linux:
-  `tmseidel/ai-git-bot`) are refused: they could not run in the experiment either.
+  `tmseidel/ai-git-bot`) are refused: they could not run in the experiment either. Likewise a project that needs
+  Maven 4 (`modelVersion` 4.1.0: `morphiaorg/morphia`) or Docker to build (`docker-maven-plugin`:
+  `yugabyte/debezium-connector-yugabytedb`).
+- **Build flags** (those of the correctness experiment, `rqs/bash/rq2_correctness_all.sh`): `-Dgpg.skip=true
+  -Dsigstore.skip=true -Dspotless.check.skip=true -Dmaven.compiler.failOnWarning=false -Dcheckstyle.skip=true
+  -Dlicense.skip=true -Drat.skip=true -Ddependency-check.skip=true`. `-Dsigstore.skip=true` was added on 2026-12-01
+  to both: the `sign` goal of sigstore-maven-plugin opens a browser to log in and waits (`mercadopago/sdk-java` timed
+  out three times, then built with JDK 11); signing is no part of building, as for gpg.
+- **Libraries from a copy of Maven Central** (decided with the author on 2026-12-01). On 2026-11-30, about two hours
+  into the selection (~63,000 files downloaded into the local Maven repository), Maven Central started refusing our
+  downloads with *429 Too Many Requests*: its consumption limits per network address, which Sonatype does not publish
+  in numbers; blocks are temporary but grow up to 30 days when the traffic goes on
+  (https://central.sonatype.org/faq/429-error/). The selection was stopped (the 52 projects refused meanwhile,
+  labelled network failures, were evaluated again) and from then on the tools download what goes to Central from its
+  copy on Google Cloud Storage (https://maven-central-eu.storage-download.googleapis.com/maven2/, refreshed 4 times a
+  day; https://maven-central.storage.googleapis.com/index.html; used by Apache projects' builds; not an officially
+  supported Google product), through `tools/maven-settings.xml`. The files are those of Central, and we checked it:
+  the local repository was inventoried before the copy was used (79,452 files), and every file the copy gave was
+  compared with the checksum Central publishes for it (`tools/gen/verify_m2.py`): **(to fill: N files, all
+  identical)**. A file the copy lacks counts as a network failure (tried again), and the projects still refused for
+  the network at the end were evaluated once more against Central itself, at a low rate. Repositories that a project
+  declares itself are contacted directly. VPNs or other ways to change our address were ruled out: Sonatype treats
+  them as evading the limits.
 
 ### Selection procedure
 
@@ -278,6 +300,8 @@ can be decided with the facts at hand. **(to fill: artifacts, share with a decla
 | `resources/issta2027-repositories.csv` (2,823 repositories) | `3023f5a28131e94867dfc459f921ea2f32b0d63c7f6c7b137ff090ea7b859be3` |
 | `resources/issta2027-maven-repositories.csv` (1,572 Maven repositories) | `8f2a1e564869a1a44b502742c303d2de6c438c7b19907083923ad102729dcd66` |
 | `resources/repositories-after-cutoff.csv` (the author's search) | `cd2579544be8f082093df6a30cd586708e126cf5fab17ff4b71796e7195f8506` |
+| `tools/maven-settings.xml` (the copy of Maven Central, from 2026-12-01) | `4997afb4a564d647a6a73d7ee25ef181b7f6fee63397702a7890ca0e85701afe` |
+| `tmp/gen/issta2027/m2-before-copy.tsv` (the local Maven repository before the copy; not in git) | `21293d427613660b9025c4bb00684ac65867b71cee05e1907a502eca00272f41` |
 
 `tools/gen/repo_list.py` writes the same list byte for byte from the export. Seeds of the selection and of the order
 of the run: **(to fill)**.
