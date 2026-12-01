@@ -21,7 +21,10 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'deps'))
+
 from generate import run_process, sha256_file  # noqa: E402
+import resolve_maven  # noqa: E402
 
 JDK_VERSIONS = [8, 11, 17, 21, 25, 26, 27]
 _SDKMAN = '~/.sdkman/candidates/java/'
@@ -40,9 +43,7 @@ JDK_HOMES = {
 RQ2_FLAGS = ['-Dgpg.skip=true', '-Dspotless.check.skip=true', '-Dmaven.compiler.failOnWarning=false',
              '-Dcheckstyle.skip=true', '-Dlicense.skip=true', '-Drat.skip=true', '-Ddependency-check.skip=true',
              '-Dsigstore.skip=true']
-# The Maven settings of the tools (-s): what goes to Maven Central is downloaded from its copy (the reasons in the
-# file). $TRACTO_MAVEN_SETTINGS replaces it; empty: no settings file, Maven Central itself.
-MAVEN_SETTINGS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'maven-settings.xml')
+MAVEN_SETTINGS = resolve_maven.MAVEN_SETTINGS  # the settings of the tools (-s), one definition
 # The file locks of the Maven resolver, as tools/deps/resolve_maven.py: the parallel builds of the walk write the same
 # local repository (~/.m2) at once.
 MAVEN_LOCKS = ['-Daether.syncContext.named.factory=file-lock', '-Daether.syncContext.named.nameMapper=file-gav']
@@ -51,16 +52,6 @@ MAVEN_LOCKS = ['-Daether.syncContext.named.factory=file-lock', '-Daether.syncCon
 TEST_FLAGS = ['-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false', '-Dmaven.test.failure.ignore=true',
               '-DargLine=']
 DEFAULT_ORDER = [21, 17, 11, 8, 25, 26, 27]
-# A build whose output holds one of these (case ignored) failed on the network, maybe for a while only.
-NETWORK_ERRORS = ('Could not transfer artifact', 'Could not resolve dependencies', 'Connection reset',
-                  'Connect timed out', 'UnknownHostException',
-                  # Maven Central's limit (429; on a plugin's metadata the build then says "Plugin not found") and
-                  # a server that does not answer for a while
-                  'Could not transfer metadata', 'Too Many Requests', 'status code: 429', 'status code: 502',
-                  'status code: 503', 'status code: 504')
-# A file that the copy of Maven Central does not have may be on Central (the copy follows it a few hours late): a line
-# that names the copy and says not found.
-MIRROR_NOT_FOUND = re.compile(r'^(?=.*storage-download\.googleapis\.com)(?=.*(?:not found|could not find)).*$', re.M)
 MAVEN_CHECK_SECONDS = 120
 
 _MVN = None  # the absolute path of mvn, found once (maven_path)
@@ -258,20 +249,20 @@ def _log_size(log_path):
 
 
 def _network_failure(log_path, start):
-    """Whether the log, from byte `start` on, shows a network failure (NETWORK_ERRORS)."""
+    """Whether the log, from byte `start` on, shows a network failure (resolve_maven.network_lines; a build that
+    stops at `Could not resolve dependencies` counts too: the walk retries it, which costs one build)."""
     try:
         with open(log_path, 'rb') as f:
             f.seek(start)
-            text = f.read().decode('utf-8', 'replace').lower()
+            text = f.read().decode('utf-8', 'replace')
     except OSError:
         return False
-    return any(error.lower() in text for error in NETWORK_ERRORS) or MIRROR_NOT_FOUND.search(text) is not None
+    return bool(resolve_maven.network_lines(text)) or 'could not resolve dependencies' in text.lower()
 
 
 def settings_args():
     """The `-s` option of every Maven call of the walk: [] when $TRACTO_MAVEN_SETTINGS is empty."""
-    path = os.environ.get('TRACTO_MAVEN_SETTINGS', MAVEN_SETTINGS)
-    return ['-s', path] if path else []
+    return resolve_maven.settings_args()
 
 
 def settings_record():

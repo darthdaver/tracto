@@ -14,7 +14,7 @@ Subcommands:
       Maven repositories (id, name, commit, codeLines), the smallest first.
   run <run-dir> --jar JAR [--config JSON] [--repos CSV] [-j/--jobs N] [--xmx 12g] [--oracles-timeout S]
       [--tokens-timeout S] [--min-free-disk-gb G] [--retry-failed | --retry-timeouts] [--only id,...] [--limit N]
-      [--keep-repos] [--deps-cache DIR] [--force]
+      [--keep-repos] [--deps-cache DIR] [--accept-network-deps] [--force]
       Generates the oracles and the tokens datasets of the repositories of --repos, in its order: give it the file
       written by tools/gen/run_order.py (the order decides what is done when the run is stopped). At most N
       repositories at a time. At each start:
@@ -23,7 +23,8 @@ Subcommands:
           them, or start with --force;
         - it writes <run-dir>/manifests/<UTC time>.json: the arguments, the sha256 of the jar, configuration, list,
           generate.py and tools/deps/resolve_maven.py, the git commit and whether the code of the run is modified
-          (src, tools/gen, tools/deps; null when git fails), the versions of the tools, the source of the list.
+          (src, tools/gen, tools/deps; null when git fails), the Maven settings file of the Maven calls (`mavenSettings`: path
+          and sha256; null without one), the versions of the tools, the source of the list.
       For each repository:
         1. clones the pinned commit only (no history) into <run-dir>/work/<id> and writes
            <run-dir>/fingerprints/<id>.tsv before anything writes into the clone: path, sha256 of the code without
@@ -32,7 +33,7 @@ Subcommands:
            to a pom.xml are left out;
         2. skips it when no test file under a `src/test` folder imports JUnit (`org.junit`): nothing to generate;
         3. resolves its dependencies (tools/deps/resolve_maven.py; a failure is logged, the generation goes on without
-           them, as in the A/B runs) and writes <run-dir>/dependencies/<id>.tsv: their coordinates and the licences
+           them, as in the A/B runs, except a network failure: below) and writes <run-dir>/dependencies/<id>.tsv: their coordinates and the licences
            their POMs declare;
         4. runs the oracles stage, then the tokens stage when it produced datapoints; each stage has a heap limit and a
            timeout (the whole process tree is killed). The outputs go to <run-dir>/output (the layout of the bash
@@ -45,6 +46,16 @@ Subcommands:
            peak memory of each stage, the datapoints, the dependencies, the source of the Java version, the manifest of
            the start (`manifest`) and the time it ended (`finishedAt`, UTC). The outputs of a repository that is not
            done are removed; the clone of a done or skipped one is deleted (--keep-repos keeps it).
+      Maven settings: every Maven call (the resolver of the dependencies) passes `-s tools/maven-settings.xml`, which
+      downloads what goes to Maven Central from its copy (Central answered 429). $TRACTO_MAVEN_SETTINGS replaces the
+      path; empty: no `-s`, Maven Central itself.
+      Network failure of the dependencies: a repository whose resolution met one (a line of maven.log with `Could not
+      transfer artifact|metadata`, `Too Many Requests`, `status code: 429|502|503|504`, `Connection reset`, `Connect
+      timed out`, `Read timed out`, `UnknownHostException`, or the copy of Maven Central answering not found, a sources
+      or javadoc jar apart) may miss dependencies for that reason only: it fails (`dependencies network`, the first 20
+      lines in `deps.networkErrors`, no stage run, outputs removed) and is never cached by the resolver;
+      `--retry-failed` runs it again. `--accept-network-deps`: the generation goes on without them, `done` as before,
+      the lines stay in `deps.networkErrors` and `networkDepsAccepted` is true in its status.
       An unexpected error of the runner fails its repository (`runner error <type>`, the traceback in
       <run-dir>/logs/<id>/runner-error.log, outputs removed, the clone kept as for any failure); the run goes on.
       Resumable: a repository with a status is not run again; the partial outputs of one without a status are removed
@@ -93,6 +104,9 @@ JAVA = os.path.join(JAVA_HOME, 'bin', 'java')
 INFO_CSV = os.path.join(REPO_ROOT, 'resources', 'seart-github-repos-info.csv')
 CONFIG = os.path.join(MODULE, 'src', 'main', 'resources', 'dataset', 'oracles-dataset_config.json')
 RESOLVE_MAVEN = os.path.join(MODULE, 'tools', 'deps', 'resolve_maven.py')
+sys.path.insert(0, os.path.dirname(RESOLVE_MAVEN))
+import resolve_maven  # noqa: E402
+MAVEN_SETTINGS = resolve_maven.MAVEN_SETTINGS
 JAVA_VERSION_ARG = 'auto'
 OUT_OF_MEMORY = 'java.lang.OutOfMemoryError'
 CGROUP = '/sys/fs/cgroup'
@@ -820,6 +834,13 @@ class Runner:
         if os.path.exists(report_path):
             report = read_json(report_path)
             result['deps'].update({k: report.get(k) for k in ('status', 'mode', 'modules', 'counts', 'error', 'cached')})
+            result['deps']['networkErrors'] = report.get('networkErrors') or []
+            if result['deps']['networkErrors']:
+                # The dependencies may be missing for the network only: never a `done` with fewer of them unless the
+                # operator asked for it
+                if not self.args.accept_network_deps:
+                    return {'status': 'failed', 'reason': 'dependencies network'}
+                result['networkDepsAccepted'] = True
         # The declared licences of the dependencies (information: a failure here does not fail the repository)
         result['dependencyLicences'] = None
         if os.path.exists(report_path):
@@ -1044,6 +1065,7 @@ def write_manifest(run_dir, args, argv):
     """<run>/manifests/<UTC timestamp>.json: what a reader needs to reproduce the run; one per start."""
     git = tool_text(['git', 'rev-parse', 'HEAD'], cwd=REPO_ROOT)
     dirty = tool_output(['git', 'status', '--porcelain', '--', *CODE_PATHS], cwd=REPO_ROOT)
+    settings = resolve_maven.settings_args()
     manifest = {
         'argv': list(argv),
         'jarSha256': sha256_file(args.jar),
@@ -1051,6 +1073,8 @@ def write_manifest(run_dir, args, argv):
         'reposSha256': sha256_file(args.repos),
         'generateSha256': sha256_file(os.path.abspath(__file__)),
         'resolveMavenSha256': sha256_file(RESOLVE_MAVEN),
+        # The settings of every Maven call (-s); null: no settings file, Maven Central itself
+        'mavenSettings': ({'path': settings[1], 'sha256': sha256_file(settings[1])} if settings else None),
         'gitCommit': first_line(git),
         'gitDirty': None if dirty is None else bool(dirty.strip()),  # None: git failed
         'source': SOURCE,
@@ -1130,6 +1154,7 @@ def build_parser():
     r.add_argument('--limit', type=int, default=None)
     r.add_argument('--keep-repos', action='store_true')
     r.add_argument('--force', action='store_true')
+    r.add_argument('--accept-network-deps', action='store_true')
     p = sub.add_parser('report')
     p.add_argument('run_dir')
     return parser

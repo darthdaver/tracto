@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import resolve_maven as rm  # noqa: E402
@@ -84,6 +85,105 @@ class ExternalDependenciesTest(unittest.TestCase):
         self.assertIn('<scope>test</scope>', pom)
         self.assertIn('<artifactId>hamcrest-core</artifactId>', pom)
         self.assertIn('<packaging>pom</packaging>', pom)
+
+
+class MavenSettingsTest(unittest.TestCase):
+
+    def test_settings_args(self):
+        self.assertTrue(os.path.isabs(rm.MAVEN_SETTINGS))
+        self.assertTrue(rm.MAVEN_SETTINGS.endswith(os.path.join('tools', 'maven-settings.xml')))
+        with mock.patch.dict(os.environ):
+            os.environ.pop('TRACTO_MAVEN_SETTINGS', None)
+            self.assertEqual(['-s', rm.MAVEN_SETTINGS], rm.settings_args())
+            os.environ['TRACTO_MAVEN_SETTINGS'] = ''
+            self.assertEqual([], rm.settings_args())
+            os.environ['TRACTO_MAVEN_SETTINGS'] = '/x/other.xml'
+            self.assertEqual(['-s', '/x/other.xml'], rm.settings_args())
+
+    def test_maven_puts_the_settings_after_the_batch_options(self):
+        log = tempfile.mktemp()
+        self.addCleanup(lambda: os.path.exists(log) and os.remove(log))
+        with mock.patch.dict(os.environ, {'TRACTO_MAVEN_SETTINGS': '/x/s.xml'}), \
+                mock.patch.object(rm.subprocess, 'run') as run:
+            run.return_value.returncode = 0
+            rm.maven(['validate'], '.', log)
+        self.assertEqual(['mvn', '-B', '-ntp', '-s', '/x/s.xml'], run.call_args[0][0][:5])
+
+
+class NetworkLinesTest(unittest.TestCase):
+    COPY = 'https://maven-central-eu.storage-download.googleapis.com/maven2/'
+
+    def test_network_lines(self):
+        network = [
+            '[WARNING] Could not transfer artifact a:b:pom:1 from/to central (https://repo.maven.apache.org/maven2)',
+            '[WARNING] Could not transfer metadata a:b/maven-metadata.xml from/to central',
+            '[ERROR] reason phrase: Too Many Requests (429)',
+            'status code: 429, reason phrase: x', 'STATUS CODE: 502', 'status code: 503', 'status code: 504',
+            'Caused by: java.net.SocketException: Connection reset',
+            'Caused by: org.apache.http.conn.ConnectTimeoutException: Connect timed out',
+            'Caused by: java.net.SocketTimeoutException: Read timed out',
+            'Caused by: java.net.UnknownHostException: repo.maven.apache.org',
+            'Could not find artifact a:b:jar:1 in central (%s)' % self.COPY,
+            'a:b:pom:1 was not found in %s during a previous attempt.' % self.COPY,
+            # a 429 on a sources jar is a network failure all the same
+            'Could not transfer artifact a:b:jar:sources:1 from/to central: status code: 429',
+        ]
+        other = [
+            'Could not find artifact a:b:jar:sources:1 in central (%s)' % self.COPY,
+            'a:b:jar:javadoc:1.2 was not found in %s during a previous attempt.' % self.COPY,
+            'Could not find artifact a:b:jar:1 in jboss (https://repository.jboss.org/maven2)',
+            '[INFO] Downloaded from central: https://maven-central-eu.storage-download.googleapis.com/maven2/a.pom',
+            '[ERROR] COMPILATION ERROR : cannot find symbol',
+            'Could not resolve dependencies for project a:x:jar:1',
+        ]
+        for line in network:
+            self.assertEqual([line.strip()], rm.network_lines('first\n  %s  \nlast\n' % line), line)
+        for line in other:
+            self.assertEqual([], rm.network_lines('first\n%s\nlast\n' % line), line)
+        self.assertEqual(['status code: 503', 'Connection reset'], rm.network_lines('status code: 503\nok\nConnection reset'))
+        self.assertEqual([], rm.network_lines(''))
+
+
+class NetworkResolutionTest(unittest.TestCase):
+    POM = '<project><modelVersion>4.0.0</modelVersion></project>'
+
+    def setUp(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, work)
+        self.repo, self.cache = os.path.join(work, 'repo'), os.path.join(work, 'cache')
+        os.makedirs(self.repo)
+        with open(os.path.join(self.repo, 'pom.xml'), 'w') as out:
+            out.write(self.POM)
+
+    def resolve(self, log_lines):
+        def resolve_repository(repo, cache, log_path, tracto_jar):
+            with open(log_path, 'a') as log:
+                log.write('\n'.join(log_lines) + '\n')
+            return {'status': 'ok', 'mode': 'none', 'modules': 1, 'artifacts': [], 'failed': [], 'unresolvable': [],
+                    'error': None}
+        with mock.patch.object(rm, 'resolve_repository', resolve_repository):
+            return rm.run(self.repo, self.cache)
+
+    def resolutions(self):
+        directory = os.path.join(self.cache, 'resolutions')
+        return os.listdir(directory) if os.path.isdir(directory) else []
+
+    def test_network_resolution_not_cached(self):
+        report = self.resolve(['$ mvn x', '[WARNING] Could not transfer artifact a:b:pom:1: status code: 429'] + ['status code: 503'] * 30)
+        self.assertEqual([], self.resolutions())
+        self.assertEqual(20, len(report['networkErrors']))
+        self.assertIn('status code: 429', report['networkErrors'][0])
+        self.assertFalse(report['cached'])
+        with open(os.path.join(self.repo, rm.LIBS, 'dependencies.json')) as f:
+            self.assertEqual(report['networkErrors'], json.load(f)['networkErrors'])
+
+    def test_clean_resolution_cached(self):
+        report = self.resolve(['$ mvn x', '[INFO] BUILD SUCCESS'])
+        self.assertEqual([], report['networkErrors'])
+        self.assertEqual(1, len(self.resolutions()))
+        again = rm.run(self.repo, self.cache)  # from the cache: no Maven run, no network line
+        self.assertTrue(again['cached'])
+        self.assertEqual([], again['networkErrors'])
 
 
 class LayoutTest(unittest.TestCase):

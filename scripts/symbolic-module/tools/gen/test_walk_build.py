@@ -192,6 +192,8 @@ class BuildTest(unittest.TestCase):
                    'maven2/ during a previous attempt.']
         other = ['[ERROR] Could not find artifact a:b:jar:1 in jboss (https://repository.jboss.org/maven2)',
                  '[ERROR] COMPILATION ERROR : cannot find symbol',
+                 '[ERROR] Could not find artifact a:b:jar:sources:1 in central '
+                 '(https://maven-central-eu.storage-download.googleapis.com/maven2/)',
                  '[INFO] Downloaded from central: https://maven-central-eu.storage-download.googleapis.com/maven2/a.pom',
                  "[FATAL] 'modelVersion' of '4.1.0' is newer than the versions supported by this version of Maven"]
         log = self.dir.name + '/build.log'

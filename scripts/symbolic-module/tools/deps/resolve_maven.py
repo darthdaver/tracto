@@ -173,9 +173,44 @@ MAVEN_NETWORK_OPTIONS = ['-Daether.connector.connectTimeout=20000', '-Daether.co
                          '-Daether.syncContext.named.factory=file-lock', '-Daether.syncContext.named.nameMapper=file-gav']
 MAVEN_CALL_SECONDS = int(os.environ.get('TRACTO_DEPS_MAVEN_SECONDS', 1200))
 
+# The Maven settings of the tools (-s): what goes to Maven Central is downloaded from its copy (the reasons in the
+# file). $TRACTO_MAVEN_SETTINGS replaces the path; empty: no settings file, Maven Central itself.
+MAVEN_SETTINGS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'maven-settings.xml')
+
+
+def settings_args():
+    """The `-s` option of every Maven call: [] when $TRACTO_MAVEN_SETTINGS is empty."""
+    path = os.environ.get('TRACTO_MAVEN_SETTINGS', MAVEN_SETTINGS)
+    return ['-s', path] if path else []
+
+
+# A Maven output with one of these lines (case ignored) shows a network failure, maybe for a while only: Maven Central's
+# limit (429; on a plugin's metadata the build then says "Plugin not found") and a server that does not answer.
+NETWORK_PATTERNS = ('could not transfer artifact', 'could not transfer metadata', 'too many requests', 'connection reset',
+                    'connect timed out', 'read timed out', 'unknownhostexception')
+NETWORK_STATUS = re.compile(r'status code: (?:429|502|503|504)')
+# A file that the copy of Maven Central does not have may be on Central (the copy follows it a few hours late): a line
+# that names the copy and says not found, unless it is about a sources or javadoc jar (g:a:jar:sources:v: many
+# artifacts publish none, a normal absence).
+MIRROR_HOST = 'storage-download.googleapis.com'
+NOT_FOUND = re.compile(r'not found|could not find')
+SIDE_JAR = re.compile(r'[^\s:]+:[^\s:]+:[^\s:]+:(?:sources|javadoc):[^\s:]+')
+
+
+def network_lines(text):
+    """The lines of a Maven output that show a network failure, in order, stripped."""
+    found = []
+    for line in text.splitlines():
+        low = line.lower()
+        if any(p in low for p in NETWORK_PATTERNS) or NETWORK_STATUS.search(low):
+            found.append(line.strip())
+        elif MIRROR_HOST in low and NOT_FOUND.search(low) and not SIDE_JAR.search(low):
+            found.append(line.strip())
+    return found
+
 
 def maven(arguments, cwd, log_path):
-    command = ['mvn', '-B', '-ntp', *MAVEN_NETWORK_OPTIONS, *arguments]
+    command = ['mvn', '-B', '-ntp', *settings_args(), *MAVEN_NETWORK_OPTIONS, *arguments]
     with open(log_path, 'a') as log:
         log.write('$ ' + ' '.join(command) + '\n')
         log.flush()
@@ -485,7 +520,7 @@ def run(repo, cache, copy=False, refresh=False, tracto_jar=DEFAULT_TRACTO_JAR):
     cache = os.path.abspath(cache)
     start = time.time()
     report = {'version': REPORT_VERSION, 'repo': repo, 'status': 'failed', 'artifacts': [], 'failed': [],
-              'unresolvable': [], 'error': None}
+              'unresolvable': [], 'error': None, 'networkErrors': []}
     libs = os.path.join(repo, LIBS)
     if os.path.lexists(libs):
         shutil.rmtree(libs)
@@ -505,7 +540,13 @@ def run(repo, cache, copy=False, refresh=False, tracto_jar=DEFAULT_TRACTO_JAR):
             resolution = None
     if resolution is None:
         resolution = resolve_repository(repo, cache, log_path, tracto_jar)
-        if resolution['status'] != 'failed':
+        try:
+            with open(log_path, encoding='utf-8', errors='replace') as f:
+                report['networkErrors'] = network_lines(f.read())[:20]
+        except OSError:
+            pass
+        # A resolution that met a network failure may miss dependencies for that reason only: never cached
+        if resolution['status'] != 'failed' and not report['networkErrors']:
             os.makedirs(os.path.dirname(resolution_path), exist_ok=True)
             with open(resolution_path, 'w') as out:
                 json.dump(resolution, out, indent=1)
