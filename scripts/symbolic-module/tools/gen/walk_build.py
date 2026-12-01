@@ -249,15 +249,14 @@ def _log_size(log_path):
 
 
 def _network_failure(log_path, start):
-    """Whether the log, from byte `start` on, shows a network failure (resolve_maven.network_lines; a build that
-    stops at `Could not resolve dependencies` counts too: the walk retries it, which costs one build)."""
+    """Whether the log, from byte `start` on, shows a network failure (resolve_maven.network_lines, the one definition)."""
     try:
         with open(log_path, 'rb') as f:
             f.seek(start)
             text = f.read().decode('utf-8', 'replace')
     except OSError:
         return False
-    return bool(resolve_maven.network_lines(text)) or 'could not resolve dependencies' in text.lower()
+    return bool(resolve_maven.network_lines(text))
 
 
 def settings_args():
@@ -267,8 +266,7 @@ def settings_args():
 
 def settings_record():
     """The settings file of the Maven calls and its sha256 (runs.json), None without one."""
-    args = settings_args()
-    return {'path': args[1], 'sha256': sha256_file(args[1])} if args else None
+    return resolve_maven.settings_record()
 
 
 def build_and_test(repo, targets, log_path, timeout=1800):

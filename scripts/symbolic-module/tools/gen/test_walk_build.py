@@ -170,7 +170,7 @@ class BuildTest(unittest.TestCase):
         with mock.patch.object(wb, 'run_process', fake):
             out = wb.build_and_test(self.repo, [target('c.FooTest', 'a')], log)
         self.assertEqual([21, 17, 11, 8, 25, 26, 27], [a['jdk'] for a in out['attempts']])
-        self.assertEqual([True, False, True, True, True, True, False], [a['network'] for a in out['attempts']])
+        self.assertEqual([True, False, False, True, True, True, False], [a['network'] for a in out['attempts']])
         # a build that leaves no log is not a network failure
         with mock.patch.object(wb, 'run_process', lambda *a, **k: run_ok(1)):
             out = wb.build_and_test(self.repo, [target('c.FooTest', 'a')], self.dir.name + '/none.log')
@@ -190,7 +190,9 @@ class BuildTest(unittest.TestCase):
                    '(https://maven-central-eu.storage-download.googleapis.com/maven2/)',
                    '[ERROR] a:b:pom:1 was not found in https://maven-central-eu.storage-download.googleapis.com/'
                    'maven2/ during a previous attempt.']
-        other = ['[ERROR] Could not find artifact a:b:jar:1 in jboss (https://repository.jboss.org/maven2)',
+        other = ['[ERROR] Failed to execute goal on project x: Could not resolve dependencies for project a:x:jar:1: The '
+                 'following artifacts could not be resolved: a:b:jar:1 (absent): Could not find artifact a:b:jar:1 in '
+                 'jboss (https://repository.jboss.org/maven2)',
                  '[ERROR] COMPILATION ERROR : cannot find symbol',
                  '[ERROR] Could not find artifact a:b:jar:sources:1 in central '
                  '(https://maven-central-eu.storage-download.googleapis.com/maven2/)',

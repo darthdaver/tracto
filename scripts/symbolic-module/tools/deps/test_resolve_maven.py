@@ -100,14 +100,28 @@ class MavenSettingsTest(unittest.TestCase):
             os.environ['TRACTO_MAVEN_SETTINGS'] = '/x/other.xml'
             self.assertEqual(['-s', '/x/other.xml'], rm.settings_args())
 
-    def test_maven_puts_the_settings_after_the_batch_options(self):
-        log = tempfile.mktemp()
-        self.addCleanup(lambda: os.path.exists(log) and os.remove(log))
-        with mock.patch.dict(os.environ, {'TRACTO_MAVEN_SETTINGS': '/x/s.xml'}), \
+    def test_maven_command(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch.dict(os.environ, {'TRACTO_MAVEN_SETTINGS': '/x/s.xml'}), \
                 mock.patch.object(rm.subprocess, 'run') as run:
             run.return_value.returncode = 0
-            rm.maven(['validate'], '.', log)
-        self.assertEqual(['mvn', '-B', '-ntp', '-s', '/x/s.xml'], run.call_args[0][0][:5])
+            rm.maven(['validate'], '.', os.path.join(work, 'maven.log'))
+        # the settings right after the batch options; -U: a retry asks again what ~/.m2 marked missing
+        self.assertEqual(['mvn', '-B', '-ntp', '-s', '/x/s.xml', '-U'], run.call_args[0][0][:6])
+
+    def test_settings_path_is_absolute_and_checked(self):
+        with mock.patch.dict(os.environ, {'TRACTO_MAVEN_SETTINGS': 'rel/s.xml'}):
+            self.assertEqual(['-s', os.path.abspath('rel/s.xml')], rm.settings_args())
+            with self.assertRaises(SystemExit) as caught:
+                rm.check_settings()
+            self.assertIn(os.path.abspath('rel/s.xml'), str(caught.exception))
+        with mock.patch.dict(os.environ, {'TRACTO_MAVEN_SETTINGS': ''}):
+            rm.check_settings()  # no settings file: nothing to check
+            self.assertIsNone(rm.settings_record())
+        with mock.patch.dict(os.environ):
+            os.environ.pop('TRACTO_MAVEN_SETTINGS', None)
+            rm.check_settings()
+            self.assertEqual(rm.MAVEN_SETTINGS, rm.settings_record()['path'])
+            self.assertEqual(64, len(rm.settings_record()['sha256']))
 
 
 class NetworkLinesTest(unittest.TestCase):
@@ -155,10 +169,12 @@ class NetworkResolutionTest(unittest.TestCase):
         with open(os.path.join(self.repo, 'pom.xml'), 'w') as out:
             out.write(self.POM)
 
-    def resolve(self, log_lines):
+    def resolve(self, log_lines, maven_call=None):
         def resolve_repository(repo, cache, log_path, tracto_jar):
             with open(log_path, 'a') as log:
                 log.write('\n'.join(log_lines) + '\n')
+            if maven_call:
+                maven_call(log_path)
             return {'status': 'ok', 'mode': 'none', 'modules': 1, 'artifacts': [], 'failed': [], 'unresolvable': [],
                     'error': None}
         with mock.patch.object(rm, 'resolve_repository', resolve_repository):
@@ -177,13 +193,22 @@ class NetworkResolutionTest(unittest.TestCase):
         with open(os.path.join(self.repo, rm.LIBS, 'dependencies.json')) as f:
             self.assertEqual(report['networkErrors'], json.load(f)['networkErrors'])
 
+    def test_a_maven_call_that_hits_its_limit_is_not_cached(self):
+        def call(log_path):
+            with mock.patch.object(rm.subprocess, 'run', side_effect=rm.subprocess.TimeoutExpired('mvn', 1)):
+                self.assertEqual(124, rm.maven(['validate'], self.repo, log_path))
+        report = self.resolve(['$ mvn x'], call)
+        self.assertEqual(1, report['mavenTimeouts'])
+        self.assertEqual([], report['networkErrors'])
+        self.assertEqual([], self.resolutions())
+
     def test_clean_resolution_cached(self):
         report = self.resolve(['$ mvn x', '[INFO] BUILD SUCCESS'])
-        self.assertEqual([], report['networkErrors'])
+        self.assertEqual(([], 0), (report['networkErrors'], report['mavenTimeouts']))
         self.assertEqual(1, len(self.resolutions()))
         again = rm.run(self.repo, self.cache)  # from the cache: no Maven run, no network line
         self.assertTrue(again['cached'])
-        self.assertEqual([], again['networkErrors'])
+        self.assertEqual(([], 0), (again['networkErrors'], again['mavenTimeouts']))
 
 
 class LayoutTest(unittest.TestCase):

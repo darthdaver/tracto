@@ -4,6 +4,9 @@
 Usage:
   resolve_maven.py <repo> [--cache DIR] [--copy] [--refresh]
 
+Every Maven call passes `-s tools/maven-settings.xml` (what goes to Maven Central is downloaded from its copy; $TRACTO_MAVEN_SETTINGS
+replaces the path, empty: no `-s`, Maven Central itself) and `-U` (an artifact marked missing in ~/.m2 is asked again).
+
 What it does:
   1. The effective POM of every module of the repository (`help:effective-pom` at its root): it needs no dependency
      resolution, so it works when a module depends on a sibling module that is not built (which makes
@@ -29,6 +32,9 @@ What it does:
      The folders and jars are symbolic links to the cache (`--copy`: copies), where each artifact is unpacked once.
 
 The result of the resolution is cached by the hash of the POM files of the repository (`--refresh` resolves again).
+A resolution that may be incomplete for a reason that passes is never cached: the report has `networkErrors` (the first
+20 lines of maven.log that show a network failure, see network_lines) or `mavenTimeouts` (the Maven calls that hit
+MAVEN_CALL_SECONDS) not empty/zero. A cached resolution reports `networkErrors` [] and `mavenTimeouts` 0.
 The cache: `--cache`, else $TRACTO_DEPS_CACHE, else ~/.cache/tracto-deps. Maven: `mvn` on the PATH, with JAVA_HOME.
 The module: `--tracto-jar`, else $TRACTO_JAR, else target/tracto-jar-with-dependencies.jar of the module.
 """
@@ -179,9 +185,31 @@ MAVEN_SETTINGS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__
 
 
 def settings_args():
-    """The `-s` option of every Maven call: [] when $TRACTO_MAVEN_SETTINGS is empty."""
+    """The `-s` option of every Maven call: [] when $TRACTO_MAVEN_SETTINGS is empty, else the absolute path."""
     path = os.environ.get('TRACTO_MAVEN_SETTINGS', MAVEN_SETTINGS)
-    return ['-s', path] if path else []
+    return ['-s', os.path.abspath(path)] if path else []
+
+
+def settings_record():
+    """The settings file of the Maven calls and its sha256 (manifest, runs.json), None without one."""
+    args = settings_args()
+    if not args:
+        return None
+    digest = hashlib.sha256()
+    try:
+        with open(args[1], 'rb') as f:
+            for block in iter(lambda: f.read(1 << 20), b''):
+                digest.update(block)
+    except OSError:
+        return {'path': args[1], 'sha256': None}
+    return {'path': args[1], 'sha256': digest.hexdigest()}
+
+
+def check_settings():
+    """Exits with a clear error when the settings file of the Maven calls does not exist."""
+    args = settings_args()
+    if args and not os.path.isfile(args[1]):
+        sys.exit(f'the Maven settings file does not exist: {args[1]} (TRACTO_MAVEN_SETTINGS empty: no settings file)')
 
 
 # A Maven output with one of these lines (case ignored) shows a network failure, maybe for a while only: Maven Central's
@@ -209,8 +237,11 @@ def network_lines(text):
     return found
 
 
+TIMEOUT_LINE = 'TIMEOUT: Maven stopped after '  # written to maven.log by a Maven call that hit MAVEN_CALL_SECONDS
+
+
 def maven(arguments, cwd, log_path):
-    command = ['mvn', '-B', '-ntp', *settings_args(), *MAVEN_NETWORK_OPTIONS, *arguments]
+    command = ['mvn', '-B', '-ntp', *settings_args(), '-U', *MAVEN_NETWORK_OPTIONS, *arguments]
     with open(log_path, 'a') as log:
         log.write('$ ' + ' '.join(command) + '\n')
         log.flush()
@@ -218,7 +249,7 @@ def maven(arguments, cwd, log_path):
             status = subprocess.run(command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                     timeout=MAVEN_CALL_SECONDS).returncode
         except subprocess.TimeoutExpired:
-            log.write(f'TIMEOUT: Maven stopped after {MAVEN_CALL_SECONDS} s\n')
+            log.write(f'{TIMEOUT_LINE}{MAVEN_CALL_SECONDS} s\n')
             status = 124
     return status
 
@@ -520,7 +551,8 @@ def run(repo, cache, copy=False, refresh=False, tracto_jar=DEFAULT_TRACTO_JAR):
     cache = os.path.abspath(cache)
     start = time.time()
     report = {'version': REPORT_VERSION, 'repo': repo, 'status': 'failed', 'artifacts': [], 'failed': [],
-              'unresolvable': [], 'error': None, 'networkErrors': []}
+              'unresolvable': [], 'error': None, 'networkErrors': [],
+              'mavenTimeouts': 0}
     libs = os.path.join(repo, LIBS)
     if os.path.lexists(libs):
         shutil.rmtree(libs)
@@ -542,11 +574,13 @@ def run(repo, cache, copy=False, refresh=False, tracto_jar=DEFAULT_TRACTO_JAR):
         resolution = resolve_repository(repo, cache, log_path, tracto_jar)
         try:
             with open(log_path, encoding='utf-8', errors='replace') as f:
-                report['networkErrors'] = network_lines(f.read())[:20]
+                text = f.read()
+            report['networkErrors'] = network_lines(text)[:20]
+            report['mavenTimeouts'] = sum(1 for line in text.splitlines() if line.startswith(TIMEOUT_LINE))
         except OSError:
             pass
-        # A resolution that met a network failure may miss dependencies for that reason only: never cached
-        if resolution['status'] != 'failed' and not report['networkErrors']:
+        # A resolution that met a network failure or a time limit may miss dependencies for that reason only: never cached
+        if resolution['status'] != 'failed' and not report['networkErrors'] and not report['mavenTimeouts']:
             os.makedirs(os.path.dirname(resolution_path), exist_ok=True)
             with open(resolution_path, 'w') as out:
                 json.dump(resolution, out, indent=1)

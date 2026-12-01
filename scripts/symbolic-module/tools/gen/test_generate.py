@@ -32,7 +32,7 @@ def read_csv(path):
 def args(run_dir, **overrides):
     values = dict(run_dir=run_dir, jar='tracto.jar', config='config.json', jobs=2, xmx='1g', oracles_timeout=60,
                   tokens_timeout=60, min_free_disk_gb=0, deps_cache=None, retry_failed=False, retry_timeouts=False, keep_repos=False,
-                  repos=None, force=False, accept_network_deps=False)
+                  repos=None, force=False, accept_incomplete_deps=False)
     values.update(overrides)
     return types.SimpleNamespace(**values)
 
@@ -1145,7 +1145,7 @@ class ManifestTest(TempDirTest):
         with mock.patch.dict(os.environ):
             os.environ.pop('TRACTO_MAVEN_SETTINGS', None)
             m = read_json_file(self.manifest(run_dir))
-        self.assertEqual(g.sha256_file(g.MAVEN_SETTINGS), m['mavenSettings']['sha256'])
+        self.assertEqual(g.sha256_file(g.resolve_maven.MAVEN_SETTINGS), m['mavenSettings']['sha256'])
         self.assertTrue(m['mavenSettings']['path'].endswith(os.path.join('tools', 'maven-settings.xml')))
         with mock.patch.dict(os.environ, {'TRACTO_MAVEN_SETTINGS': ''}):  # Maven Central itself
             m = read_json_file(self.manifest(run_dir))
@@ -1170,6 +1170,14 @@ class ManifestTest(TempDirTest):
         os.makedirs(run_dir)
         m = read_json_file(self.manifest(run_dir, jar=os.path.join(self.dir, 'none.jar')))
         self.assertIsNone(m['jarSha256'])
+
+    def test_run_refuses_to_start_without_the_settings_file(self):
+        missing = os.path.join(self.dir, 'none.xml')
+        with mock.patch.dict(os.environ, {'TRACTO_MAVEN_SETTINGS': missing}):
+            with self.assertRaises(SystemExit) as caught:
+                g.Runner(args(self.dir)).run(REPOS)
+        self.assertIn(missing, str(caught.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'manifests')))
 
     def test_each_start_writes_a_new_manifest(self):
         run_dir = os.path.join(self.dir, 'run')
@@ -1257,10 +1265,12 @@ class DependencyLicencesTest(TempDirTest):
                                             {'licenceSource': 'no licence declared'}, {'licenceSource': 'parent a:b:1'}]),
                          {'artifacts': 4, 'withLicence': 2, 'noLicenceDeclared': 1, 'pomMissing': 1})
 
-    def generate(self, report, fail=None):
-        runner = g.Runner(args(self.dir))
+    def generate(self, report, fail=None, deps=None, maven_log=None, process=False, **overrides):
+        """runner.generate (runner.process with process=True) with the clone, the resolver (`deps`: its run_process
+        answer) and the stages replaced; the report and the maven.log are what the resolver left in the clone."""
+        runner = g.Runner(args(self.dir, **overrides))
         runner.m2 = os.path.join(self.dir, 'm2')
-        job = g.Job({'id': '7', 'name': 'o/r', 'commit': 'c'})
+        job = g.Job({'id': '7', 'name': 'o/r', 'commit': 'c'}, runner)
         os.makedirs(os.path.join(runner.logs, '7'))
 
         def clone(name, commit, path, log_path, job):
@@ -1268,12 +1278,17 @@ class DependencyLicencesTest(TempDirTest):
             open(os.path.join(path, 'pom.xml'), 'w').close()
             if report is not None:
                 g.write_json(os.path.join(path, 'processed_libs', 'dependencies.json'), report)
+            if maven_log is not None:
+                with open(os.path.join(path, 'processed_libs', 'maven.log'), 'w') as f:
+                    f.write(maven_log)
             return True
-        stage = lambda *a, **k: ({'timeout': True, 'exit': 0}, '')
+        runner.stage_mock = mock.Mock(return_value=({'timeout': True, 'exit': 0}, ''))
         result = {}
         with mock.patch.object(g, 'clone', clone), mock.patch.object(g, 'has_junit_tests', lambda p: True), \
-                mock.patch.object(g, 'run_process', lambda *a, **k: {'exit': 0, 'timeout': False}), \
-                mock.patch.object(runner, 'stage', stage):
+                mock.patch.object(g, 'run_process', lambda *a, **k: deps or {'exit': 0, 'timeout': False}), \
+                mock.patch.object(runner, 'stage', runner.stage_mock):
+            if process:
+                return runner, runner.process(job), result
             if fail:
                 with mock.patch.object(g, 'dependency_licences', side_effect=fail):
                     outcome = runner.generate(job, os.path.join(runner.work, '7'), result)
@@ -1303,60 +1318,70 @@ class DependencyLicencesTest(TempDirTest):
         self.assertIn('error', result['dependencyLicences'])
         self.assertEqual(outcome['status'], 'timeout')
 
-    def test_dependencies_network_fails_the_repository(self):
-        lines = ['[WARNING] Could not transfer artifact a:b:pom:1: status code: 429']
-        runner, outcome, result = self.generate({'cached': False, 'artifacts': [], 'networkErrors': lines})
-        self.assertEqual({'status': 'failed', 'reason': 'dependencies network'}, outcome)
-        self.assertEqual(lines, result['deps']['networkErrors'])
-        self.assertNotIn('timeout', result)  # no stage ran (the stage of these tests would answer a timeout)
-        # the same path as any failure: the outputs removed, the clone kept, and --retry-failed runs it again
-        runner.write_output = lambda repo_id: None
-        job = g.Job({'id': '7', 'name': 'o/r', 'commit': 'c'}, runner)
-        status = self.attempt(runner, lines)
-        self.assertEqual(('failed', 'dependencies network'), (status['status'], status['reason']))
-        self.assertEqual(lines, status['deps']['networkErrors'])
-        self.assertFalse(os.path.exists(os.path.join(runner.run_dir, 'output', 'raw-tokens-dataset-training', '7')))
+    LINE = '[WARNING] Could not transfer artifact a:b:pom:1: status code: 429'
+
+    def assert_incomplete(self, reason, report=None, **options):
+        """The repository fails with `reason` before any stage, by the normal path of a failure."""
+        runner, outcome, result = self.generate(report, **options)
+        self.assertEqual({'status': 'failed', 'reason': reason}, outcome)
+        self.assertEqual(0, runner.stage_mock.call_count)  # no stage ran
+        # as any failure: outputs removed, clone kept, --retry-failed runs it again
+        output = os.path.join(self.dir, 'output', 'raw-tokens-dataset-training', '7', 'x')
+        os.makedirs(os.path.dirname(output))
+        open(output, 'w').close()
+        shutil.rmtree(os.path.join(self.dir, 'work', '7'))  # a fresh attempt below
+        shutil.rmtree(os.path.join(self.dir, 'logs', '7'))
+        runner, status, _ = self.generate(report, process=True, **options)
+        self.assertEqual(('failed', reason), (status['status'], status['reason']))
+        self.assertFalse(os.path.exists(output))
         self.assertTrue(os.path.isdir(os.path.join(runner.work, '7')))
-        self.assertEqual(['7'], [r['id'] for r in g.Runner(args(self.dir, retry_failed=True)).to_run([job.repo])])
+        self.assertEqual(['7'], [r['id'] for r in g.Runner(args(self.dir, retry_failed=True)).to_run([{'id': '7'}])])
+        return status
 
-    def attempt(self, runner, lines):
-        def clone(name, commit, path, log_path, job):
-            os.makedirs(os.path.join(path, 'processed_libs'))
-            open(os.path.join(path, 'pom.xml'), 'w').close()
-            g.write_json(os.path.join(path, 'processed_libs', 'dependencies.json'),
-                         {'cached': False, 'artifacts': [], 'networkErrors': lines})
-            return True
-        job = g.Job({'id': '7', 'name': 'o/r', 'commit': 'c'}, runner)
-        with mock.patch.object(g, 'clone', clone), mock.patch.object(g, 'has_junit_tests', lambda p: True), \
-                mock.patch.object(g, 'run_process', lambda *a, **k: {'exit': 0, 'timeout': False}), \
-                mock.patch.object(runner, 'stage', lambda *a, **k: ({'timeout': True, 'exit': 0}, '')):
-            return runner.process(job)
+    def test_dependencies_network_fails_the_repository(self):
+        status = self.assert_incomplete('dependencies network', {'cached': False, 'artifacts': [], 'networkErrors': [self.LINE]})
+        self.assertEqual([self.LINE], status['deps']['networkErrors'])
 
-    def test_accept_network_deps_goes_on(self):
-        lines = ['status code: 503']
-        runner = g.Runner(args(self.dir, accept_network_deps=True))
-        runner.m2 = os.path.join(self.dir, 'm2')
-        job = g.Job({'id': '7', 'name': 'o/r', 'commit': 'c'})
-        os.makedirs(os.path.join(runner.logs, '7'))
+    def test_no_report_the_log_of_the_killed_resolver_is_read(self):
+        # killed at its time limit before its report: the maven.log it left shows the 429 (capped at 20 lines)
+        log = '$ mvn x\n' + (self.LINE + '\n') * 30
+        status = self.assert_incomplete('dependencies network', deps={'exit': -9, 'timeout': True}, maven_log=log)
+        self.assertEqual([self.LINE] * 20, status['deps']['networkErrors'])
 
-        def clone(name, commit, path, log_path, job):
-            os.makedirs(os.path.join(path, 'processed_libs'))
-            open(os.path.join(path, 'pom.xml'), 'w').close()
-            g.write_json(os.path.join(path, 'processed_libs', 'dependencies.json'),
-                         {'cached': False, 'artifacts': [], 'networkErrors': lines})
-            return True
-        result = {}
-        with mock.patch.object(g, 'clone', clone), mock.patch.object(g, 'has_junit_tests', lambda p: True), \
-                mock.patch.object(g, 'run_process', lambda *a, **k: {'exit': 0, 'timeout': False}), \
-                mock.patch.object(runner, 'stage', lambda *a, **k: ({'timeout': True, 'exit': 0}, '')):
-            outcome = runner.generate(job, os.path.join(runner.work, '7'), result)
-        self.assertEqual({'status': 'timeout', 'reason': 'oracles'}, outcome)  # the stages ran
-        self.assertEqual(lines, result['deps']['networkErrors'])
-        self.assertTrue(result['networkDepsAccepted'])
+    def test_resolver_timeout_without_network_line_fails(self):
+        status = self.assert_incomplete('dependencies timeout', deps={'exit': -9, 'timeout': True}, maven_log='$ mvn x\n')
+        self.assertEqual([], status['deps']['networkErrors'])
+        # no log at all: the same
+        self.generate_clean_dir()
+        self.assert_incomplete('dependencies timeout', deps={'exit': -9, 'timeout': True})
+
+    def generate_clean_dir(self):
+        for name in ('work', 'logs', 'output', 'status'):
+            shutil.rmtree(os.path.join(self.dir, name), ignore_errors=True)
+
+    def test_maven_timeouts_in_the_report_fail(self):
+        status = self.assert_incomplete('dependencies timeout', {'cached': False, 'artifacts': [], 'mavenTimeouts': 2})
+        self.assertEqual(2, status['deps']['mavenTimeouts'])
+
+    def test_network_wins_over_timeout(self):
+        self.assert_incomplete('dependencies network', {'artifacts': [], 'networkErrors': [self.LINE], 'mavenTimeouts': 1})
+
+    def test_accept_incomplete_deps_goes_on(self):
+        cases = [({'artifacts': [], 'networkErrors': ['status code: 503']}, None),
+                 ({'artifacts': [], 'mavenTimeouts': 1}, None),
+                 (None, {'exit': -9, 'timeout': True})]
+        for report, deps in cases:
+            self.generate_clean_dir()
+            runner, outcome, result = self.generate(report, deps=deps, accept_incomplete_deps=True)
+            self.assertEqual({'status': 'timeout', 'reason': 'oracles'}, outcome)  # the stages ran
+            self.assertEqual(1, runner.stage_mock.call_count)
+            self.assertTrue(result['incompleteDepsAccepted'])
+            self.assertEqual((report or {}).get('networkErrors', []), result['deps']['networkErrors'])
 
     def test_clean_report_has_no_network_errors(self):
         runner, outcome, result = self.generate({'cached': True, 'artifacts': []})
         self.assertEqual([], result['deps']['networkErrors'])
+        self.assertNotIn('incompleteDepsAccepted', result)
         self.assertEqual('timeout', outcome['status'])
 
     def test_stale_tsv_removed_at_the_start_of_an_attempt(self):

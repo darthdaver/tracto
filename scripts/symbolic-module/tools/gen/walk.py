@@ -429,6 +429,7 @@ def _stop(started, until, limit):
 
 
 def _run(directory, maven_csv, info_csv, jobs, until, limit, retry):
+    walk_build.resolve_maven.check_settings()
     walk_build.check_jdks()
     maven = walk_build.check_maven()
     git = subprocess.run(['git', '--version'], capture_output=True, text=True, check=True).stdout.strip()

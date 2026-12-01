@@ -444,6 +444,15 @@ class WalkTest(unittest.TestCase):
         self.assertEqual([mock.call.check_jdks(), mock.call.check_maven()], checks.mock_calls)
         return walk.read_evaluations(os.path.join(directory, 'evaluations.jsonl'))
 
+    def test_the_walk_refuses_to_start_without_the_settings_file(self):
+        maven, info = self.walk_inputs()
+        missing = os.path.join(self.dir, 'none.xml')
+        with FakeProjects([]).patched() as checks, mock.patch.dict(os.environ, {'TRACTO_MAVEN_SETTINGS': missing}):
+            with self.assertRaises(SystemExit) as caught:
+                walk.run(os.path.join(self.dir, 'w'), maven, info, jobs=1)
+        self.assertIn(missing, str(caught.exception))
+        self.assertEqual([], checks.mock_calls)
+
     def test_resume(self):
         maven, info = self.walk_inputs()
         groups, after = walk.candidates(maven, info)

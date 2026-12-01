@@ -14,7 +14,7 @@ Subcommands:
       Maven repositories (id, name, commit, codeLines), the smallest first.
   run <run-dir> --jar JAR [--config JSON] [--repos CSV] [-j/--jobs N] [--xmx 12g] [--oracles-timeout S]
       [--tokens-timeout S] [--min-free-disk-gb G] [--retry-failed | --retry-timeouts] [--only id,...] [--limit N]
-      [--keep-repos] [--deps-cache DIR] [--accept-network-deps] [--force]
+      [--keep-repos] [--deps-cache DIR] [--accept-incomplete-deps] [--force]
       Generates the oracles and the tokens datasets of the repositories of --repos, in its order: give it the file
       written by tools/gen/run_order.py (the order decides what is done when the run is stopped). At most N
       repositories at a time. At each start:
@@ -47,15 +47,22 @@ Subcommands:
            the start (`manifest`) and the time it ended (`finishedAt`, UTC). The outputs of a repository that is not
            done are removed; the clone of a done or skipped one is deleted (--keep-repos keeps it).
       Maven settings: every Maven call (the resolver of the dependencies) passes `-s tools/maven-settings.xml`, which
-      downloads what goes to Maven Central from its copy (Central answered 429). $TRACTO_MAVEN_SETTINGS replaces the
-      path; empty: no `-s`, Maven Central itself.
-      Network failure of the dependencies: a repository whose resolution met one (a line of maven.log with `Could not
-      transfer artifact|metadata`, `Too Many Requests`, `status code: 429|502|503|504`, `Connection reset`, `Connect
-      timed out`, `Read timed out`, `UnknownHostException`, or the copy of Maven Central answering not found, a sources
-      or javadoc jar apart) may miss dependencies for that reason only: it fails (`dependencies network`, the first 20
-      lines in `deps.networkErrors`, no stage run, outputs removed) and is never cached by the resolver;
-      `--retry-failed` runs it again. `--accept-network-deps`: the generation goes on without them, `done` as before,
-      the lines stay in `deps.networkErrors` and `networkDepsAccepted` is true in its status.
+      downloads what goes to Maven Central from its copy (Central answered 429), and `-U` (a retry asks again what ~/.m2
+      marked missing). $TRACTO_MAVEN_SETTINGS replaces the path; empty: no `-s`, Maven Central itself. The run refuses
+      to start when the settings file does not exist (the error names it); the manifest records its path and sha256.
+      Incomplete dependencies: a repository whose resolution may miss dependencies for a reason that passes fails with
+      a stable reason, its outputs removed, and is never cached by the resolver. `dependencies network`: a line of
+      maven.log (the report, or the log alone when the resolver was killed before its report) with `Could not transfer
+      artifact|metadata`, `Too Many Requests`, `status code: 429|502|503|504`, `Connection reset`, `Connect timed out`,
+      `Read timed out`, `UnknownHostException`, or the copy of Maven Central answering not found (a sources or javadoc
+      jar apart); the first 20 lines are in `deps.networkErrors`. `dependencies timeout`: the resolver process hit its
+      time limit, or a Maven call of it hit its own (`deps.mavenTimeouts`). `--retry-failed` runs them again.
+      Ways out of a repository that fails so on every retry (these cases include an artifact absent from Central, named
+      `in central (<copy URL>)`, `maven-default-http-blocker` for the http:// repositories of a project, and 401/403
+      from the repositories a project declares): `TRACTO_MAVEN_SETTINGS= generate.py run <run-dir> ... --retry-failed`
+      (Maven Central itself), and for the last pass `--only <ids> --retry-failed --accept-incomplete-deps`: the
+      generation goes on without those dependencies, `done` as before, `incompleteDepsAccepted` is true in its status
+      and `deps.networkErrors` / `deps.timeout` / `deps.mavenTimeouts` keep the evidence.
       An unexpected error of the runner fails its repository (`runner error <type>`, the traceback in
       <run-dir>/logs/<id>/runner-error.log, outputs removed, the clone kept as for any failure); the run goes on.
       Resumable: a repository with a status is not run again; the partial outputs of one without a status are removed
@@ -106,7 +113,6 @@ CONFIG = os.path.join(MODULE, 'src', 'main', 'resources', 'dataset', 'oracles-da
 RESOLVE_MAVEN = os.path.join(MODULE, 'tools', 'deps', 'resolve_maven.py')
 sys.path.insert(0, os.path.dirname(RESOLVE_MAVEN))
 import resolve_maven  # noqa: E402
-MAVEN_SETTINGS = resolve_maven.MAVEN_SETTINGS
 JAVA_VERSION_ARG = 'auto'
 OUT_OF_MEMORY = 'java.lang.OutOfMemoryError'
 CGROUP = '/sys/fs/cgroup'
@@ -831,16 +837,29 @@ class Runner:
         if self.stopping or job.memory_kill:
             raise Stopped()
         report_path = os.path.join(path, 'processed_libs', 'dependencies.json')
+        report = None
         if os.path.exists(report_path):
             report = read_json(report_path)
             result['deps'].update({k: report.get(k) for k in ('status', 'mode', 'modules', 'counts', 'error', 'cached')})
-            result['deps']['networkErrors'] = report.get('networkErrors') or []
-            if result['deps']['networkErrors']:
-                # The dependencies may be missing for the network only: never a `done` with fewer of them unless the
-                # operator asked for it
-                if not self.args.accept_network_deps:
-                    return {'status': 'failed', 'reason': 'dependencies network'}
-                result['networkDepsAccepted'] = True
+            network_errors = report.get('networkErrors') or []
+            maven_timeouts = report.get('mavenTimeouts') or 0
+        else:  # the resolver was killed before its report: what its Maven calls logged
+            try:
+                with open(os.path.join(path, 'processed_libs', 'maven.log'), encoding='utf-8', errors='replace') as f:
+                    network_errors = resolve_maven.network_lines(f.read())[:20]
+            except OSError:
+                network_errors = []
+            maven_timeouts = 0
+        result['deps']['networkErrors'] = network_errors
+        result['deps']['mavenTimeouts'] = maven_timeouts
+        # The dependencies may be missing for the network or a time limit only: never a `done` with fewer of them
+        # unless the operator asked for it
+        incomplete = 'dependencies network' if network_errors else \
+            'dependencies timeout' if result['deps'].get('timeout') or maven_timeouts else None
+        if incomplete:
+            if not self.args.accept_incomplete_deps:
+                return {'status': 'failed', 'reason': incomplete}
+            result['incompleteDepsAccepted'] = True
         # The declared licences of the dependencies (information: a failure here does not fail the repository)
         result['dependencyLicences'] = None
         if os.path.exists(report_path):
@@ -933,6 +952,7 @@ class Runner:
         return used is not None and can_admit(running, self.reservation, self.limit, used)
 
     def run(self, repos):
+        resolve_maven.check_settings()
         if shutil.which('zstd') is None:
             sys.exit('zstd is not installed: the outputs are compressed with it (brew install zstd, or apt install zstd)')
         if not self.args.force and not self.no_other_processes():
@@ -1065,7 +1085,6 @@ def write_manifest(run_dir, args, argv):
     """<run>/manifests/<UTC timestamp>.json: what a reader needs to reproduce the run; one per start."""
     git = tool_text(['git', 'rev-parse', 'HEAD'], cwd=REPO_ROOT)
     dirty = tool_output(['git', 'status', '--porcelain', '--', *CODE_PATHS], cwd=REPO_ROOT)
-    settings = resolve_maven.settings_args()
     manifest = {
         'argv': list(argv),
         'jarSha256': sha256_file(args.jar),
@@ -1074,7 +1093,7 @@ def write_manifest(run_dir, args, argv):
         'generateSha256': sha256_file(os.path.abspath(__file__)),
         'resolveMavenSha256': sha256_file(RESOLVE_MAVEN),
         # The settings of every Maven call (-s); null: no settings file, Maven Central itself
-        'mavenSettings': ({'path': settings[1], 'sha256': sha256_file(settings[1])} if settings else None),
+        'mavenSettings': resolve_maven.settings_record(),
         'gitCommit': first_line(git),
         'gitDirty': None if dirty is None else bool(dirty.strip()),  # None: git failed
         'source': SOURCE,
@@ -1154,7 +1173,7 @@ def build_parser():
     r.add_argument('--limit', type=int, default=None)
     r.add_argument('--keep-repos', action='store_true')
     r.add_argument('--force', action='store_true')
-    r.add_argument('--accept-network-deps', action='store_true')
+    r.add_argument('--accept-incomplete-deps', action='store_true')
     p = sub.add_parser('report')
     p.add_argument('run_dir')
     return parser
