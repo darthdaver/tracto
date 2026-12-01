@@ -32,8 +32,10 @@ Subcommands:
       starts with one of these comma-separated prefixes (`clone,error:,mining error:,does not build with any JDK
       (network)`: failures that may not happen again) are removed from the file, kept in
       DIR/evaluations.jsonl.<date and time>.bak, and evaluated again. The runs (start, end, versions of git, Maven,
-      Python and tree-sitter, mvn path, options, the evaluations retried) are kept in DIR/runs.json; DIR/summary.json
-      is written after each evaluation. Every line of the output starts with its date and time.
+      Python and tree-sitter, mvn path, the Maven settings file and its sha256, options, the evaluations retried) are
+      kept in DIR/runs.json; DIR/summary.json is written after each evaluation. Every line of the output starts with
+      its date and time. Maven runs with -s tools/maven-settings.xml (Maven Central through its copy on Google Cloud
+      Storage; $TRACTO_MAVEN_SETTINGS replaces it, empty for Central itself).
   split --dir DIR [--out CSV] [--targets CSV] [--maven CSV] [--info CSV]
       The set of every Maven repository (experiment, validation, fine-tuning or excluded, with the reason) and one row
       per oracle of the new test methods of the experiment and validation projects; DIR/summary.json. Same
@@ -447,7 +449,8 @@ def _run(directory, maven_csv, info_csv, jobs, until, limit, retry):
     runs_path = os.path.join(directory, 'runs.json')
     runs = _read_json(runs_path, [])
     this = {'start': _now(), 'end': None, 'git': git, 'mvn': maven['mvn'],
-            'maven': {str(major): line for major, line in maven['versions'].items()}, **versions, 'jobs': jobs,
+            'maven': {str(major): line for major, line in maven['versions'].items()},
+            'mavenSettings': walk_build.settings_record(), **versions, 'jobs': jobs,
             'until': until.isoformat() if until else None, 'limit': limit, 'retry': retry, 'retried': retried,
             'backup': backup, 'evaluated': 0}
     runs.append(this)

@@ -176,6 +176,57 @@ class BuildTest(unittest.TestCase):
             out = wb.build_and_test(self.repo, [target('c.FooTest', 'a')], self.dir.name + '/none.log')
         self.assertEqual([False] * 7, [a['network'] for a in out['attempts']])
 
+    def test_network_messages(self):
+        # Maven Central's rate limit (429) on a plugin's metadata shows as "Plugin not found"; a file the copy of
+        # Central does not have (yet) may be on Central: both are network failures, to be tried again
+        network = ['[WARNING] Could not transfer metadata io.quarkus.platform:quarkus-maven-plugin/maven-metadata.xml '
+                   'from/to central (https://repo.maven.apache.org/maven2): status code: 429, reason phrase: Too Many '
+                   'Requests (429)\n[ERROR] Unresolveable build extension: Plugin not found in any plugin repository',
+                   '[ERROR] Non-resolvable parent POM: status code: 429, reason phrase: Too Many Requests (429)',
+                   '[ERROR] ... from/to central (https://repo.maven.apache.org/maven2): status code: 503, reason '
+                   'phrase: Service Unavailable (503)',
+                   '[ERROR] Failed to execute goal on project x: The following artifacts could not be resolved: '
+                   'a:b:jar:1 (absent): Could not find artifact a:b:jar:1 in central '
+                   '(https://maven-central-eu.storage-download.googleapis.com/maven2/)',
+                   '[ERROR] a:b:pom:1 was not found in https://maven-central-eu.storage-download.googleapis.com/'
+                   'maven2/ during a previous attempt.']
+        other = ['[ERROR] Could not find artifact a:b:jar:1 in jboss (https://repository.jboss.org/maven2)',
+                 '[ERROR] COMPILATION ERROR : cannot find symbol',
+                 '[INFO] Downloaded from central: https://maven-central-eu.storage-download.googleapis.com/maven2/a.pom',
+                 "[FATAL] 'modelVersion' of '4.1.0' is newer than the versions supported by this version of Maven"]
+        log = self.dir.name + '/build.log'
+        for text, expected in [(t, True) for t in network] + [(t, False) for t in other]:
+            write(log, 'skipped by start: Too Many Requests\n' + text + '\n')
+            self.assertEqual(expected, wb._network_failure(log, len('skipped by start: Too Many Requests\n')), text)
+
+    def test_maven_settings(self):
+        # the default: the file of the tools, which sends what goes to Maven Central (id central) to its copy
+        self.assertTrue(os.path.isabs(wb.MAVEN_SETTINGS))
+        with open(wb.MAVEN_SETTINGS) as f:
+            text = f.read()
+        self.assertIn('<id>central</id>', text)  # the id of the files already in ~/.m2: not downloaded again
+        self.assertIn('<mirrorOf>central</mirrorOf>', text)
+        self.assertIn('https://maven-central-eu.storage-download.googleapis.com/maven2/', text)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('TRACTO_MAVEN_SETTINGS', None)
+            self.assertEqual(['-s', wb.MAVEN_SETTINGS], wb.settings_args())
+            record = wb.settings_record()
+            self.assertEqual(wb.MAVEN_SETTINGS, record['path'])
+            self.assertEqual(wb.sha256_file(wb.MAVEN_SETTINGS), record['sha256'])
+        with mock.patch.dict(os.environ, {'TRACTO_MAVEN_SETTINGS': ''}):  # Maven Central itself
+            self.assertEqual([], wb.settings_args())
+            self.assertIsNone(wb.settings_record())
+        other = self.dir.name + '/s.xml'
+        write(other, '<settings/>')
+        with mock.patch.dict(os.environ, {'TRACTO_MAVEN_SETTINGS': other}):
+            self.assertEqual(['-s', other], wb.settings_args())
+            self.assertEqual(other, wb.settings_record()['path'])
+
+    def test_rq2_flags_skip_signing(self):
+        # gpg and sigstore (whose `sign` opens a browser to log in and waits: mercadopago/sdk-java)
+        self.assertIn('-Dgpg.skip=true', wb.RQ2_FLAGS)
+        self.assertIn('-Dsigstore.skip=true', wb.RQ2_FLAGS)
+
     def test_bracket_run_goes_to_the_only_missing_target(self):
         reports = self.repo + '/target/surefire-reports/TEST-c.FooTest.xml'
 
@@ -220,11 +271,14 @@ class BuildTest(unittest.TestCase):
         flags = wb.RQ2_FLAGS
         # the file locks of the Maven resolver: the parallel builds write the same ~/.m2 (tools/deps)
         locks = ['-Daether.syncContext.named.factory=file-lock', '-Daether.syncContext.named.nameMapper=file-gav']
+        # the settings of the tools (Maven Central through its copy, tools/maven-settings.xml)
+        settings = ['-s', wb.MAVEN_SETTINGS]
         # -U: a dependency that a network outage left marked as missing in ~/.m2 is asked again
-        self.assertEqual([MVN, '-B', '-ntp', '-U'] + locks + ['clean', 'install', '-DskipTests'] + flags, calls[0][0])
+        self.assertEqual([MVN, '-B', '-ntp', '-U'] + settings + locks + ['clean', 'install', '-DskipTests'] + flags,
+                         calls[0][0])
         # a failing test does not stop the later modules, nor does a module whose tests cannot start (-fn: a Quarkus
         # module without Docker); argLine blanked as RQ2 does (rqs mutation Main)
-        self.assertEqual([MVN, '-B', '-ntp', '-fn'] + locks + ['test', '-Dtest=c.BarTest$Inner#d,c.FooTest#a+b',
+        self.assertEqual([MVN, '-B', '-ntp', '-fn'] + settings + locks + ['test', '-Dtest=c.BarTest$Inner#d,c.FooTest#a+b',
                           '-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false',
                           '-Dmaven.test.failure.ignore=true', '-DargLine='] + flags, calls[1][0])
         for _, cwd, timeout, env in calls:

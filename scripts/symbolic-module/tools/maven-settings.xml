@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The Maven settings of the tools of the datasets (tools/gen/walk_build.py, tools/deps/resolve_maven.py), passed with
+     `-s`; $TRACTO_MAVEN_SETTINGS replaces it (empty: Maven Central itself).
+
+     Maven Central (https://repo.maven.apache.org/maven2) refused our downloads with "429 Too Many Requests" on
+     2026-11-30 (its consumption limits, https://central.sonatype.org/faq/429-error/). What goes to Central (the
+     repository id `central`) is downloaded from its copy on Google Cloud Storage (EU bucket, refreshed 4 times a day,
+     https://maven-central.storage.googleapis.com/index.html; not an officially supported Google product). The files
+     are those of Central: tools/gen/verify_m2.py checks every file downloaded from the copy against the checksum
+     Central publishes for it.
+
+     The id stays `central`: Maven records in ~/.m2 the repository a file came from, and a file recorded from another
+     id is downloaded again. The repositories that a project declares itself (other ids) are not redirected. -->
+<settings>
+  <mirrors>
+    <mirror>
+      <id>central</id>
+      <name>Maven Central, its copy on Google Cloud Storage (EU)</name>
+      <url>https://maven-central-eu.storage-download.googleapis.com/maven2/</url>
+      <mirrorOf>central</mirrorOf>
+    </mirror>
+  </mirrors>
+</settings>

@@ -625,6 +625,9 @@ class WalkTest(unittest.TestCase):
                           'tree_sitter_java': importlib.metadata.version('tree-sitter-java')},
                          {k: runs[-1][k] for k in ('mvn', 'maven', 'python', 'tree_sitter', 'tree_sitter_java')})
         self.assertTrue(runs[-1]['git'].startswith('git version'))
+        # the Maven settings of the builds (the copy of Maven Central) and their sha256
+        self.assertEqual(walk_build.settings_record(), runs[-1]['mavenSettings'])
+        self.assertEqual(walk_build.MAVEN_SETTINGS, runs[-1]['mavenSettings']['path'])
         for run in runs:
             self.assertRegex(run['start'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$')
         with open(os.path.join(directory, 'summary.json')) as f:
