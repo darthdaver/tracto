@@ -5,6 +5,8 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
@@ -101,8 +103,15 @@ class CheckTest(unittest.TestCase):
         os.makedirs(self.m2, exist_ok=True)
         vm.write_inventory(self.m2, self.before)
 
-    def run_check(self, fetch, **kwargs):
+    def run_full(self, fetch, **kwargs):
         return vm.check(self.m2, self.before, self.results, fetch, clock=self.clock, sleep=self.clock.sleep, **kwargs)
+
+    def run_check(self, fetch, **kwargs):
+        """The counts of the verdicts (and `stopped`) only."""
+        full = self.run_full(fetch, **kwargs)
+        for key in ('toCheck', 'remaining', 'leftOut'):
+            full.pop(key)
+        return full
 
     def rows(self):
         with open(self.results) as f:
@@ -132,8 +141,11 @@ class CheckTest(unittest.TestCase):
         remote(m2, 'g/a/1', 'new.jar>central', 'changed.jar>central', 'same.jar>central', 'other.jar>other-repo',
                'trial.jar>google-central', 'new.jar.sha1>central', 'new.pom.md5>central', 'new.pom.asc>central',
                'maven-metadata-central.xml>central', 'new.jar.lastUpdated>central', 'local.jar>')
+        with open(m2 + '/g/a/1/_remote.repositories', 'rb') as f:
+            remote_sha = sha(f.read())
         before = {'g/a/1/changed.jar': (2, sha(b'c1')), 'g/a/1/same.jar': (1, sha(b's')),
-                  'g/a/1/trial.jar': (1, sha(b't')), 'g/a/1/other.jar': (1, sha(b'x'))}
+                  'g/a/1/trial.jar': (1, sha(b't')), 'g/a/1/other.jar': (1, sha(b'x')),
+                  'g/a/1/_remote.repositories': (1, remote_sha)}
         self.assertEqual(['g/a/1/changed.jar', 'g/a/1/new.jar', 'g/a/1/trial.jar'], vm.candidates(m2, before))
 
     def test_same_and_different(self):
@@ -142,11 +154,11 @@ class CheckTest(unittest.TestCase):
         remote(self.m2, 'a/b/1', 'b-1.jar>central', 'b-1.pom>central')
         self.snapshot_empty()
         fetch = Fake({'a/b/1/b-1.jar.sha1': (200, sha(b'jar').upper().encode()),
-                      'a/b/1/b-1.pom.sha1': (200, sha(b'other').encode())})
+                      'a/b/1/b-1.pom.sha1': (200, sha(b'other').encode()), 'a/b/1/b-1.pom': (200, b'other bytes')})
         counts = self.run_check(fetch)
         self.assertEqual({'same': 1, 'different': 1}, counts)
         self.assertEqual([['a/b/1/b-1.jar', sha(b'jar'), sha(b'jar'), 'same'],
-                          ['a/b/1/b-1.pom', sha(b'pom'), sha(b'other'), 'different']], self.rows())
+                          ['a/b/1/b-1.pom', sha(b'pom'), sha(b'other bytes'), 'different']], self.rows())
 
     def test_sha1_file_with_file_name(self):
         fetch = self.one(answers={'a/b/1/b-1.jar.sha1': (200, sha(b'jar').encode() + b'  b-1.jar\n')})
@@ -223,21 +235,149 @@ class CheckTest(unittest.TestCase):
 
     def test_missing_on_the_copy(self):
         base = 'org/x/y/1'
-        copy = 'https\\://maven-central-eu.storage-download.googleapis.com/maven2/.error='
+        eu = 'https\\://maven-central-eu.storage-download.googleapis.com/maven2/.error='
+        us = 'https\\://maven-central.storage-download.googleapis.com/maven2/.error='
         write(f'{self.m2}/{base}/y-1.jar.lastUpdated', ('#NOTE\n@default-central-https\\://x/.lastUpdated=1\n'
-                                                       + copy + '\n').encode())
-        write(f'{self.m2}/{base}/y-2.jar.lastUpdated', ('#NOTE\n' + copy + '\n').encode())
-        write(f'{self.m2}/{base}/y-3.jar.lastUpdated', ('#NOTE\n' + copy + 'Could not transfer\n').encode())
-        write(f'{self.m2}/{base}/y-4.jar.lastUpdated', ('#NOTE\n' + copy + '\n').encode())
+                                                       + eu + '\n').encode())
+        write(f'{self.m2}/{base}/y-2.jar.lastUpdated', ('#NOTE\n' + eu + '\n').encode())
+        write(f'{self.m2}/{base}/y-3.jar.lastUpdated', ('#NOTE\n' + eu + 'Could not transfer\n').encode())
+        write(f'{self.m2}/{base}/y-4.jar.lastUpdated', ('#NOTE\n' + eu + '\n').encode())  # in the inventory: still listed
         write(f'{self.m2}/{base}/y-5.jar.lastUpdated', b'#NOTE\nhttps\\://repo.maven.apache.org/maven2/.error=429\n')
-        os.makedirs(self.m2, exist_ok=True)
+        write(f'{self.m2}/{base}/y-6.jar.lastUpdated', ('#NOTE\n' + us + '\n').encode())  # the US bucket: not ours
         write(self.before, b'path\tsize\tsha1\n' + f'{base}/y-4.jar.lastUpdated\t1\t{sha(b"")}\n'.encode())
-        self.assertEqual([f'{base}/y-1.jar', f'{base}/y-2.jar'], vm.missing(self.m2, vm.read_inventory(self.before)))
+        self.assertEqual([f'{base}/y-1.jar', f'{base}/y-2.jar', f'{base}/y-4.jar'], vm.missing(self.m2))
         fetch = Fake({f'{base}/y-1.jar': (200, b'central')})
         counts = self.run_check(fetch)
-        self.assertEqual({'missing on the copy, on Central': 1, 'missing on both': 1}, counts)
+        self.assertEqual({'missing on the copy, on Central': 1, 'missing on both': 2}, counts)
         self.assertEqual([[f'{base}/y-1.jar', '-', sha(b'central'), 'missing on the copy, on Central'],
-                          [f'{base}/y-2.jar', '-', '-', 'missing on both']], self.rows())
+                          [f'{base}/y-2.jar', '-', '-', 'missing on both'],
+                          [f'{base}/y-4.jar', '-', '-', 'missing on both']], self.rows())
+        fetch = Fake({})
+        self.run_check(fetch)  # settled: not asked again
+        self.assertEqual([], fetch.urls)
+
+    def lastupdated(self, path='a/b/1/b-1.jar'):
+        write(f'{self.m2}/{path}.lastUpdated',
+              b'#NOTE\nhttps\\://maven-central-eu.storage-download.googleapis.com/maven2/.error=\n')
+
+    def test_a_missing_row_does_not_hide_the_file_that_came_later(self):
+        self.lastupdated()
+        self.snapshot_empty()
+        self.assertEqual({'missing on the copy, on Central': 1}, self.run_check(Fake({'a/b/1/b-1.jar': (200, b'c')})))
+        write(self.m2 + '/a/b/1/b-1.jar', b'jar')
+        remote(self.m2, 'a/b/1', 'b-1.jar>central')
+        fetch = Fake({'a/b/1/b-1.jar.sha1': (200, sha(b'zzz').encode()), 'a/b/1/b-1.jar': (200, b'other')})
+        self.assertEqual({'different': 1}, self.run_check(fetch))
+        self.assertEqual(['missing on the copy, on Central', 'different'], [r[3] for r in self.rows()])
+
+    def test_a_changed_file_is_checked_again(self):
+        fetch = self.one(answers={'a/b/1/b-1.jar.sha1': (200, sha(b'jar').encode())})
+        self.assertEqual({'same': 1}, self.run_check(fetch))
+        n = len(fetch.urls)
+        self.run_check(fetch)
+        self.assertEqual(n, len(fetch.urls))  # unchanged: settled
+        write(self.m2 + '/a/b/1/b-1.jar', b'changed')
+        fetch = Fake({'a/b/1/b-1.jar.sha1': (200, sha(b'changed').encode())})
+        self.assertEqual({'same': 1}, self.run_check(fetch))
+        self.assertEqual(1, len(fetch.urls))
+        self.assertEqual([sha(b'jar'), sha(b'changed')], [r[1] for r in self.rows()])
+
+    def test_a_file_known_from_another_repository_is_a_candidate_when_its_folder_record_changed(self):
+        write(self.m2 + '/a/b/1/b-1.jar', b'jar')
+        remote(self.m2, 'a/b/1', 'b-1.jar>other')
+        self.snapshot()
+        remote(self.m2, 'a/b/1', 'b-1.jar>other', 'b-1.jar>central')
+        self.assertEqual(['a/b/1/b-1.jar'], vm.candidates(self.m2, vm.read_inventory(self.before)))
+        # the record absent from the inventory counts as changed
+        os.remove(self.m2 + '/a/b/1/_remote.repositories')
+        remote(self.m2, 'a/b/1', 'b-1.jar>central')
+        write(self.before, b'path\tsize\tsha1\n' + f'a/b/1/b-1.jar\t3\t{sha(b"jar")}\n'.encode())
+        self.assertEqual(['a/b/1/b-1.jar'], vm.candidates(self.m2, vm.read_inventory(self.before)))
+
+    def test_checksum_forms(self):
+        for body in (b'SHA1(b-1.jar)= ' + sha(b'jar').encode() + b'\n', b'<html>nope</html>', b'',
+                     sha(b'wrong').encode()):
+            if os.path.exists(self.results):
+                os.remove(self.results)
+            fetch = self.one(answers={'a/b/1/b-1.jar.sha1': (200, body), 'a/b/1/b-1.jar': (200, b'jar')})
+            self.assertEqual({'same': 1}, self.run_check(fetch), body)
+            self.assertEqual([BASE + 'a/b/1/b-1.jar.sha1', BASE + 'a/b/1/b-1.jar'], fetch.urls)
+        os.remove(self.results)
+        fetch = self.one(answers={'a/b/1/b-1.jar.sha1': (200, b'<html>')})
+        self.assertEqual({'not on Central': 1}, self.run_check(fetch))
+
+    def test_completeness_is_visible(self):
+        for n in range(3):
+            write(f'{self.m2}/g/a/{n}/a-{n}.jar', b'x%d' % n)
+            remote(self.m2, f'g/a/{n}', f'a-{n}.jar>central')
+        write(self.m2 + '/g/a/0/a-0.jar.sha1', b'x')
+        write(self.m2 + '/h/b/1/b-1.jar', b'y')
+        remote(self.m2, 'h/b/1', 'b-1.jar>repo-of-a-project')
+        os.symlink(self.m2 + '/h/b/1/b-1.jar', self.m2 + '/h/b/1/link.jar')
+        self.snapshot_empty()
+        full = self.run_full(Fake({}), limit=2)
+        self.assertEqual(3, full['toCheck'])
+        self.assertEqual(1, full['remaining'])
+        self.assertEqual({'checksum, metadata or bookkeeping': 5, 'symlink': 1, 'not recorded from central': 1},
+                         full['leftOut'])
+        self.assertEqual(0, self.run_full(Fake({}))['remaining'])
+
+    def test_per_second_must_be_positive(self):
+        self.snapshot()
+        with self.assertRaises(ValueError):
+            self.run_check(Fake({}), per_second=0)
+        with self.assertRaises(SystemExit), unittest.mock.patch('sys.stderr'):
+            vm.main(['check', '--before', self.before, '--results', self.results, '--per-second', '0'])
+
+    def test_429_on_the_file_and_on_a_missing_artifact(self):
+        fetch = self.one(answers={'a/b/1/b-1.jar': (429, b'')})
+        self.assertEqual({'stopped': 429}, self.run_check(fetch))
+        self.assertEqual([], self.rows())
+        os.remove(self.results)
+        os.remove(self.m2 + '/a/b/1/b-1.jar')
+        self.lastupdated('g/a/1/a-1.jar')
+        self.assertEqual({'stopped': 429}, self.run_check(Fake({'g/a/1/a-1.jar': (429, b'')})))
+        self.assertEqual([], self.rows())
+
+    def test_urllib_fetch_names_the_client_only(self):
+        seen = []
+
+        def urlopen(request, timeout=None):
+            seen.append((request.full_url, dict(request.header_items()), timeout))
+            raise OSError('no network')
+
+        with unittest.mock.patch.object(urllib.request, 'urlopen', urlopen):
+            self.assertEqual((0, b''), vm.urllib_fetch(BASE + 'x'))
+        self.assertEqual([(BASE + 'x', {'User-agent': 'tracto-dataset-generation'}, 60)], seen)
+
+    def test_main_exits_3_on_429(self):
+        fetch = self.one(answers={'a/b/1/b-1.jar.sha1': (429, b'')})
+        with unittest.mock.patch.object(vm, 'urllib_fetch', fetch), unittest.mock.patch('builtins.print'):
+            code = vm.main(['check', '--m2', self.m2, '--before', self.before, '--results', self.results,
+                            '--per-second', '1000'])
+        self.assertEqual(3, code)
+
+    def test_a_candidate_that_vanished_is_gone(self):
+        self.snapshot_empty()
+        with unittest.mock.patch.object(vm, 'scan', lambda m2, before: (['a/b/1/b-1.jar'], {})):
+            self.assertEqual({'gone': 1}, self.run_check(Fake({})))
+            self.assertEqual([['a/b/1/b-1.jar', '-', '-', 'gone']], self.rows())
+            self.assertEqual({'gone': 1}, self.run_check(Fake({})))
+            self.assertEqual(1, len(self.rows()))
+
+    def test_the_results_file_is_robust(self):
+        self.snapshot_empty()
+        os.makedirs(self.m2, exist_ok=True)
+        write(self.results, b'')  # empty: fresh
+        self.run_check(Fake({}))
+        self.assertEqual([], self.rows())  # the header is there at once
+        write(self.results, (HEADER_ROW + '\na\t1\t2\tsame\nb\t1\t2\tsa').encode())  # a cut write
+        self.assertEqual({'same': 1}, self.run_check(Fake({})))
+        with open(self.results) as f:
+            self.assertEqual(HEADER_ROW + '\na\t1\t2\tsame\n', f.read())
+        write(self.results, (HEADER_ROW + '\na\t1\t2\tsame\nb\t1\t2\tmaybe\n').encode())
+        with self.assertRaisesRegex(ValueError, 'results.tsv:3'):
+            self.run_check(Fake({}))
 
 
 if __name__ == '__main__':

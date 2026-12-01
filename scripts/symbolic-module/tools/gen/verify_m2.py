@@ -19,14 +19,18 @@ Subcommands:
       Appends one row per path to the results TSV (path, localSha1, centralSha1, verdict; header once); a path with a
       verdict is not asked again, except an `error ...` one with --again-errors (the last row of a path is its verdict).
       At most --per-second requests per second. Exit 3 when Central answers 429 (nothing written for that path; run
-      again later, it resumes). Verdicts: `same`, `different`, `not on Central` (no .sha1 and no file),
-      `missing on the copy, on Central`, `missing on both`, `error <status>` (0: no answer). The counts are printed.
+      again later, it resumes). A candidate is settled when its row has the sha1 the file has now; a changed file is
+      checked again. A .sha1 that is absent, unusable or different sends the check to the file itself. Verdicts: `same`,
+      `different`, `not on Central` (no usable .sha1 match and no file), `missing on the copy, on Central`, `missing on
+      both`, `gone` (the file vanished), `error <status>` (0: no answer). Printed: the count of each verdict, `toCheck`,
+      `remaining` (0: complete) and `leftOut` (new files that are not candidates, by reason).
 
 Usage: ../../.venv/bin/python tools/gen/verify_m2.py inventory --m2 ~/.m2/repository --out tmp/gen/m2-before-copy.tsv
 """
 import argparse
 import hashlib
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -37,6 +41,9 @@ RESULTS_HEADER = 'path\tlocalSha1\tcentralSha1\tverdict\n'
 CENTRAL = 'https://repo.maven.apache.org/maven2/'
 CLIENT = 'tracto-dataset-generation'
 SKIPPED_SUFFIXES = ('.sha1', '.md5', '.sha256', '.sha512', '.asc', '.lastUpdated')
+COPY_HOST = 'maven-central-eu.storage-download.googleapis.com'
+MISSING_VERDICTS = ('missing on the copy, on Central', 'missing on both')
+VERDICT = re.compile(r'same|different|not on Central|missing on the copy, on Central|missing on both|gone|error \d+')
 CANDIDATE_IDS = ('central', 'google-central')
 
 
@@ -112,73 +119,129 @@ def _recorded(folder):
     return recorded
 
 
-def candidates(m2, before):
-    """Relative paths to check, sorted: files recorded from central/google-central, not checksums, metadata or
-    bookkeeping, that are new since `before`, changed, or recorded from google-central."""
+def _bookkeeping(name):
+    return name.endswith(SKIPPED_SUFFIXES) or name.startswith('maven-metadata') \
+        or name in ('_remote.repositories', 'resolver-status.properties')
+
+
+def scan(m2, before):
+    """(candidates, leftOut): the relative paths to check, sorted, and the count by reason of the files new since
+    `before` that are not candidates.
+
+    A candidate is a file recorded from central/google-central that is not a checksum, metadata or bookkeeping file and
+    that is new since `before`, changed, recorded from google-central, or in a folder whose `_remote.repositories` is new
+    or changed since `before` (a file known from another repository may have been fetched again through central:
+    over-inclusive, never fewer files compared)."""
     found = []
+    left_out = {'checksum, metadata or bookkeeping': 0, 'symlink': 0, 'not recorded from central': 0}
     for root, dirs, files in os.walk(m2):
         recorded = None
-        for name in files:
-            if name.endswith(SKIPPED_SUFFIXES) or name.startswith('maven-metadata') \
-                    or name in ('_remote.repositories', 'resolver-status.properties'):
-                continue
+        folder_changed = False
+        for name in sorted(files):
             path = os.path.join(root, name)
+            relative = os.path.relpath(path, m2).replace(os.sep, '/')
+            new = relative not in before
             if os.path.islink(path):
+                left_out['symlink'] += new
+                continue
+            if _bookkeeping(name):
+                left_out['checksum, metadata or bookkeeping'] += new
                 continue
             if recorded is None:
                 recorded = _recorded(root)
+                marker = os.path.join(root, '_remote.repositories')
+                key = os.path.relpath(marker, m2).replace(os.sep, '/')
+                folder_changed = os.path.exists(marker) and (key not in before or before[key][1] != _sha1(marker))
             ids = recorded.get(name, set())
             if not ids & set(CANDIDATE_IDS):
-                continue
-            relative = os.path.relpath(path, m2).replace(os.sep, '/')
-            if 'google-central' in ids or relative not in before or before[relative][1] != _sha1(path):
+                left_out['not recorded from central'] += new
+            elif 'google-central' in ids or new or folder_changed or before[relative][1] != _sha1(path):
                 found.append(relative)
-    return sorted(found)
+    return sorted(found), left_out
 
 
-def missing(m2, before):
-    """Artifact paths whose `*.lastUpdated` is new since `before` and says, for the copy, an empty `.error` (not found)."""
+def candidates(m2, before):
+    """The relative paths to check, sorted (see scan)."""
+    return scan(m2, before)[0]
+
+
+def missing(m2):
+    """Artifact paths whose `*.lastUpdated` has, for OUR copy (the EU bucket), an empty `.error` entry (not found)."""
     found = []
     for root, dirs, files in os.walk(m2):
         for name in files:
             if not name.endswith('.lastUpdated'):
                 continue
             path = os.path.join(root, name)
-            relative = os.path.relpath(path, m2).replace(os.sep, '/')
-            if relative in before:
-                continue
             with open(path, errors='replace') as f:
                 for line in f:
                     key, sep, value = line.rstrip('\n').partition('=')
-                    if sep and not key.startswith('#') and 'storage-download.googleapis.com' in key \
+                    if sep and not key.startswith('#') and COPY_HOST in key \
                             and key.endswith('.error') and not value.strip():
+                        relative = os.path.relpath(path, m2).replace(os.sep, '/')
                         found.append(relative[:-len('.lastUpdated')])
                         break
     return sorted(found)
 
 
-def _read_results(path):
-    """{path: (localSha1, centralSha1, verdict)} of the last row of each path."""
-    last = {}
+def _repair(path):
+    """Cuts a last line without its newline (a write that was interrupted) off the results file."""
     if os.path.exists(path):
-        with open(path) as f:
-            if f.readline() != RESULTS_HEADER:
-                raise ValueError(f'{path}: not a results file')
-            for line in f:
-                name, local, central, verdict = line.rstrip('\n').split('\t')
-                last[name] = (local, central, verdict)
+        with open(path, 'rb+') as f:
+            data = f.read()
+            if data and not data.endswith(b'\n'):
+                f.truncate(data.rfind(b'\n') + 1)
+
+
+def _read_results(path):
+    """{path: (localSha1, centralSha1, verdict)} of the last row of each path; ValueError for an unknown verdict."""
+    last = {}
+    if not os.path.exists(path):
+        return last
+    with open(path) as f:
+        text = f.read()
+    lines = text[:text.rfind('\n') + 1].split('\n')[:-1]  # a last line without its newline is dropped
+    if not lines:
+        return last
+    if lines[0] + '\n' != RESULTS_HEADER:
+        raise ValueError(f'{path}: not a results file')
+    for number, line in enumerate(lines[1:], 2):
+        parts = line.split('\t')
+        if len(parts) != 4 or not VERDICT.fullmatch(parts[3]):
+            raise ValueError(f'{path}:{number}: unknown row or verdict: {line!r}')
+        last[parts[0]] = (parts[1], parts[2], parts[3])
     return last
+
+
+def _hex40(token):
+    return len(token) == 40 and all(c in '0123456789abcdef' for c in token)
 
 
 def check(m2, before_path, results_path, fetch, per_second=1.0, limit=None, again_errors=False,
           clock=time.monotonic, sleep=time.sleep):
-    """Checks the candidates and the missing artifacts not yet in `results_path` against Maven Central; the counts per
-    verdict over the last row of every path (plus `stopped: 429` if Central refused). `fetch(url) -> (status, body)`."""
+    """Checks the candidates and the missing artifacts not settled in `results_path` against Maven Central.
+    `fetch(url) -> (status, body)`. Returns the count of every verdict over the last row of each path, `toCheck` (the
+    paths this run looks at), `remaining` (those without a final verdict after the run: 0 means complete), `leftOut`
+    (new files that are not candidates, by reason) and, if Central refused, `stopped: 429`.
+
+    A candidate is settled when its last row has the sha1 of the file as it is now (and is no error); a missing entry
+    when its last row is one of the two missing verdicts. An `error` row is asked again only with `again_errors`."""
+    if not per_second > 0:
+        raise ValueError('per_second must be > 0')
     before = read_inventory(before_path)
+    _repair(results_path)
     done = _read_results(results_path)
-    todo = [(p, False) for p in candidates(m2, before)]
-    known = {p for p, _ in todo}
-    todo += [(p, True) for p in missing(m2, before) if p not in known]
+    found, left_out = scan(m2, before)
+    todo = [(p, False) for p in found]
+    known = set(found)
+    todo += [(p, True) for p in missing(m2) if p not in known]
+    shas = {}
+    for p, is_missing in todo:
+        if not is_missing:
+            try:
+                shas[p] = _sha1(os.path.join(m2, p))
+            except FileNotFoundError:
+                shas[p] = None
     interval = 1.0 / per_second
     last_request = [None]
 
@@ -190,26 +253,45 @@ def check(m2, before_path, results_path, fetch, per_second=1.0, limit=None, agai
         last_request[0] = clock()
         return fetch(url)
 
+    def state(path, is_missing):
+        row = done.get(path)
+        if row is None:
+            return 'todo'
+        local, _, verdict = row
+        if is_missing:
+            if verdict in MISSING_VERDICTS:
+                return 'final'
+            return 'error' if verdict.startswith('error') and local == '-' else 'todo'
+        if shas[path] is None:
+            return 'final' if verdict == 'gone' else 'todo'
+        if local != shas[path]:
+            return 'todo'
+        return 'error' if verdict.startswith('error') else 'final'
+
     def first_token(body):
         words = body.decode('ascii', errors='replace').split()
         return words[0].lower() if words else ''
 
-    fresh = not os.path.exists(results_path) or os.path.getsize(results_path) == 0
     stopped = False
     checked = 0
     with open(results_path, 'a') as out:
-        if fresh:
+        if os.path.getsize(results_path) == 0:
             out.write(RESULTS_HEADER)
+            out.flush()
         for path, is_missing in todo:
             if limit is not None and checked >= limit:
                 break
-            if path in done and not (again_errors and done[path][2].startswith('error')):
+            current = state(path, is_missing)
+            if current == 'final' or (current == 'error' and not again_errors):
                 continue
             checked += 1
-            local = '-' if is_missing else _sha1(os.path.join(m2, path))
+            local = '-' if is_missing else shas[path]
             central = '-'
             verdict = None
-            if is_missing:
+            status = 200
+            if not is_missing and local is None:
+                local, verdict = '-', 'gone'
+            elif is_missing:
                 status, body = get(CENTRAL + path)
                 if status == 200:
                     central, verdict = hashlib.sha1(body).hexdigest(), 'missing on the copy, on Central'
@@ -217,10 +299,10 @@ def check(m2, before_path, results_path, fetch, per_second=1.0, limit=None, agai
                     verdict = 'missing on both'
             else:
                 status, body = get(CENTRAL + path + '.sha1')
-                if status == 200:
-                    central = first_token(body)
-                    verdict = ('same' if central == local else 'different') if central else None
-                elif status == 404:
+                token = first_token(body) if status == 200 else ''
+                if _hex40(token) and token == local:
+                    central, verdict = token, 'same'
+                elif status in (200, 404):  # no usable or no matching checksum: decide from the file itself
                     status, body = get(CENTRAL + path)
                     if status == 200:
                         central = hashlib.sha1(body).hexdigest()
@@ -238,13 +320,17 @@ def check(m2, before_path, results_path, fetch, per_second=1.0, limit=None, agai
     counts = {}
     for _, _, verdict in _read_results(results_path).values():
         counts[verdict] = counts.get(verdict, 0) + 1
+    counts['toCheck'] = len(todo)
+    counts['remaining'] = sum(state(p, m) != 'final' for p, m in todo)
+    counts['leftOut'] = left_out
     if stopped:
         counts['stopped'] = 429
     return counts
 
 
 def urllib_fetch(url):
-    """(status, body); an HTTP error gives its code and body, any other failure (0, b'')."""
+    """(status, body); an HTTP error gives its code and body, any other failure (0, b'').
+    The body is read whole into memory (the largest artifacts are some hundred MB: that is the bound)."""
     request = urllib.request.Request(url, headers={'User-Agent': CLIENT})
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
@@ -258,6 +344,13 @@ def urllib_fetch(url):
         return 0, b''
 
 
+def _positive(text):
+    value = float(text)
+    if not value > 0:
+        raise argparse.ArgumentTypeError('must be > 0')
+    return value
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -268,7 +361,7 @@ def main(argv=None):
     c.add_argument('--m2', default=os.path.expanduser('~/.m2/repository'))
     c.add_argument('--before', required=True)
     c.add_argument('--results', required=True)
-    c.add_argument('--per-second', type=float, default=1.0)
+    c.add_argument('--per-second', type=_positive, default=1.0)
     c.add_argument('--limit', type=int)
     c.add_argument('--again-errors', action='store_true')
     args = parser.parse_args(argv)
