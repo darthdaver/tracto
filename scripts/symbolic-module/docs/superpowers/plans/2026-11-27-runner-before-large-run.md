@@ -211,14 +211,14 @@ Global constraints of Tasks 8–9:
   artifacts publish none, a normal absence).
 - HTTP requests name the client `tracto-dataset-generation` and nothing else that identifies anyone.
 - Nothing is lost silently: a repository whose dependencies met a network failure is never `done` with fewer
-  dependencies unless the operator asked for it (`--accept-network-deps`), and then its status says so.
+  dependencies unless the operator asked for it (`--accept-incomplete-deps`), and then its status says so.
 
 ### Task 8: The resolver and the runner with the copy and network failures
 
 **Files:**
 - Modify: `tools/deps/resolve_maven.py` (`maven()`; the report; the cache write in `run()`)
 - Modify: `tools/gen/generate.py` (`Runner.generate` after the dependencies; `write_manifest`; option
-  `--accept-network-deps`; docstring)
+  `--accept-incomplete-deps`; docstring)
 - Modify: `tools/gen/walk_build.py` (`_network_failure` uses the resolver's function, one definition)
 - Test: `tools/deps/test_resolve_maven.py`, `tools/gen/test_generate.py`, `tools/gen/test_walk_build.py`
 
@@ -234,7 +234,7 @@ Global constraints of Tasks 8–9:
     from `tools/deps`); its tests keep passing, plus a `sources` not-found line is not a network failure.
   - `Runner.generate`: when the report has `networkErrors`, the status is `failed`, reason `dependencies network`,
     the lines in `deps.networkErrors`, no stage runs, outputs removed as for any failure (so `--retry-failed` runs it
-    again). With `--accept-network-deps` the generation goes on and `deps.networkErrors` stays in the status.
+    again). With `--accept-incomplete-deps` the generation goes on and `deps.networkErrors` stays in the status.
   - `write_manifest` adds `mavenSettings`: `{'path', 'sha256'}` or `None` (empty `$TRACTO_MAVEN_SETTINGS`).
 
 - [ ] **Step 1: Write the failing tests** — `test_settings_args` (default, empty, other path),
