@@ -189,3 +189,97 @@ class CompressionTest(TempDirTest):
 - [ ] **Step 3:** row in `docs/resume.md`; numbers (compression ratio) in `docs/issta2027-dataset-numbers.md`
   section 8; commit, message `[SYMBOLIC MODULE] Runner checked end to end: outputs identical to phase C once
   decompressed`.
+
+---
+
+## Addendum (2026-12-01): Maven Central's rate limit
+
+Maven Central refused our downloads with 429 Too Many Requests on 2026-11-30 (17:00). Decided by the author on
+2026-12-01: the tools download what goes to Central from its copy on Google Cloud Storage (`tools/maven-settings.xml`,
+mirror id `central`, EU bucket), and every file the copy gave is checked against the checksum Central publishes for it
+("option 2 with the fingerprint check"). Done for the walk in 7c75c3e4 (`walk_build.settings_args()`,
+`settings_record()`, `NETWORK_ERRORS` extended, `MIRROR_NOT_FOUND`); the inventory of `~/.m2` before the copy:
+`tmp/gen/issta2027/m2-before-copy.tsv` (`verify_m2.py inventory`, 79,452 files, sha256 21293d42…).
+
+Global constraints of Tasks 8–9:
+- Same settings rule as the walk: `-s <tools/maven-settings.xml>` on every Maven call; `$TRACTO_MAVEN_SETTINGS`
+  replaces the path, empty means no `-s` (Maven Central itself).
+- Network failure (case ignored): a line with one of `Could not transfer artifact`, `Could not transfer metadata`,
+  `Too Many Requests`, `status code: 429|502|503|504`, `Connection reset`, `Connect timed out`, `Read timed out`,
+  `UnknownHostException`; or a line that names `storage-download.googleapis.com` and says `not found` / `could not
+  find`, unless the artifact of that line has the classifier `sources` or `javadoc` (`g:a:jar:sources:v`: many
+  artifacts publish none, a normal absence).
+- HTTP requests name the client `tracto-dataset-generation` and nothing else that identifies anyone.
+- Nothing is lost silently: a repository whose dependencies met a network failure is never `done` with fewer
+  dependencies unless the operator asked for it (`--accept-network-deps`), and then its status says so.
+
+### Task 8: The resolver and the runner with the copy and network failures
+
+**Files:**
+- Modify: `tools/deps/resolve_maven.py` (`maven()`; the report; the cache write in `run()`)
+- Modify: `tools/gen/generate.py` (`Runner.generate` after the dependencies; `write_manifest`; option
+  `--accept-network-deps`; docstring)
+- Modify: `tools/gen/walk_build.py` (`_network_failure` uses the resolver's function, one definition)
+- Test: `tools/deps/test_resolve_maven.py`, `tools/gen/test_generate.py`, `tools/gen/test_walk_build.py`
+
+**Interfaces:**
+- Produces:
+  - `resolve_maven.settings_args() -> list[str]`, `resolve_maven.MAVEN_SETTINGS` (absolute path of
+    `tools/maven-settings.xml`); `maven()` puts `settings_args()` right after `-B -ntp`.
+  - `resolve_maven.network_lines(text: str) -> list[str]` — the lines of a Maven output that show a network failure
+    (the rule above), in order, stripped.
+  - The report (`dependencies.json`) gets `networkErrors`: the first 20 such lines of `maven.log` of this resolution
+    (`[]` when none, also for a cached resolution); a resolution with network lines is not written to the cache.
+  - `walk_build._network_failure` = `bool(resolve_maven.network_lines(text))` (walk_build imports resolve_maven
+    from `tools/deps`); its tests keep passing, plus a `sources` not-found line is not a network failure.
+  - `Runner.generate`: when the report has `networkErrors`, the status is `failed`, reason `dependencies network`,
+    the lines in `deps.networkErrors`, no stage runs, outputs removed as for any failure (so `--retry-failed` runs it
+    again). With `--accept-network-deps` the generation goes on and `deps.networkErrors` stays in the status.
+  - `write_manifest` adds `mavenSettings`: `{'path', 'sha256'}` or `None` (empty `$TRACTO_MAVEN_SETTINGS`).
+
+- [ ] **Step 1: Write the failing tests** — `test_settings_args` (default, empty, other path),
+  `test_network_lines` (each pattern of the rule; a `sources`/`javadoc` not-found on the copy is not one; a
+  `Downloaded from central: https://maven-central-eu.storage-download…` line is not one),
+  `test_network_resolution_not_cached` (maven mocked to write a 429 line: no file in `resolutions/`, report
+  `networkErrors` non-empty), `test_clean_resolution_cached`; in test_generate
+  `test_dependencies_network_fails_the_repository`, `test_accept_network_deps_goes_on`, `test_manifest_maven_settings`.
+- [ ] **Step 2: Run to verify they fail.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `python3 -m unittest tools/deps/test_resolve_maven.py tools/gen/test_generate.py
+  tools/gen/test_walk_build.py tools/gen/test_walk.py` — Expected: OK.
+- [ ] **Step 5: Commit**, message `[SYMBOLIC MODULE] Runner: dependencies through the copy of Maven Central; a network
+  failure of the dependencies fails the repository (retried), never cached`.
+
+### Task 9: The check of the copy against Maven Central
+
+**Files:**
+- Modify: `tools/gen/verify_m2.py` (subcommand `check`), `tools/gen/test_verify_m2.py`
+
+**Interfaces:**
+- Consumes: `read_inventory(path)`, `inventory(m2)` (7c75c3e4).
+- Produces: `candidates(m2: str, before: dict) -> list[str]` — the relative paths to check, sorted: every file of `m2`
+  now that is not a checksum (`.sha1 .md5 .sha256 .sha512 .asc`), not `maven-metadata*`, not `_remote.repositories`,
+  not `*.lastUpdated`, not `resolver-status.properties`, whose folder's `_remote.repositories` records it from
+  `central` or `google-central` (the trial of 2026-12-01), and that is absent from `before`, has another sha1, or is
+  recorded from `google-central`.
+  `check(m2, before_path, results_path, fetch, per_second=1.0, limit=None) -> dict` — for each candidate not already
+  in `results_path` (append-only TSV `path\tlocalSha1\tcentralSha1\tverdict`, header once; resumable): GET
+  `https://repo.maven.apache.org/maven2/<path>.sha1`; its first whitespace-separated token, lower case, against the
+  sha1 of the local file → verdict `same` / `different`; a 404 → GET the file itself and compare its sha1 (`same` /
+  `different`), a 404 again → `not on Central`; any other status → `error <code>` (written, checked again by
+  `--again-errors`); a 429 → stop at once (nothing written for that path), return with `stopped: 429`. `fetch(url) ->
+  (status: int, body: bytes)` is injected (tests: a fake; CLI: urllib with the client name above, 60 s timeout, an
+  exception → status 0). At most `per_second` requests per second. Returns the counts per verdict.
+  CLI: `check --m2 DIR --before FILE --results FILE [--per-second 1] [--limit N] [--again-errors]`; exit 3 on 429.
+- Also `missing(m2, before) -> list[str]`: the `*.lastUpdated` files new since `before` whose
+  `…storage-download.googleapis.com…/.error=` entry is empty (the copy said not found), as artifact paths; `check`
+  asks Central for each (GET) and writes verdict `missing on the copy, on Central` (sha1 of Central's file in
+  `centralSha1`) or `missing on both`.
+
+- [ ] **Step 1: Write the failing tests** — `test_candidates` (new, changed, unchanged, checksum/metadata files,
+  another repository id, `google-central`), `test_same_and_different`, `test_sha1_file_with_file_name`,
+  `test_no_checksum_then_file`, `test_not_on_central`, `test_stops_at_429_and_resumes`, `test_errors_checked_again`,
+  `test_pace` (a fake clock: N requests take ≥ (N-1)/per_second), `test_missing_on_the_copy`.
+- [ ] **Step 2–4:** fail, implement, pass (`python3 -m unittest tools/gen/test_verify_m2.py`).
+- [ ] **Step 5: Commit**, message `[SYMBOLIC MODULE] verify_m2 check: every file the copy of Maven Central gave,
+  against Central's checksum`.
