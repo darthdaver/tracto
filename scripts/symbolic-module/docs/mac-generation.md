@@ -276,6 +276,17 @@ Answers of the author, 2026-11-26 (after the report of phase E):
 
 ## G. The large run
 
+**Runner checked end to end (2026-12-03, Task 6 of `docs/superpowers/plans/2026-11-27-runner-before-large-run.md`):**
+`generate.py run tmp/gen/runner-check --jar tmp/gen/ref9.jar --repos tmp/gen/e2e-repos.csv -j 3 --xmx 12g` with a
+fresh dependency cache, the Maven settings "copy first, Central for what it lacks" (sha256 `053e8fb7…`) and the git
+fetches without background maintenance (HEAD `ea7b7f99`): steve 163, uuid 369, ffmpeg 586 datapoints. Every output,
+once decompressed, is byte-identical to the run `tmp/gen/ref9` (same jar, 2026-11-26) for these three projects: 149 of
+152 files as they are, the 3 `test-stats-*.json` once the absolute clone folder is replaced (they record it). Against
+phase C (jar before Steps 52–53) the only other difference is ffmpeg's random anonymous-class name
+`Anonymous-45b2d3a2-…` → `Anonymous-net.bramp.ffmpeg.nut.NutReaderListener` (2 occurrences). The fingerprints have one
+row per Java file of each clone (356, 42, 135); the manifest records the settings file and its sha256. The libraries
+came from the copy of Central first: the same outputs as with Central.
+
 1. `python3 tools/gen/generate.py select` (with the author's go-ahead): writes `tmp/gen/maven-repos.csv` (Maven
    repositories with a `pom.xml` at the root of their pinned commit, smallest first). Resumable. Report the counts
    (Maven, not Maven, unknown).

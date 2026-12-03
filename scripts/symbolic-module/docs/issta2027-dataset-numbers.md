@@ -282,6 +282,8 @@ T, recorded as one more measure (`seenInHistory`). **(to fill)**
   configuration of dataset v4; JavaParser 3.28.2 at language level Java 26; JDK sources 8–27 for the type resolution.
 - Calibration on nine reference projects (2026-11-26): 9,148 oracles datapoints, 76 minutes with 4 repositories at a
   time and a 12 GB heap; outputs compressed with zstd (level 3: 53×).
+- Runner checked end to end (2026-12-03): steve, uuid, ffmpeg byte-identical to the calibration run once decompressed
+  (the test statistics record the clone folder); their outputs 4.32 GB → 57.8 MB with zstd -3 (75×).
 - Runner `tools/gen/generate.py run`: every JSON output compressed with zstd; all the contextual information kept;
   time limits of 2 hours (oracles stage) and 12 hours (tokens stage), the timeouts retried once with doubled limits; a
   manifest of the run (commit, status, jar, configuration, JDK per repository).
