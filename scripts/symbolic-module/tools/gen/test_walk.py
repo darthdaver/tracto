@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from datetime import datetime
 from unittest import mock
@@ -571,6 +572,23 @@ class WalkTest(unittest.TestCase):
         record, mine_mock, build = self.evaluate([a, b], stored=again)
         mine_mock.assert_not_called()
         self.assertEqual(again.base, record['base'])
+
+    def test_stored_mining_without_evaluated_annotations(self):
+        # walk_git with `from __future__ import annotations`: the types of the fields are strings ('tuple'), the tuple
+        # fields read from the file are still tuples
+        with open(walk_git.__file__) as f:
+            source = 'from __future__ import annotations\n' + f.read()
+        postponed = types.ModuleType('walk_git_postponed')
+        with mock.patch.dict(sys.modules, {'walk_git_postponed': postponed}):
+            exec(compile(source, walk_git.__file__, 'exec'), postponed.__dict__)
+        self.assertEqual('tuple', {f.name: f.type for f in dataclasses.fields(postponed.Target)}['seen_oracles'])
+        a = target('a.ATest', 'a', oracles=4, duplicate=(1, 2), seen=(3,), most_similar='a.B#b', similarity=0.5)
+        record, _, _ = self.evaluate([a], base_parse_errors=2)
+        with mock.patch.object(walk, 'walk_git', postponed):
+            stored = walk.stored_mining(json.loads(json.dumps(record)))
+        self.assertEqual([postponed.Target(**dataclasses.asdict(a))], stored.targets)
+        self.assertEqual(((1, 2), (3,)), (stored.targets[0].duplicate_oracles, stored.targets[0].seen_oracles))
+        self.assertEqual(['src/test/java/X0.java', 'src/test/java/X1.java'], stored.base_parse_error_files)
 
     def test_retest(self):
         maven, info = self.walk_inputs()

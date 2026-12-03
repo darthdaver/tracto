@@ -233,7 +233,9 @@ def _env(jdk):
 # `mvn` passes its arguments twice (argv and the exported MAVEN_CMD_LINE_ARGS, bin/mvn:192-195) against ARG_MAX of
 # 1,048,576 bytes on macOS, so labsai/eddi (selector 986,986 bytes) and equinor/neqsim (609,789 bytes) failed with
 # "Argument list too long" and no test ran. The largest selector that ran is 390,656 bytes (atmosphere/atmosphere), so
-# 400,000 keeps every command so far unchanged; a longer selector goes through .mvn/maven.config.
+# 400,000 keeps every command so far unchanged; a longer selector goes through .mvn/maven.config. The limit is for
+# macOS: Linux refuses any single argument or environment string over 128 KiB (MAX_ARG_STRLEN), so a walk there
+# needs a lower one.
 SELECTOR_IN_CONFIG = 400_000
 
 

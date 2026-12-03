@@ -224,8 +224,10 @@ def _failure(e):
 def stored_mining(record):
     """The `walk_git.Mined` an evaluation recorded: what `walk_git.mine` returned for it (a target without its
     `passed`; the tuple fields as tuples), so that it need not be mined again."""
-    fields = dataclasses.fields(walk_git.Target)
-    targets = [walk_git.Target(**{f.name: tuple(t[f.name]) if f.type is tuple else t[f.name] for f in fields})
+    names = [f.name for f in dataclasses.fields(walk_git.Target)]
+    # A list in a target is a tuple field read from the JSON file (Target has no list field); by the value, not by
+    # f.type, which is the string 'tuple' when the annotations of walk_git are not evaluated
+    targets = [walk_git.Target(**{n: tuple(t[n]) if isinstance(t[n], list) else t[n] for n in names})
                for t in record['targets']]
     return walk_git.Mined(base=record['base'], targets=targets, test_files=record['test_files'],
                           parse_errors=record['parse_errors'], base_parse_errors=record['base_parse_errors'],
