@@ -2,6 +2,8 @@
 """Tests of walk_build.py (offline, Maven mocked, surefire reports written as fixtures):
 ../../.venv/bin/python -m unittest tools/gen/test_walk_build.py"""
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -295,6 +297,61 @@ class BuildTest(unittest.TestCase):
             self.assertEqual(home, env['JAVA_HOME'])
             self.assertTrue(env['PATH'].startswith(home + '/bin' + os.pathsep))
 
+    def _long_selector_run(self, fail_on_test=False):
+        """build_and_test with SELECTOR_IN_CONFIG patched to 10: (test command, maven.config during the test run)."""
+        seen = {}
+        config = os.path.join(self.repo, '.mvn', 'maven.config')
+
+        def fake(command, log_path, cwd, timeout, job=None, env=None):
+            if 'test' in command:
+                seen['command'] = command
+                with open(config, 'rb') as f:
+                    seen['config'] = f.read()
+                if fail_on_test:
+                    raise RuntimeError('boom')
+            return run_ok()
+
+        targets = [target('c.FooTest', 'b'), target('c.BarTest$Inner', 'd'), target('c.FooTest', 'a')]
+        log = self.dir.name + '/log'
+        with mock.patch.object(wb, 'SELECTOR_IN_CONFIG', 10), mock.patch.object(wb, 'run_process', fake):
+            if fail_on_test:
+                with self.assertRaises(RuntimeError):
+                    wb.build_and_test(self.repo, targets, log)
+            else:
+                wb.build_and_test(self.repo, targets, log)
+        return seen, log
+
+    def test_long_selector_in_maven_config(self):
+        seen, log = self._long_selector_run()
+        selector = 'c.BarTest$Inner#d,c.FooTest#a+b'
+        self.assertFalse([a for a in seen['command'] if a.startswith('-Dtest=')])
+        self.assertEqual(('-Dtest=' + selector + '\n').encode(), seen['config'])
+        flags = wb.RQ2_FLAGS
+        locks = ['-Daether.syncContext.named.factory=file-lock', '-Daether.syncContext.named.nameMapper=file-gav']
+        self.assertEqual([MVN, '-B', '-ntp', '-fn', '-s', wb.MAVEN_SETTINGS] + locks + ['test',
+                          '-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false',
+                          '-Dmaven.test.failure.ignore=true', '-DargLine='] + flags, seen['command'])
+        self.assertFalse(os.path.exists(os.path.join(self.repo, '.mvn')))
+        with open(log) as f:
+            self.assertIn('# .mvn/maven.config: -Dtest=' + selector + '\n', f.read())
+
+    def test_long_selector_keeps_existing_config(self):
+        config = os.path.join(self.repo, '.mvn', 'maven.config')
+        write(config, '-T 1C')
+        seen, _ = self._long_selector_run()
+        self.assertEqual(b'-T 1C\n-Dtest=c.BarTest$Inner#d,c.FooTest#a+b\n', seen['config'])
+        with open(config, 'rb') as f:
+            self.assertEqual(b'-T 1C', f.read())
+        write(config, '-T 1C')
+        seen, _ = self._long_selector_run(fail_on_test=True)
+        with open(config, 'rb') as f:
+            self.assertEqual(b'-T 1C', f.read())
+
+    def test_short_selector_leaves_no_config(self):
+        with mock.patch.object(wb, 'run_process', lambda *a, **k: run_ok()):
+            wb.build_and_test(self.repo, [target('c.FooTest', 'a')], self.dir.name + '/log')
+        self.assertFalse(os.path.exists(os.path.join(self.repo, '.mvn')))
+
     def test_check_jdks(self):
         def java(version):
             return lambda command, **k: subprocess.CompletedProcess(command, 0, '', 'openjdk version "%s" 2026\n' % version)
@@ -360,6 +417,50 @@ class BuildTest(unittest.TestCase):
         with mock.patch.object(wb.subprocess, 'run', hangs):
             with self.assertRaisesRegex(RuntimeError, 'JDK 8'):
                 wb.check_maven()
+
+
+JDK21 = os.path.expanduser('~/.sdkman/candidates/java/21.0.6-amzn')
+LONGSEL_POM = (
+    '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>x</groupId>'
+    '<artifactId>longsel</artifactId><version>1</version>'
+    '<properties><maven.compiler.release>17</maven.compiler.release>'
+    '<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties><dependencies><dependency>'
+    '<groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.10.2</version>'
+    '<scope>test</scope></dependency></dependencies><build><plugins><plugin>'
+    '<artifactId>maven-surefire-plugin</artifactId><version>3.2.5</version></plugin></plugins></build></project>')
+LONGSEL_TEST = """package p;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+public class ATest {
+  @Test void one() { assertEquals(2, 1 + 1); }
+  @Test void two() { assertTrue(true); }
+  @Test void notSelected() { fail("must not run"); }
+}
+"""
+
+
+@unittest.skipUnless(os.environ.get('TRACTO_MAVEN_IT') == '1' and shutil.which('mvn') and os.path.isdir(JDK21),
+                     'TRACTO_MAVEN_IT=1 runs the real Maven (needs mvn and a JDK 21)')
+class LongSelectorMavenTest(unittest.TestCase):
+    def test_maven_reads_selector_from_config(self):
+        with tempfile.TemporaryDirectory() as repo:
+            write(os.path.join(repo, 'pom.xml'), LONGSEL_POM)
+            write(os.path.join(repo, 'src/test/java/p/ATest.java'), LONGSEL_TEST)
+            targets = [target('p.ATest', 'one'), target('p.ATest', 'two')]
+            targets += [target('p.' + 'a' * 80 + '%05d' % i, 'm') for i in range(12000)]
+            self.assertGreater(len(wb._test_selector(targets).encode('utf-8')), 1_000_000)
+            out = wb.build_and_test(repo, targets, os.path.join(repo, 'build.log'), timeout=900)
+            self.assertIsNotNone(out['jdk'])
+            self.assertTrue(out['results'][('p.ATest', 'one')])
+            self.assertTrue(out['results'][('p.ATest', 'two')])
+            found = set()
+            for root, _, files in os.walk(os.path.join(repo, 'target', 'surefire-reports')):
+                for name in files:
+                    if name.endswith('.xml'):
+                        with open(os.path.join(root, name), encoding='utf-8') as f:
+                            found.update(re.findall(r'testcase name="(\w+)', f.read()))
+            self.assertEqual({'one', 'two'}, found)
+            self.assertFalse(os.path.exists(os.path.join(repo, '.mvn')))
 
 
 if __name__ == '__main__':

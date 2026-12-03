@@ -11,6 +11,7 @@ and repeated tests have several) passed. Every command runs the `mvn` of the PAT
 file locks of the Maven resolver (the builds of the walk run in parallel on one ~/.m2).
 """
 import collections
+import contextlib
 import os
 import re
 import shutil
@@ -229,6 +230,13 @@ def _env(jdk):
     return dict(os.environ, JAVA_HOME=home, PATH=home + '/bin' + os.pathsep + os.environ.get('PATH', ''))
 
 
+# `mvn` passes its arguments twice (argv and the exported MAVEN_CMD_LINE_ARGS, bin/mvn:192-195) against ARG_MAX of
+# 1,048,576 bytes on macOS, so labsai/eddi (selector 986,986 bytes) and equinor/neqsim (609,789 bytes) failed with
+# "Argument list too long" and no test ran. The largest selector that ran is 390,656 bytes (atmosphere/atmosphere), so
+# 400,000 keeps every command so far unchanged; a longer selector goes through .mvn/maven.config.
+SELECTOR_IN_CONFIG = 400_000
+
+
 def _test_selector(targets):
     by_class = collections.defaultdict(set)
     for t in targets:
@@ -274,7 +282,10 @@ def build_and_test(repo, targets, log_path, timeout=1800):
     the targets once with it: {'jdk', 'attempts': [{'jdk', 'build', 'network'}], 'test': run or None,
     'bad_reports': [relative paths of the reports that do not parse], 'results': {(cls, name): passed},
     'reported': targets that appear in the reports}. `network`: the output of that build shows a network failure.
-    Without a JDK that builds, jdk and reported are None and results is empty. A target without a run is False."""
+    Without a JDK that builds, jdk and reported are None and results is empty. A target without a run is False.
+    A selector longer than SELECTOR_IN_CONFIG bytes is not an argument of the test command: the line `-Dtest=<selector>`
+    is appended to `<repo>/.mvn/maven.config` for that run only (an existing file is kept, a missing one is created
+    with its `.mvn`) and the repository is restored byte for byte afterwards; the log shows the line."""
     try:
         with open(os.path.join(repo, 'pom.xml'), encoding='utf-8', errors='replace') as f:
             declared = declared_java_version(f.read())
@@ -294,13 +305,52 @@ def build_and_test(repo, targets, log_path, timeout=1800):
         _clean_reports(repo)
         # -fn: a module whose tests cannot even start (e.g. Quarkus tests without Docker) does not skip the later
         # modules; the results come from the reports
-        command = ([mvn, '-B', '-ntp', '-fn'] + settings_args() + MAVEN_LOCKS + ['test', '-Dtest=' + _test_selector(targets)]
-                   + TEST_FLAGS + RQ2_FLAGS)
+        selector = _test_selector(targets)
+        in_config = len(selector.encode('utf-8')) > SELECTOR_IN_CONFIG
+        command = ([mvn, '-B', '-ntp', '-fn'] + settings_args() + MAVEN_LOCKS
+                   + ['test'] + ([] if in_config else ['-Dtest=' + selector]) + TEST_FLAGS + RQ2_FLAGS)
         out['jdk'] = jdk
-        out['test'] = run_process(command, log_path, repo, timeout, env=env)
+        if in_config:
+            with open(log_path, 'a', encoding='utf-8') as log:
+                log.write('# .mvn/maven.config: -Dtest=' + selector + '\n')
+            with _maven_config_line('-Dtest=' + selector, repo):
+                out['test'] = run_process(command, log_path, repo, timeout, env=env)
+        else:
+            out['test'] = run_process(command, log_path, repo, timeout, env=env)
         out['results'], out['reported'], out['bad_reports'] = _target_results(repo, targets)
         break
     return out
+
+
+@contextlib.contextmanager
+def _maven_config_line(line, repo):
+    """`line` appended to <repo>/.mvn/maven.config inside the block; afterwards the file is as it was, byte for byte,
+    or removed together with `.mvn` when this call created them."""
+    folder = os.path.join(repo, '.mvn')
+    path = os.path.join(folder, 'maven.config')
+    made_folder = not os.path.isdir(folder)
+    try:
+        with open(path, 'rb') as f:
+            before = f.read()
+    except OSError:
+        before = None
+    try:
+        os.makedirs(folder, exist_ok=True)
+        head = b'' if before is None or before == b'' or before.endswith(b'\n') else b'\n'
+        with open(path, 'wb') as f:
+            f.write((before or b'') + head + line.encode('utf-8') + b'\n')
+        yield
+    finally:
+        if before is not None:
+            with open(path, 'wb') as f:
+                f.write(before)
+        else:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            if made_folder:
+                shutil.rmtree(folder, ignore_errors=True)
 
 
 def _target_results(repo, targets):
