@@ -417,9 +417,9 @@ def _retry(path, prefixes, ids=()):
             os.fsync(f.fileno())
     os.replace(temporary, path)
     again.sort(key=int)
-    log(f'walk: --retry {",".join(prefixes)}: {len(again)} evaluations removed, evaluated again '
-        f'({" ".join(again)}); the file before in {backup}' if prefixes else
-        f'walk: {len(again)} evaluations removed, evaluated again ({" ".join(again)}); the file before in {backup}')
+    options = ' '.join(([f'--retry {",".join(prefixes)}'] if prefixes else []) + (['--retest'] if ids else []))
+    log(f'walk: {options}: {len(again)} evaluations removed, evaluated again '
+        f'({" ".join(again)}); the file before in {backup}')
     return again, os.path.basename(backup)
 
 
@@ -506,7 +506,7 @@ def _run(directory, maven_csv, info_csv, jobs, until, limit, retry, retest):
             full = full_groups(order, evaluations)
             while queue and len(running) < jobs and not _stop(this['evaluated'], until, limit):
                 repo = queue.popleft()
-                if repo['afterCutoff'] or repo['group'] not in full:
+                if repo['id'] in stored or repo['afterCutoff'] or repo['group'] not in full:
                     running[pool.submit(job, repo)] = repo
                     this['evaluated'] += 1
             if not running:

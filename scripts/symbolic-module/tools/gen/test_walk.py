@@ -625,6 +625,44 @@ class WalkTest(unittest.TestCase):
         for name in ('s.csv', 't.csv'):
             self.assertEqual(read_bytes(os.path.join(clean, name)), read_bytes(os.path.join(directory, name)))
 
+    def test_retest_in_a_full_group_and_with_a_limit(self):
+        maven, info = self.walk_inputs(small=56, medium=0, large=0, after=0)
+        groups, _ = walk.candidates(maven, info)
+        small = groups['small']
+        order = {g: [r['id'] for r in groups[g]] for g in walk.GROUPS}
+        projects = {r['commit']: (('jupiter', 'junit4')[i % 2], 12) for i, r in enumerate(small)}
+        directory = os.path.join(self.dir, 'walk')
+        path = os.path.join(directory, 'evaluations.jsonl')
+        # the 6th does not pass: 52 evaluated (both cells full at the 52nd); then it passes with its stored mining
+        broken = small[5]
+        first = self.run_walk(directory, maven, info,
+                              FakeProjects(projects, failures={broken['commit']: 'nopass'}), jobs=1)
+        self.assertEqual(52, len(first))
+        fixed = self.run_walk(directory, maven, info, FakeProjects(projects), jobs=1, retest=[broken['id']])
+        self.assertIn(walk.full_groups(order, fixed), [{'small'}])
+        self.assertEqual(walk.CELL_FULL, walk.assign(order, fixed)[small[51]['id']][0])
+        # a retested record whose group stays full without it is evaluated again, not dropped
+        for rank in (51, 50):
+            expected = walk.assign(order, fixed)
+            fake = FakeProjects(projects)
+            again = self.run_walk(directory, maven, info, fake, jobs=1, retest=[small[rank]['id']])
+            self.assertEqual([small[rank]['commit']], fake.fetched)
+            self.assertEqual(expected, walk.assign(order, again))
+            with open(path) as f:
+                lines = [json.loads(line)['id'] for line in f]
+            self.assertEqual(1, lines.count(small[rank]['id']))
+            self.assertEqual(small[rank]['id'], lines[-1])
+            self.assertEqual(len(first), len(lines))
+
+        # --limit: no other candidate starts
+        other = os.path.join(self.dir, 'limited')
+        partial = self.run_walk(other, maven, info, FakeProjects(projects), jobs=1, limit=6)
+        ids = list(partial)[2:4]
+        fake = FakeProjects(projects)
+        evaluations = self.run_walk(other, maven, info, fake, jobs=1, limit=2, retest=ids)
+        self.assertEqual(sorted(small[order['small'].index(id)]['commit'] for id in ids), sorted(fake.fetched))
+        self.assertEqual(set(partial), set(evaluations))
+
     def test_retest_refuses_unmined(self):
         maven, info = self.walk_inputs()
         groups, after = walk.candidates(maven, info)
