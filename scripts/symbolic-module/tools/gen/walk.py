@@ -23,7 +23,7 @@ not evaluated yet stops its group: the assignment depends on the orders and the 
 which the evaluations finished.
 
 Subcommands:
-  run --dir DIR [-j 3] [--until ISO-DATETIME] [--limit N] [--retry REASONS] [--maven CSV] [--info CSV]
+  run --dir DIR [-j 3] [--until ISO-DATETIME] [--limit N] [--retry REASONS] [--retest IDS] [--maven CSV] [--info CSV]
       Checks the JDKs and Maven with each of them, then evaluates the repositories created after T, then the candidates
       of the groups in turn, -j at a time. Each finished evaluation is one line of DIR/evaluations.jsonl (the logs of a
       repository in DIR/logs/<id>); a group whose two cells are full gets no new candidate. Resumable: the evaluations
@@ -31,9 +31,13 @@ Subcommands:
       that time (local time without a zone); --limit: at most N new evaluations; --retry: the evaluations whose reason
       starts with one of these comma-separated prefixes (`clone,error:,mining error:,does not build with any JDK
       (network)`: failures that may not happen again) are removed from the file, kept in
-      DIR/evaluations.jsonl.<date and time>.bak, and evaluated again. The runs (start, end, versions of git, Maven,
-      Python and tree-sitter, mvn path, the Maven settings file and its sha256, options, the evaluations retried) are
-      kept in DIR/runs.json; DIR/summary.json is written after each evaluation. Every line of the output starts with
+      DIR/evaluations.jsonl.<date and time>.bak, and evaluated again. --retest: the evaluations of these
+      comma-separated ids (each mined and counted: `new_oracles` set) are removed the same way (one backup with --retry)
+      and evaluated again with the mining stored in their records, never mined again: same fetch at the pinned commit,
+      same build and test run (for a fix of the build, not of the mining); `seconds` is then the time of the fetch,
+      build and test run only. The runs (start, end, versions of git, Maven, Python and tree-sitter, mvn path, the
+      Maven settings file and its sha256, options, the evaluations retried, the ids of --retest) are kept in
+      DIR/runs.json; DIR/summary.json is written after each evaluation. Every line of the output starts with
       its date and time. Maven runs with -s tools/maven-settings.xml (the copy of Maven Central on Google Cloud
       Storage first, Central for the files it lacks; $TRACTO_MAVEN_SETTINGS replaces it, empty for Central itself).
   split --dir DIR [--out CSV] [--targets CSV] [--maven CSV] [--info CSV]
@@ -217,7 +221,18 @@ def _failure(e):
     return ' '.join(f'{type(e).__name__}: {e}'.split())
 
 
-def evaluate(repo, work, logs):
+def stored_mining(record):
+    """The `walk_git.Mined` an evaluation recorded: what `walk_git.mine` returned for it (a target without its
+    `passed`; the tuple fields as tuples), so that it need not be mined again."""
+    fields = dataclasses.fields(walk_git.Target)
+    targets = [walk_git.Target(**{f.name: tuple(t[f.name]) if f.type is tuple else t[f.name] for f in fields})
+               for t in record['targets']]
+    return walk_git.Mined(base=record['base'], targets=targets, test_files=record['test_files'],
+                          parse_errors=record['parse_errors'], base_parse_errors=record['base_parse_errors'],
+                          base_parse_error_files=list(record['base_parse_error_files']))
+
+
+def evaluate(repo, work, logs, mined=None):
     """The evaluation of a repository (id, name, commit, createdAt): {'id', 'name', 'commit', 'status': 'eligible' |
     'refused', 'reason', 'jdk', 'junit', 'oracles' (default filter, passing methods), 'new_oracles' (default filter),
     'targets' (Target as dict + 'passed': None without a build), 'base', 'test_files', 'parse_errors',
@@ -236,7 +251,7 @@ def evaluate(repo, work, logs):
     os.makedirs(work, exist_ok=True)
     folder = tempfile.mkdtemp(prefix=repo['id'] + '-', dir=work)
     try:
-        reason = _evaluate(repo, os.path.join(folder, 'repo'), log_dir, record)
+        reason = _evaluate(repo, os.path.join(folder, 'repo'), log_dir, record, mined)
     except Exception as e:
         reason = f'error: {_failure(e)}'
     finally:
@@ -246,8 +261,9 @@ def evaluate(repo, work, logs):
     return record
 
 
-def _evaluate(repo, path, log_dir, record):
-    """Fills the record; the reason of a refusal, None for an eligible repository."""
+def _evaluate(repo, path, log_dir, record, mined=None):
+    """Fills the record; the reason of a refusal, None for an eligible repository. With `mined` (the stored mining
+    of an earlier evaluation), the repository is fetched at the same commit but not mined."""
     git_log = os.path.join(log_dir, 'git.log')
     with open(git_log, 'a') as f:
         f.write(f'# {repo["name"]} at {repo["commit"]}, {datetime.now().isoformat(timespec="seconds")}\n')
@@ -255,7 +271,8 @@ def _evaluate(repo, path, log_dir, record):
         return 'clone'
     record['multiModule'] = walk_build.multi_module(path)
     try:
-        mined = walk_git.mine(path, repo['commit'])
+        if mined is None:
+            mined = walk_git.mine(path, repo['commit'])
     except Exception as e:  # ValueError: the history cut after T; CalledProcessError: a git failure
         if isinstance(e, subprocess.CalledProcessError):
             with open(git_log, 'ab') as f:
@@ -370,18 +387,18 @@ def log(message):
     print(f'{_now()} {message}', flush=True)
 
 
-def _retry(path, prefixes):
-    """Removes from the evaluations file the evaluations whose reason starts with one of `prefixes`, so that they are
-    evaluated again; the file before is kept next to it (<file>.<date and time>.bak). Their ids (by number) and the
-    name of the backup; ([], None) and the file untouched when none matches."""
-    if not prefixes or not os.path.exists(path):
+def _retry(path, prefixes, ids=()):
+    """Removes from the evaluations file the evaluations whose reason starts with one of `prefixes` or whose id is in
+    `ids`, so that they are evaluated again; the file before is kept next to it (<file>.<date and time>.bak). Their
+    ids (by number) and the name of the backup; ([], None) and the file untouched when none matches."""
+    if not (prefixes or ids) or not os.path.exists(path):
         return [], None
     with open(path, 'rb') as f:
         data = f.read()
     kept, again = [], []
     for line in data.split(b'\n')[:-1]:
         record = json.loads(line)
-        if (record.get('reason') or '').startswith(tuple(prefixes)):
+        if record['id'] in ids or (record.get('reason') or '').startswith(tuple(prefixes)):
             again.append(record['id'])
         else:
             kept.append(line + b'\n')
@@ -401,15 +418,18 @@ def _retry(path, prefixes):
     os.replace(temporary, path)
     again.sort(key=int)
     log(f'walk: --retry {",".join(prefixes)}: {len(again)} evaluations removed, evaluated again '
-        f'({" ".join(again)}); the file before in {backup}')
+        f'({" ".join(again)}); the file before in {backup}' if prefixes else
+        f'walk: {len(again)} evaluations removed, evaluated again ({" ".join(again)}); the file before in {backup}')
     return again, os.path.basename(backup)
 
 
 # ---------------------------------------------------------------------------------------------------------------- run
 
-def run(directory, maven_csv=MAVEN_CSV, info_csv=INFO_CSV, jobs=3, until=None, limit=None, retry=()):
+def run(directory, maven_csv=MAVEN_CSV, info_csv=INFO_CSV, jobs=3, until=None, limit=None, retry=(),
+        retest=()):
     """The walk (see the module documentation); one at a time in a folder. `retry`: the reason prefixes of the
-    evaluations to do again. The evaluations of the folder."""
+    evaluations to do again; `retest`: the ids of the evaluations to do again with their stored mining. The
+    evaluations of the folder."""
     os.makedirs(directory, exist_ok=True)
     lock = open(os.path.join(directory, '.lock'), 'w')
     try:
@@ -417,7 +437,7 @@ def run(directory, maven_csv=MAVEN_CSV, info_csv=INFO_CSV, jobs=3, until=None, l
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError(f'another walk runs in {directory}') from None
-        return _run(directory, maven_csv, info_csv, jobs, until, limit, list(retry))
+        return _run(directory, maven_csv, info_csv, jobs, until, limit, list(retry), list(retest))
     finally:
         lock.close()
 
@@ -428,7 +448,7 @@ def _stop(started, until, limit):
     return until is not None and datetime.now(until.tzinfo) > until
 
 
-def _run(directory, maven_csv, info_csv, jobs, until, limit, retry):
+def _run(directory, maven_csv, info_csv, jobs, until, limit, retry, retest):
     walk_build.resolve_maven.check_settings()
     walk_build.check_jdks()
     maven = walk_build.check_maven()
@@ -442,7 +462,15 @@ def _run(directory, maven_csv, info_csv, jobs, until, limit, retry):
     _drop_cut_line(path)
     evaluations = read_evaluations(path)
     _check(evaluations, repos)
-    retried, backup = _retry(path, retry)
+    retest = sorted(set(retest), key=int)
+    unmined = [id for id in retest if id not in evaluations or evaluations[id]['new_oracles'] is None]
+    if unmined:
+        raise ValueError(f'--retest: no mined evaluation (new_oracles) for {" ".join(unmined)}')
+    stored = {id: stored_mining(evaluations[id]) for id in retest}
+    retried, backup = _retry(path, retry, set(retest))
+    if retest:
+        log(f'walk: --retest: {len(retest)} evaluations evaluated again with their stored mining '
+            f'({" ".join(retest)})')
     for id in retried:
         del evaluations[id]
     work, logs = os.path.join(directory, 'work'), os.path.join(directory, 'logs')
@@ -452,7 +480,8 @@ def _run(directory, maven_csv, info_csv, jobs, until, limit, retry):
     this = {'start': _now(), 'end': None, 'git': git, 'mvn': maven['mvn'],
             'maven': {str(major): line for major, line in maven['versions'].items()},
             'mavenSettings': walk_build.settings_record(), **versions, 'jobs': jobs,
-            'until': until.isoformat() if until else None, 'limit': limit, 'retry': retry, 'retried': retried,
+            'until': until.isoformat() if until else None, 'limit': limit, 'retry': retry, 'retest': retest,
+            'retried': retried,
             'backup': backup, 'evaluated': 0}
     runs.append(this)
     _write_json(runs_path, runs)
@@ -464,7 +493,7 @@ def _run(directory, maven_csv, info_csv, jobs, until, limit, retry):
 
     with open(path, 'a') as out, ThreadPoolExecutor(jobs) as pool:
         def job(repo):
-            record = evaluate(repo, work, logs)
+            record = evaluate(repo, work, logs, stored.get(repo['id']))
             line = json.dumps(record, sort_keys=True) + '\n'
             with write_lock:
                 out.write(line)
@@ -676,6 +705,10 @@ def split(directory, maven_csv=MAVEN_CSV, info_csv=INFO_CSV, out=SPLIT_CSV, targ
     return rows
 
 
+def _ids(text):
+    return [id.strip() for id in text.split(',') if id.strip()]
+
+
 def _prefixes(text):
     return [prefix.strip() for prefix in text.split(',') if prefix.strip()]
 
@@ -689,6 +722,8 @@ def main(argv=None):
     r.add_argument('--limit', type=int, default=None)
     r.add_argument('--retry', type=_prefixes, default=[], metavar='REASONS',
                    help='comma-separated reason prefixes of the evaluations to do again')
+    r.add_argument('--retest', type=_ids, default=[], metavar='IDS',
+                   help='comma-separated ids of the evaluations to do again with their stored mining')
     s = sub.add_parser('split')
     s.add_argument('--out', default=SPLIT_CSV)
     s.add_argument('--targets', default=TARGETS_CSV)
@@ -698,7 +733,7 @@ def main(argv=None):
         p.add_argument('--info', default=INFO_CSV)
     args = parser.parse_args(argv)
     if args.command == 'run':
-        run(args.dir, args.maven, args.info, args.jobs, args.until, args.limit, retry=args.retry)
+        run(args.dir, args.maven, args.info, args.jobs, args.until, args.limit, retry=args.retry, retest=args.retest)
     else:
         split(args.dir, args.maven, args.info, args.out, args.targets)
 

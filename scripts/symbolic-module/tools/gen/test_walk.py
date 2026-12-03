@@ -3,6 +3,7 @@
 ../../.venv/bin/python -m unittest tools/gen/test_walk.py"""
 import contextlib
 import csv
+import dataclasses
 import importlib.metadata
 import io
 import json
@@ -104,8 +105,8 @@ def quiet():
 class FakeProjects:
     """fetch, mine and build_and_test of fake projects: commit -> (junit, oracles); any other commit cannot be
     fetched. Every target passes; `delays` (commit -> seconds) slow the mining down; `failures` (commit -> 'clone',
-    'mine', 'build' or 'network') make an evaluation fail; the projects of `multi` have modules. The output of the
-    walk in `output`."""
+    'mine', 'build', 'network' or 'nopass') make an evaluation fail; the projects of `multi` have modules. The output
+    of the walk in `output`."""
 
     def __init__(self, projects, delays=None, failures=None, multi=()):
         self.projects, self.delays, self.failures, self.multi = projects, delays or {}, failures or {}, set(multi)
@@ -134,7 +135,7 @@ class FakeProjects:
             raise RuntimeError('boom')
         if failure == 'network':
             return built({}, jdk=None, network=True)
-        return built({(t.cls, t.name): True for t in targets})
+        return built({(t.cls, t.name): failure != 'nopass' for t in targets})
 
     @contextlib.contextmanager
     def patched(self):
@@ -251,7 +252,7 @@ class WalkTest(unittest.TestCase):
     # ------------------------------------------------------------------------------------------------- evaluation
 
     def evaluate(self, targets, results=None, jdk=17, fetched=True, created=BEFORE, base='b' * 40,
-                 base_parse_errors=0, mine_error=None, build_error=None, network=False, pom='<project/>'):
+                 base_parse_errors=0, mine_error=None, build_error=None, network=False, pom='<project/>', stored=None):
         """walk.evaluate with the clone, the mining and the build mocked; results: target -> passed (default all)."""
         repo = {'id': '42', 'name': 'owner/repo', 'commit': 'c' * 40, 'createdAt': created}
         results = {(t.cls, t.name): True for t in targets} if results is None else \
@@ -283,7 +284,7 @@ class WalkTest(unittest.TestCase):
         with mock.patch.object(walk_git, 'fetch', side_effect=fetch), \
                 mock.patch.object(walk_git, 'mine', side_effect=mine) as mine_mock, \
                 mock.patch.object(walk_build, 'build_and_test', side_effect=build) as build_mock:
-            record = walk.evaluate(repo, self.work, self.logs)
+            record = walk.evaluate(repo, self.work, self.logs, stored)
         self.assertEqual([], os.listdir(self.work), 'the clone is deleted')
         self.assertTrue(os.path.isdir(os.path.join(self.logs, '42')))
         json.dumps(record)
@@ -556,6 +557,99 @@ class WalkTest(unittest.TestCase):
         self.assertEqual(['clone', 'error:', 'mining error:', 'does not build with any JDK (network)'],
                          run.call_args_list[0].kwargs['retry'])
         self.assertEqual([], run.call_args_list[1].kwargs['retry'])
+
+    def test_stored_mining_round_trip(self):
+        a = target('a.ATest', 'a', oracles=4, duplicate=(1, 2), seen=(3,), most_similar='a.B#b', similarity=0.5)
+        b = target('a.BTest', 'b', oracles=5, old_lines=2)
+        again = mined([a, b], base_parse_errors=2)
+        record, _, _ = self.evaluate([a, b], base_parse_errors=2)
+        self.assertEqual(again, walk.stored_mining(record))
+        # from the file, as the walk reads it
+        self.assertEqual(again, walk.stored_mining(json.loads(json.dumps(record))))
+        rebuilt = [dict(dataclasses.asdict(t), passed=None) for t in walk.stored_mining(record).targets]
+        self.assertEqual(json.dumps(record['targets']), json.dumps(rebuilt))
+        record, mine_mock, build = self.evaluate([a, b], stored=again)
+        mine_mock.assert_not_called()
+        self.assertEqual(again.base, record['base'])
+
+    def test_retest(self):
+        maven, info = self.walk_inputs()
+        groups, after = walk.candidates(maven, info)
+        order = {g: [r['id'] for r in groups[g]] for g in walk.GROUPS}
+        everyone = after + [r for g in walk.GROUPS for r in groups[g]]
+        projects = {r['commit']: (('jupiter', 'junit4')[i % 2], 10 + i) for i, r in enumerate(everyone) if i % 5}
+        clean = os.path.join(self.dir, 'clean')
+        complete = self.run_walk(clean, maven, info, FakeProjects(projects), jobs=1)
+
+        broken = [everyone[i] for i in (8, 3)]  # not in order of number
+        failures = {r['commit']: 'nopass' for r in broken}
+        directory = os.path.join(self.dir, 'retested')
+        path = os.path.join(directory, 'evaluations.jsonl')
+        first = self.run_walk(directory, maven, info, FakeProjects(projects, failures=failures), jobs=2)
+        self.assertTrue(all(first[r['id']]['reason'].startswith('fewer than 10 oracles in new tests that pass')
+                            for r in broken))
+        self.assertNotEqual(walk.assign(order, complete), walk.assign(order, first))
+        before = read_bytes(path)
+
+        class Unmined(FakeProjects):
+            def mine(self, path, commit):
+                raise AssertionError('mined again: ' + commit)
+
+        ids = [r['id'] for r in broken]
+        fake = Unmined(projects)
+        evaluations = self.run_walk(directory, maven, info, fake, jobs=1, retest=ids)
+        self.assertEqual(sorted(r['commit'] for r in broken), sorted(fake.fetched))
+        again = set(ids)
+        kept = [line for line in before.splitlines(keepends=True) if json.loads(line)['id'] not in again]
+        now = read_bytes(path).splitlines(keepends=True)
+        self.assertEqual(kept, now[:len(kept)])
+        self.assertEqual(sorted(again), sorted(json.loads(line)['id'] for line in now[len(kept):]))
+        (backup,) = [n for n in os.listdir(directory) if n.startswith('evaluations.jsonl.')]
+        self.assertEqual(before, read_bytes(os.path.join(directory, backup)))
+        with open(os.path.join(directory, 'runs.json')) as f:
+            runs = json.load(f)
+        expected = sorted(ids, key=int)
+        self.assertEqual(([], expected, expected, backup), (runs[-1]['retry'], runs[-1]['retest'],
+                                                            runs[-1]['retried'], runs[-1]['backup']))
+        self.assertEqual([], runs[0]['retest'])
+        for id in ids:
+            for field in ('seconds',):
+                evaluations[id].pop(field), complete[id].pop(field)
+            self.assertEqual(complete[id], evaluations[id])
+        self.assertEqual(walk.assign(order, complete), walk.assign(order, evaluations))
+        self.assertIn(f'walk: --retest: 2 evaluations evaluated again with their stored mining ({" ".join(expected)})',
+                      fake.output.getvalue())
+        for folder in (clean, directory):
+            with quiet():
+                walk.split(folder, maven, info, os.path.join(folder, 's.csv'), os.path.join(folder, 't.csv'))
+        for name in ('s.csv', 't.csv'):
+            self.assertEqual(read_bytes(os.path.join(clean, name)), read_bytes(os.path.join(directory, name)))
+
+    def test_retest_refuses_unmined(self):
+        maven, info = self.walk_inputs()
+        groups, after = walk.candidates(maven, info)
+        everyone = after + [r for g in walk.GROUPS for r in groups[g]]
+        projects = {r['commit']: ('junit4', 12) for r in everyone[1:]}  # the first cannot be cloned
+        directory = os.path.join(self.dir, 'walk')
+        path = os.path.join(directory, 'evaluations.jsonl')
+        first = self.run_walk(directory, maven, info, FakeProjects(projects), jobs=1)
+        self.assertEqual('clone', first[everyone[0]['id']]['reason'])
+        before = read_bytes(path)
+        for ids in ([everyone[0]['id']], [everyone[1]['id'], '99999', everyone[0]['id']]):
+            fake = FakeProjects(projects)
+            with self.assertRaisesRegex(ValueError, re.escape(' '.join(
+                    sorted(set(ids) - {everyone[1]['id']}, key=int)))):
+                self.run_walk(directory, maven, info, fake, jobs=1, retest=ids, retry=['clone'])
+            self.assertEqual(before, read_bytes(path))
+            self.assertEqual([], fake.fetched)
+            self.assertEqual([], [n for n in os.listdir(directory) if n.startswith('evaluations.jsonl.')])
+
+    def test_retest_option(self):
+        with mock.patch.object(walk, 'run') as run:
+            walk.main(['run', '--dir', self.dir, '--retest', '3267717,,4130444 '])
+            walk.main(['run', '--dir', self.dir])
+        self.assertEqual(['3267717', '4130444'], run.call_args_list[0].kwargs['retest'])
+        self.assertEqual([], run.call_args_list[1].kwargs['retest'])
 
     def test_evaluations_file(self):
         path = os.path.join(self.dir, 'evaluations.jsonl')
