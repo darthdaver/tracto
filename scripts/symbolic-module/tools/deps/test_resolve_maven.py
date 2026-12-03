@@ -137,12 +137,17 @@ class NetworkLinesTest(unittest.TestCase):
             'Caused by: org.apache.http.conn.ConnectTimeoutException: Connect timed out',
             'Caused by: java.net.SocketTimeoutException: Read timed out',
             'Caused by: java.net.UnknownHostException: repo.maven.apache.org',
-            'Could not find artifact a:b:jar:1 in central (%s)' % self.COPY,
-            'a:b:pom:1 was not found in %s during a previous attempt.' % self.COPY,
+            'Could not transfer artifact g:a:pom:1 from/to central (https://repo.maven.apache.org/maven2): status code: '
+            '429, reason phrase: Too Many Requests (429)',
+            'Could not transfer artifact g:a:pom:1 from/to google-central (%s): status code: 429, reason phrase: Too '
+            'Many Requests (429)' % self.COPY,
             # a 429 on a sources jar is a network failure all the same
             'Could not transfer artifact a:b:jar:sources:1 from/to central: status code: 429',
         ]
         other = [
+            'Could not find artifact com.example:absent:jar:9.9 in google-central (%s)' % self.COPY,
+            'Could not find artifact a:b:jar:1 in central (%s)' % self.COPY,
+            'a:b:pom:1 was not found in %s during a previous attempt.' % self.COPY,
             'Could not find artifact a:b:jar:sources:1 in central (%s)' % self.COPY,
             'a:b:jar:javadoc:1.2 was not found in %s during a previous attempt.' % self.COPY,
             'Could not find artifact a:b:jar:1 in jboss (https://repository.jboss.org/maven2)',

@@ -1,23 +1,44 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- The Maven settings of the tools of the datasets (tools/gen/walk_build.py, tools/deps/resolve_maven.py), passed with
-     `-s`; $TRACTO_MAVEN_SETTINGS replaces it (empty: Maven Central itself).
+     `-s`; $TRACTO_MAVEN_SETTINGS replaces it (empty: no settings file, Maven Central itself).
 
      Maven Central (https://repo.maven.apache.org/maven2) refused our downloads with "429 Too Many Requests" on
-     2026-11-30 (its consumption limits, https://central.sonatype.org/faq/429-error/). What goes to Central (the
-     repository id `central`) is downloaded from its copy on Google Cloud Storage (EU bucket, refreshed 4 times a day,
-     https://maven-central.storage.googleapis.com/index.html; not an officially supported Google product). The files
-     are those of Central: tools/gen/verify_m2.py checks every file downloaded from the copy against the checksum
-     Central publishes for it.
+     2026-11-30 (its consumption limits, https://central.sonatype.org/faq/429-error/). So Maven asks a copy of Central
+     on Google Cloud Storage first (EU bucket, refreshed 4 times a day,
+     https://maven-central.storage.googleapis.com/index.html; not an officially supported Google product), and Central
+     only for the files the copy does not give (a 404, a late refresh, or an error such as 429).
 
-     The id stays `central`: Maven records in ~/.m2 the repository a file came from, and a file recorded from another
-     id is downloaded again. The repositories that a project declares itself (other ids) are not redirected. -->
+     The copy is a repository of the active profile (id `google-central`), not a replacement of Central. The order of
+     Maven: the copy, the repositories the project declares, Central (id `central`, from the super POM). Central still
+     receives the files the copy lacks and the maven-metadata.xml lists (Maven asks every repository for those: version
+     ranges, snapshots, plugins without a version). Files already in ~/.m2 recorded from `central` are reused, not
+     downloaded again. The files of the copy are those of Central: tools/gen/verify_m2.py checks every file downloaded
+     from it against the checksum Central publishes for it. -->
 <settings>
-  <mirrors>
-    <mirror>
-      <id>central</id>
-      <name>Maven Central, its copy on Google Cloud Storage (EU)</name>
-      <url>https://maven-central-eu.storage-download.googleapis.com/maven2/</url>
-      <mirrorOf>central</mirrorOf>
-    </mirror>
-  </mirrors>
+  <profiles>
+    <profile>
+      <id>copy-first</id>
+      <repositories>
+        <repository>
+          <id>google-central</id>
+          <name>Maven Central, its copy on Google Cloud Storage (EU)</name>
+          <url>https://maven-central-eu.storage-download.googleapis.com/maven2/</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+      </repositories>
+      <pluginRepositories>
+        <pluginRepository>
+          <id>google-central</id>
+          <name>Maven Central, its copy on Google Cloud Storage (EU)</name>
+          <url>https://maven-central-eu.storage-download.googleapis.com/maven2/</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </pluginRepository>
+      </pluginRepositories>
+    </profile>
+  </profiles>
+  <activeProfiles>
+    <activeProfile>copy-first</activeProfile>
+  </activeProfiles>
 </settings>

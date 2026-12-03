@@ -47,18 +47,17 @@ Subcommands:
            the start (`manifest`) and the time it ended (`finishedAt`, UTC). The outputs of a repository that is not
            done are removed; the clone of a done or skipped one is deleted (--keep-repos keeps it).
       Maven settings: every Maven call (the resolver of the dependencies) passes `-s tools/maven-settings.xml`, which
-      downloads what goes to Maven Central from its copy (Central answered 429), and `-U` (a retry asks again what ~/.m2
+      asks a copy of Maven Central first and Central for the files it lacks (Central answered 429), and `-U` (a retry asks again what ~/.m2
       marked missing). $TRACTO_MAVEN_SETTINGS replaces the path; empty: no `-s`, Maven Central itself. The run refuses
       to start when the settings file does not exist (the error names it); the manifest records its path and sha256.
       Incomplete dependencies: a repository whose resolution may miss dependencies for a reason that passes fails with
       a stable reason, its outputs removed, and is never cached by the resolver. `dependencies network`: a line of
       maven.log (the report, or the log alone when the resolver was killed before its report) with `Could not transfer
       artifact|metadata`, `Too Many Requests`, `status code: 429|502|503|504`, `Connection reset`, `Connect timed out`,
-      `Read timed out`, `UnknownHostException`, or the copy of Maven Central answering not found (a sources or javadoc
-      jar apart); the first 20 lines are in `deps.networkErrors`. `dependencies timeout`: the resolver process hit its
-      time limit, or a Maven call of it hit its own (`deps.mavenTimeouts`). `--retry-failed` runs them again.
+      `Read timed out`, `UnknownHostException` (a not-found is none: the copy and Central were both asked); the first 20 lines are in
+      `deps.networkErrors`. `dependencies timeout`: the resolver process hit its time limit, or a Maven call of it hit its own (`deps.mavenTimeouts`). `--retry-failed` runs them again.
       Ways out of a repository that fails so on every retry (these cases include an artifact absent from Central, named
-      `in central (<copy URL>)`, `maven-default-http-blocker` for the http:// repositories of a project, and 401/403
+      `in google-central (<copy URL>)`, `maven-default-http-blocker` for the http:// repositories of a project, and 401/403
       from the repositories a project declares): `TRACTO_MAVEN_SETTINGS= generate.py run <run-dir> ... --retry-failed`
       (Maven Central itself), and for the last pass `--only <ids> --retry-failed --accept-incomplete-deps`: the
       generation goes on without those dependencies, `done` as before, `incompleteDepsAccepted` is true in its status

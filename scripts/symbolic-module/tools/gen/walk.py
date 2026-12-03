@@ -34,8 +34,8 @@ Subcommands:
       DIR/evaluations.jsonl.<date and time>.bak, and evaluated again. The runs (start, end, versions of git, Maven,
       Python and tree-sitter, mvn path, the Maven settings file and its sha256, options, the evaluations retried) are
       kept in DIR/runs.json; DIR/summary.json is written after each evaluation. Every line of the output starts with
-      its date and time. Maven runs with -s tools/maven-settings.xml (Maven Central through its copy on Google Cloud
-      Storage; $TRACTO_MAVEN_SETTINGS replaces it, empty for Central itself).
+      its date and time. Maven runs with -s tools/maven-settings.xml (the copy of Maven Central on Google Cloud
+      Storage first, Central for the files it lacks; $TRACTO_MAVEN_SETTINGS replaces it, empty for Central itself).
   split --dir DIR [--out CSV] [--targets CSV] [--maven CSV] [--info CSV]
       The set of every Maven repository (experiment, validation, fine-tuning or excluded, with the reason) and one row
       per oracle of the new test methods of the experiment and validation projects; DIR/summary.json. Same

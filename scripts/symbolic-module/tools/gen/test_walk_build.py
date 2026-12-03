@@ -177,20 +177,24 @@ class BuildTest(unittest.TestCase):
         self.assertEqual([False] * 7, [a['network'] for a in out['attempts']])
 
     def test_network_messages(self):
-        # Maven Central's rate limit (429) on a plugin's metadata shows as "Plugin not found"; a file the copy of
-        # Central does not have (yet) may be on Central: both are network failures, to be tried again
+        # Maven Central's rate limit (429) on a plugin's metadata shows as "Plugin not found": a network failure, to be
+        # tried again; a not-found (Central was asked too) is a real absence
         network = ['[WARNING] Could not transfer metadata io.quarkus.platform:quarkus-maven-plugin/maven-metadata.xml '
                    'from/to central (https://repo.maven.apache.org/maven2): status code: 429, reason phrase: Too Many '
                    'Requests (429)\n[ERROR] Unresolveable build extension: Plugin not found in any plugin repository',
                    '[ERROR] Non-resolvable parent POM: status code: 429, reason phrase: Too Many Requests (429)',
                    '[ERROR] ... from/to central (https://repo.maven.apache.org/maven2): status code: 503, reason '
                    'phrase: Service Unavailable (503)',
-                   '[ERROR] Failed to execute goal on project x: The following artifacts could not be resolved: '
-                   'a:b:jar:1 (absent): Could not find artifact a:b:jar:1 in central '
-                   '(https://maven-central-eu.storage-download.googleapis.com/maven2/)',
-                   '[ERROR] a:b:pom:1 was not found in https://maven-central-eu.storage-download.googleapis.com/'
-                   'maven2/ during a previous attempt.']
-        other = ['[ERROR] Failed to execute goal on project x: Could not resolve dependencies for project a:x:jar:1: The '
+                   '[ERROR] Could not transfer artifact g:a:pom:1 from/to central (https://repo.maven.apache.org/maven2): '
+                   'status code: 429, reason phrase: Too Many Requests (429)',
+                   '[ERROR] Could not transfer artifact g:a:pom:1 from/to google-central '
+                   '(https://maven-central-eu.storage-download.googleapis.com/maven2/): status code: 429, reason '
+                   'phrase: Too Many Requests (429)']
+        other = ['[ERROR] Could not find artifact com.example:absent:jar:9.9 in google-central '
+                 '(https://maven-central-eu.storage-download.googleapis.com/maven2/)',
+                 '[ERROR] a:b:pom:1 was not found in https://maven-central-eu.storage-download.googleapis.com/'
+                 'maven2/ during a previous attempt.',
+                 '[ERROR] Failed to execute goal on project x: Could not resolve dependencies for project a:x:jar:1: The '
                  'following artifacts could not be resolved: a:b:jar:1 (absent): Could not find artifact a:b:jar:1 in '
                  'jboss (https://repository.jboss.org/maven2)',
                  '[ERROR] COMPILATION ERROR : cannot find symbol',
@@ -204,12 +208,12 @@ class BuildTest(unittest.TestCase):
             self.assertEqual(expected, wb._network_failure(log, len('skipped by start: Too Many Requests\n')), text)
 
     def test_maven_settings(self):
-        # the default: the file of the tools, which sends what goes to Maven Central (id central) to its copy
+        # the default: the file of the tools, which asks the copy of Maven Central first (profile repository google-central)
         self.assertTrue(os.path.isabs(wb.MAVEN_SETTINGS))
         with open(wb.MAVEN_SETTINGS) as f:
             text = f.read()
-        self.assertIn('<id>central</id>', text)  # the id of the files already in ~/.m2: not downloaded again
-        self.assertIn('<mirrorOf>central</mirrorOf>', text)
+        self.assertNotIn('<mirror>', text)
+        self.assertIn('<id>google-central</id>', text)
         self.assertIn('https://maven-central-eu.storage-download.googleapis.com/maven2/', text)
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop('TRACTO_MAVEN_SETTINGS', None)
