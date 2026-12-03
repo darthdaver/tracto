@@ -1355,6 +1355,37 @@ class DependencyLicencesTest(TempDirTest):
         status = self.assert_incomplete('dependencies network', {'cached': False, 'artifacts': [], 'networkErrors': [self.LINE]})
         self.assertEqual([self.LINE], status['deps']['networkErrors'])
 
+    OTHER = ('[WARNING] Could not transfer metadata a:b:1-SNAPSHOT/maven-metadata.xml from/to devmart-other '
+             '(https://nexuslite.gcnt.net/repos/other/): status code: 500')
+    CENTRAL = 'Could not transfer artifact a:b:pom:1 from/to google-central (https://x/maven2/): status code: 429'
+
+    def test_other_repository_lines_ok_resolution_goes_on(self):
+        report = {'status': 'ok', 'artifacts': [], 'networkErrors': [self.OTHER] * 3, 'centralNetworkErrors': []}
+        runner, outcome, result = self.generate(report)
+        self.assertEqual({'status': 'timeout', 'reason': 'oracles'}, outcome)  # the stages ran
+        self.assertEqual(1, runner.stage_mock.call_count)
+        self.assertTrue(result['deps']['otherRepositoriesUnreachable'])
+        self.assertEqual([self.OTHER] * 3, result['deps']['networkErrors'])
+        self.assertEqual([], result['deps']['centralNetworkErrors'])
+        self.assertNotIn('incompleteDepsAccepted', result)
+
+    def test_other_repository_lines_partial_fails(self):
+        self.assert_incomplete('dependencies network', {'status': 'partial', 'artifacts': [], 'networkErrors': [self.OTHER],
+                                                        'centralNetworkErrors': []})
+
+    def test_central_line_ok_resolution_fails(self):
+        status = self.assert_incomplete('dependencies network', {'status': 'ok', 'artifacts': [], 'networkErrors': [self.OTHER],
+                                                                 'centralNetworkErrors': [self.CENTRAL]})
+        self.assertEqual([self.CENTRAL], status['deps']['centralNetworkErrors'])
+
+    def test_no_report_counts_as_not_ok(self):
+        self.assert_incomplete('dependencies network', deps={'exit': -9, 'timeout': True}, maven_log='$ mvn x\n' + self.OTHER + '\n')
+
+    def test_no_report_central_lines_beyond_the_first_20(self):
+        log = '$ mvn x\n' + (self.OTHER + '\n') * 25 + self.CENTRAL + '\n'
+        status = self.assert_incomplete('dependencies network', deps={'exit': -9, 'timeout': True}, maven_log=log)
+        self.assertEqual([self.CENTRAL], status['deps']['centralNetworkErrors'])
+
     def test_no_report_the_log_of_the_killed_resolver_is_read(self):
         # killed at its time limit before its report: the maven.log it left shows the 429 (capped at 20 lines)
         log = '$ mvn x\n' + (self.LINE + '\n') * 30

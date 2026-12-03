@@ -198,6 +198,16 @@ class NetworkResolutionTest(unittest.TestCase):
         with open(os.path.join(self.repo, rm.LIBS, 'dependencies.json')) as f:
             self.assertEqual(report['networkErrors'], json.load(f)['networkErrors'])
 
+    def test_central_errors_over_all_lines(self):
+        other = '[WARNING] Could not transfer metadata a:b/maven-metadata.xml from/to devmart-other (https://n.example/o/): status code: 500'
+        central = 'Could not transfer artifact a:b:pom:1 from/to google-central (https://x/maven2/): status code: 429'
+        report = self.resolve(['$ mvn x'] + [other] * 21 + [central] + [other] * 3)
+        self.assertEqual(20, len(report['networkErrors']))
+        self.assertEqual([central], report['centralNetworkErrors'])
+        with open(os.path.join(self.repo, rm.LIBS, 'dependencies.json')) as f:
+            self.assertEqual([central], json.load(f)['centralNetworkErrors'])
+        self.assertEqual([], self.resolve(['$ mvn x'])['centralNetworkErrors'])
+
     def test_a_maven_call_that_hits_its_limit_is_not_cached(self):
         def call(log_path):
             with mock.patch.object(rm.subprocess, 'run', side_effect=rm.subprocess.TimeoutExpired('mvn', 1)):
@@ -214,6 +224,31 @@ class NetworkResolutionTest(unittest.TestCase):
         again = rm.run(self.repo, self.cache)  # from the cache: no Maven run, no network line
         self.assertTrue(again['cached'])
         self.assertEqual(([], 0), (again['networkErrors'], again['mavenTimeouts']))
+
+
+class CentralLinesTest(unittest.TestCase):
+    def test_central_lines(self):
+        central = [
+            'Could not transfer artifact a:b:pom:1 from/to central (https://repo.maven.apache.org/maven2): status code: 429',
+            'Could not transfer artifact a:b:pom:1 from/to google-central (https://x/maven2/): status code: 429',
+            'Could not transfer artifact a:b:pom:1: status code: 503 https://repo.maven.apache.org/maven2/a/b',
+            'Could not transfer artifact a:b:pom:1: status code: 503 https://repo1.maven.org/maven2/a/b',
+            'Could not transfer artifact a:b:pom:1: status code: 503 '
+            'https://maven-central-eu.storage-download.googleapis.com/maven2/a/b',
+            'Caused by: java.net.SocketException: Connection reset']
+        other = [
+            '[WARNING] Could not transfer metadata com.sk89q.worldguard:worldguard-legacy:7.0.0-SNAPSHOT/maven-metadata.xml '
+            'from/to devmart-other (https://nexuslite.gcnt.net/repos/other/): status code: 500, reason phrase: x (500)',
+            '[WARNING] Could not transfer artifact a:b:pom:1-SNAPSHOT: Could not transfer artifact a:b:pom:1-SNAPSHOT '
+            'failed to transfer from https://nexuslite.gcnt.net/repos/other/ during a previous attempt. This failure was '
+            'cached; from/to devmart-other (https://nexuslite.gcnt.net/repos/other/): status code: 500',
+            'Could not transfer metadata a:b/maven-metadata.xml from/to maven-default-http-blocker (http://0.0.0.0/): blocked',
+            'Could not transfer artifact a:b:pom:1 from/to maven.yugabyte.repo (s3://repository.yugabyte.com/maven): x']
+        for line in central:
+            self.assertEqual([line], rm.central_lines([line]), line)
+        for line in other:
+            self.assertEqual([], rm.central_lines([line]), line)
+        self.assertEqual([central[1], central[0]], rm.central_lines([other[0], central[1], other[2], central[0]]))
 
 
 class LayoutTest(unittest.TestCase):

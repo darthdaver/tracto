@@ -34,7 +34,9 @@ What it does:
 The result of the resolution is cached by the hash of the POM files of the repository (`--refresh` resolves again).
 A resolution that may be incomplete for a reason that passes is never cached: the report has `networkErrors` (the first
 20 lines of maven.log that show a network failure, see network_lines) or `mavenTimeouts` (the Maven calls that hit
-MAVEN_CALL_SECONDS) not empty/zero. A cached resolution reports `networkErrors` [] and `mavenTimeouts` 0.
+MAVEN_CALL_SECONDS) not empty/zero. A cached resolution reports `networkErrors` [] and `mavenTimeouts` 0. `centralNetworkErrors` are the
+first 20 Central lines (see central_lines) among all the network lines of the log: the network lines that name only a
+repository the project declares do not fail a complete resolution of the runner (tools/gen/generate.py).
 The cache: `--cache`, else $TRACTO_DEPS_CACHE, else ~/.cache/tracto-deps. Maven: `mvn` on the PATH, with JAVA_HOME.
 The module: `--tracto-jar`, else $TRACTO_JAR, else target/tracto-jar-with-dependencies.jar of the module.
 """
@@ -227,6 +229,25 @@ def network_lines(text):
         low = line.lower()
         if any(p in low for p in NETWORK_PATTERNS) or NETWORK_STATUS.search(low):
             found.append(line.strip())
+    return found
+
+
+CENTRAL_IDS = ('central', 'google-central')
+CENTRAL_HOSTS = ('repo.maven.apache.org', 'repo1.maven.org', 'storage-download.googleapis.com')
+REPOSITORY_OF_LINE = re.compile(r'from/to (\S+) \(')
+
+
+def central_lines(lines):
+    """Those of the network lines (see network_lines) that are Central lines, in order: they name the repository id
+    `central` or `google-central`, or a host of Maven Central or of Google's copy of it, or no repository at all (no
+    `from/to <id> (` and no URL: `Connection reset`, `UnknownHostException`), so they may stand for a jar that failed for
+    a reason that passes. The others name a repository the project declares (it may be down for good)."""
+    found = []
+    for line in lines:
+        repository = REPOSITORY_OF_LINE.search(line)
+        if (repository and repository.group(1) in CENTRAL_IDS) or any(h in line for h in CENTRAL_HOSTS) or \
+                not (repository or re.search(r'https?://', line)):
+            found.append(line)
     return found
 
 
@@ -545,7 +566,7 @@ def run(repo, cache, copy=False, refresh=False, tracto_jar=DEFAULT_TRACTO_JAR):
     start = time.time()
     report = {'version': REPORT_VERSION, 'repo': repo, 'status': 'failed', 'artifacts': [], 'failed': [],
               'unresolvable': [], 'error': None, 'networkErrors': [],
-              'mavenTimeouts': 0}
+              'centralNetworkErrors': [], 'mavenTimeouts': 0}
     libs = os.path.join(repo, LIBS)
     if os.path.lexists(libs):
         shutil.rmtree(libs)
@@ -568,7 +589,9 @@ def run(repo, cache, copy=False, refresh=False, tracto_jar=DEFAULT_TRACTO_JAR):
         try:
             with open(log_path, encoding='utf-8', errors='replace') as f:
                 text = f.read()
-            report['networkErrors'] = network_lines(text)[:20]
+            lines = network_lines(text)
+            report['networkErrors'] = lines[:20]
+            report['centralNetworkErrors'] = central_lines(lines)[:20]
             report['mavenTimeouts'] = sum(1 for line in text.splitlines() if line.startswith(TIMEOUT_LINE))
         except OSError:
             pass
