@@ -136,6 +136,19 @@ class RepositoryTest(TempDirTest):
         self.write('repo/module/src/test/java/com/acme/DTest.java', 'import static org.junit.jupiter.api.Assertions.*;')
         self.assertTrue(g.has_junit_tests(os.path.join(self.dir, 'repo')))
 
+    def test_clone_fetches_without_maintenance(self):
+        commands = []
+
+        def run(command, *args, **kwargs):
+            commands.append(command)
+            return {'exit': 0, 'timeout': False}
+
+        with mock.patch.object(g, 'run_process', run), mock.patch.object(g.subprocess, 'run'):
+            g.clone('a/b', '0' * 40, os.path.join(self.dir, 'clone'), os.path.join(self.dir, 'log.txt'))
+        fetch = [c for c in commands if 'fetch' in c]
+        self.assertEqual(1, len(fetch))
+        self.assertEqual(['git', '-c', 'maintenance.auto=false', 'fetch'], fetch[0][:4])
+
     def test_admission(self):
         limit, reservation = 100 * g.GIB, 14 * g.GIB
         self.assertTrue(g.can_admit(6, reservation, limit, 10 * g.GIB))   # 7 x 14 = 98

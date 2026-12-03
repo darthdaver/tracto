@@ -442,6 +442,23 @@ class MineTest(unittest.TestCase):
         self.assertEqual((1, 5, 0, 0, 0), (deepened('history'), deepened('merged'), deepened('after'),
                                            deepened('imported'), deepened('early')))
 
+    def test_fetch_without_maintenance(self):
+        # git's background `maintenance run --auto --detach` (a repack) rewrote the shallow file while the next
+        # --deepen fetch ran: every git command of the fetch carries -c maintenance.auto=false right after `git`
+        fixture, commit = self.fixtures['history'], self.fixtures['history'].commits['move']
+        dest, log, commands = os.path.join(self.root, 'quiet'), os.path.join(self.root, 'quiet.log'), []
+        original = wg.generate.run_process
+
+        def record(command, *args, **kwargs):
+            commands.append(command)
+            return original(command, *args, **kwargs)
+
+        with mock.patch.object(wg.generate, 'run_process', side_effect=record):
+            self.assertTrue(fetch('x/y', commit, dest, log, url=fixture.url))
+        self.assertTrue(any('--deepen=1' in c for c in commands))
+        for command in commands:
+            self.assertEqual(['git', '-c', 'maintenance.auto=false'], command[:3], command)
+
     def test_unknown_commit_is_not_fetched(self):
         # both fetches fail: a network failure or a commit the server does not have; three attempts, a new folder each
         dest, log, pauses = os.path.join(self.root, 'unknown'), os.path.join(self.root, 'unknown.log'), []
@@ -449,7 +466,7 @@ class MineTest(unittest.TestCase):
         self.assertEqual([30, 120], pauses)
         with open(log) as f:
             lines = f.read().splitlines()
-        self.assertEqual(3, lines.count('$ git init -q'))
+        self.assertEqual(3, lines.count('$ git -c maintenance.auto=false init -q'))
         self.assertEqual(3, sum('the --shallow-since fetch and the --depth=1 fetch of %s failed' % ('0' * 40) in line
                                 for line in lines))
         self.assertEqual('not fetched: a git command on the network failed in each of the 3 attempts', lines[-1])
@@ -468,7 +485,7 @@ class MineTest(unittest.TestCase):
         self.assertFalse(os.path.exists(marker))
         with open(log) as f:
             text = f.read()
-        self.assertEqual(2, text.splitlines().count('$ git init -q'))
+        self.assertEqual(2, text.splitlines().count('$ git -c maintenance.auto=false init -q'))
         self.assertIn('attempt 1 failed: git fetch --no-tags --deepen=1 origin %s timed out' % commit, text)
         self.assertIn('Connection reset by peer', text)  # the output of every attempt kept
         self.assertEqual(self.mined['history'], wg.mine(dest, commit))

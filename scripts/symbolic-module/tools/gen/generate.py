@@ -538,7 +538,7 @@ def clone(repo, commit, path, log_path, job=None):
     url = f'https://github.com/{repo}.git'
     os.makedirs(path)
     for command in (['git', 'init', '-q'], ['git', 'remote', 'add', 'origin', url],
-                    ['git', 'fetch', '-q', '--depth', '1', '--no-tags', 'origin', commit],
+                    ['git', '-c', 'maintenance.auto=false', 'fetch', '-q', '--depth', '1', '--no-tags', 'origin', commit],
                     ['git', 'checkout', '-q', '--detach', 'FETCH_HEAD']):
         result = run_process(command, log_path, path, CLONE_SECONDS, job, env)
         if result['exit'] != 0 or result['timeout']:

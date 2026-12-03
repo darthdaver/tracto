@@ -182,17 +182,22 @@ def fetch(name, commit, path, log_path, url=None):
     return False
 
 
+GIT = ['git', '-c', 'maintenance.auto=false']
+
+
 def _fetch(url, commit, path, log_path):
-    """One attempt of `fetch`; raises _NetworkFailure."""
+    """One attempt of `fetch`; raises _NetworkFailure. Every git command runs with maintenance.auto=false: after a
+    fetch git 2.54 starts a detached `git maintenance run --auto` (a repack) that rewrote the shallow file while the
+    next --deepen fetch ran ("shallow file has changed since we read it")."""
     env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
     os.makedirs(path)
 
     def run(*args):
-        result = generate.run_process(['git', *args], log_path, path, FETCH_SECONDS, env=env)
+        result = generate.run_process(GIT + list(args), log_path, path, FETCH_SECONDS, env=env)
         return result['exit'] == 0 and not result['timeout']
 
     def network(*args):
-        result = generate.run_process(['git', *args], log_path, path, FETCH_SECONDS, env=env)
+        result = generate.run_process(GIT + list(args), log_path, path, FETCH_SECONDS, env=env)
         if result['timeout']:
             raise _NetworkFailure('git %s timed out after %d s' % (' '.join(args), FETCH_SECONDS))
         if result['exit'] != 0:
