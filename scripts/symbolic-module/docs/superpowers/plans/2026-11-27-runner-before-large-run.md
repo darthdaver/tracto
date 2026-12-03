@@ -427,3 +427,92 @@ still never cached. `walk_build` is unchanged (the walk keeps its rule).
   tools/gen/test_generate.py tools/gen/test_walk_build.py tools/gen/test_walk.py`).
 - [ ] **Step 5: Commit**, message `[SYMBOLIC MODULE] Runner: unreachable repositories a project declares do not fail a
   complete resolution; Central lines and incomplete resolutions still do`.
+
+## Addendum (2026-12-03, evening): test selectors too long for the command line; re-evaluation with the stored mining
+
+Found when the retry of 2026-12-03 ended: labsai/eddi (3267717, large #108) was refused with `fewer than 10 oracles in
+new tests that pass (0)`, but its test run lasted 0.5 s: `mvn: line 195: …/bin/java: Argument list too long`. The
+walk passes the new test methods as `-Dtest=Class#m1+m2,…` (`walk_build._test_selector`); `mvn` passes its arguments
+twice (argv and the exported `MAVEN_CMD_LINE_ARGS`, bin/mvn:192-195), against `ARG_MAX` 1,048,576 bytes on macOS. In
+every walk log, exactly 2 projects: labsai/eddi (24,006 targets, selector 986,986 bytes) and equinor/neqsim (4130444,
+large #44, 11,891 targets, 609,789 bytes; refused on 2026-12-02 the same way). Both Jupiter. The largest selector
+that ran is 390,656 bytes (atmosphere/atmosphere). The runner (generate.py) passes no test selector: not affected.
+
+Checked on Maven 3.9.4 (scratchpad `mvnconfig-test`, `longsel`): `.mvn/maven.config` is read one argument per line,
+spaces kept (`help:evaluate -Dexpression=test` prints the line as written); a 1,188,015-byte `-Dtest=` line there,
+with Surefire 3.2.5 and JUnit Jupiter 5.10.2, runs exactly the two selected methods of the class (a third, failing,
+is not run); the same selector on the command line fails with `argument list too long`. No parent folder of the walk's
+clones has a `.mvn` folder.
+
+Decided by the author on 2026-12-03 ("I follow your recommendation"): fix, then evaluate the two again with their
+stored mining (deterministic; neqsim's mining took 47,876 s, eddi's 10,154 s), not mined again.
+
+Global constraints of Tasks 13–14:
+- A selector up to `SELECTOR_IN_CONFIG = 400_000` bytes (UTF-8) stays on the command line exactly as today: the
+  commands of every project evaluated so far are unchanged.
+- Nothing else changes: same flags, same reports, same evaluation record fields (no new field in evaluations.jsonl).
+- `walk.py run --retest` never mines; a retested record equals a full evaluation's apart from `passed`, the build and
+  test measures and `seconds`.
+
+### Task 13: A test selector too long for the command line goes through `.mvn/maven.config`
+
+**Files:**
+- Modify: `tools/gen/walk_build.py` (`SELECTOR_IN_CONFIG = 400_000` with a comment: the cause above in two sentences;
+  `build_and_test`: when the selector is longer, the test command has no `-Dtest=` argument and the line
+  `-Dtest=<selector>` is written into `<repo>/.mvn/maven.config` for that run only: an existing file is kept and the
+  line appended, after a `\n` when the file does not end with one; after the run, in a `finally`, the file is restored
+  byte for byte, or removed together with `.mvn` when the walk created them; before the command the log gets the line
+  `# .mvn/maven.config: -Dtest=<selector>`; docstring)
+- Test: `tools/gen/test_walk_build.py`
+
+- [ ] **Step 1: Write the failing tests** — `test_long_selector_in_maven_config` (`SELECTOR_IN_CONFIG` patched to 10;
+  a fake `run_process` records the test command and reads `<repo>/.mvn/maven.config` while it runs: no argument starts
+  with `-Dtest=`, the file is exactly `-Dtest=c.BarTest$Inner#d,c.FooTest#a+b\n`, the other arguments are those of
+  `test_commands` in the same order; afterwards `<repo>/.mvn` does not exist; the log has the `# .mvn/maven.config:`
+  line); `test_long_selector_keeps_existing_config` (an existing `.mvn/maven.config` `-T 1C` without a final newline:
+  during the run `-T 1C\n-Dtest=…\n`, afterwards `-T 1C` byte for byte, also when the fake `run_process` raises for the
+  test command); `test_commands` unchanged and passing; `test_maven_reads_selector_from_config` (real Maven, skipped
+  unless `TRACTO_MAVEN_IT=1` and mvn and JDK 21 exist, like `test_maven_settings.py`): a scratch project with one
+  Jupiter class of three methods (`one`, `two` pass, `notSelected` fails), Surefire 3.2.5, JUnit Jupiter 5.10.2,
+  `build_and_test` with targets `one`, `two` and 12,000 more of absent classes (a selector over 1,000,000 bytes):
+  results `one` and `two` passed, `notSelected` absent from the reports.
+- [ ] **Step 2–4:** fail, implement, pass (`../../.venv/bin/python -m unittest tools/gen/test_walk_build.py
+  tools/gen/test_walk.py`, and once with `TRACTO_MAVEN_IT=1`).
+- [ ] **Step 5: Commit**, message `[SYMBOLIC MODULE] Walk: a test selector too long for the command line goes through
+  .mvn/maven.config (Argument list too long refused eddi and neqsim)`.
+
+### Task 14: `walk.py run --retest IDS`: evaluated again with the stored mining
+
+**Files:**
+- Modify: `tools/gen/walk.py` (option `--retest IDS`, comma-separated ids; `run(..., retest=())`; `_retry(path,
+  prefixes, ids=())` removes the records whose reason starts with a prefix **or** whose id is in `ids`, one backup
+  for both; before anything is removed, every id of `--retest` must have a record whose `new_oracles` is not None
+  (mined and counted), else `ValueError` naming the ids and nothing changes; `stored_mining(record) ->
+  walk_git.Mined` rebuilds `Mined` from a record (`Target` fields from each target without `passed`; the tuple
+  fields as tuples); `evaluate(repo, work, logs, mined=None)` and `_evaluate(..., mined=None)`: with `mined`, the same
+  fetch at the pinned commit and `multiModule`, `walk_git.mine` not called, the rest unchanged; runs.json gets
+  `retest` (the ids sorted by number; `[]` without the option); one log line `walk: --retest: <n> evaluations
+  evaluated again with their stored mining (<ids>)`; module documentation: the option, and that `seconds` is then the
+  time of the fetch, build and test run only)
+- Test: `tools/gen/test_walk.py`
+
+**Interfaces:**
+- Consumes: `walk_git.Mined`, `walk_git.Target`, `walk_build.build_and_test` (Task 13).
+- Produces: `walk.stored_mining(record) -> walk_git.Mined`; `walk.run(..., retest=())`; CLI `--retest`.
+
+- [ ] **Step 1: Write the failing tests** — `test_retest` (FakeProjects: a first walk where the builds of two
+  projects report no passing target (a new failure kind `nopass`); `--retest` of those two with a FakeProjects whose
+  `mine` fails the test when called for them: `fetched` has their commits, the other lines of evaluations.jsonl
+  unchanged and first, the backup equals the file before, runs.json `retest` sorted by number and `retried` the two;
+  each retested record equals the record of a clean walk of the same projects apart from `seconds`; split and targets
+  CSV equal to the clean walk's); `test_retest_refuses_unmined` (a `clone` refusal or an unknown id: `ValueError`, the
+  evaluations file byte for byte as before, no backup); `test_stored_mining_round_trip` (`stored_mining` of a record
+  made by `evaluate` gives a `Mined` equal to the one `mine` returned); `test_retest_option` (`--retest
+  3267717,,4130444 ` → `retest=['3267717', '4130444']`; without it `[]`).
+- [ ] **Step 2–4:** fail, implement, pass (`../../.venv/bin/python -m unittest tools/gen/test_walk.py
+  tools/gen/test_walk_build.py tools/gen/test_walk_git.py`).
+- [ ] **Step 5: Commit**, message `[SYMBOLIC MODULE] Walk: run --retest evaluates projects again with their stored
+  mining`.
+
+After both: `walk.py run --dir tmp/gen/issta2027/walk -j 2 --limit 2 --retest 4130444,3267717` (the walk's start
+empties `walk/work`; rdf4j, #241, is the only other candidate not evaluated and must not start).
