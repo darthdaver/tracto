@@ -283,3 +283,96 @@ Global constraints of Tasks 8–9:
 - [ ] **Step 2–4:** fail, implement, pass (`python3 -m unittest tools/gen/test_verify_m2.py`).
 - [ ] **Step 5: Commit**, message `[SYMBOLIC MODULE] verify_m2 check: every file the copy of Maven Central gave,
   against Central's checksum`.
+
+---
+
+## Addendum (2026-12-03): the copy first, Central for what it lacks; git without background maintenance
+
+Decided by the author on 2026-12-03: Maven asks the copy first and Maven Central only for the files the copy does not
+give ("use the Google copy as first option, and when an error occurs rely on the Maven Central repository to download
+the files that failed"). Verified on Maven 3.9.4 with two local fake repositories (scratchpad harness
+`copy-first-test/fake_repo.py`, nothing sent outside):
+- Order: the copy (settings profile repository `google-central`), then the project's own repositories, then `central`.
+  A file the copy answers 404 **or 429** for is asked from Central; one request per file, Maven does not retry.
+- With a working copy, Central receives only the files the copy lacks and the `maven-metadata.xml` lists (Maven asks
+  every repository for those: version ranges, snapshots, plugins without a version).
+- Files already in `~/.m2` recorded from `central` are reused, not downloaded again.
+- Copy 429 + Central 404: the error is `Could not transfer artifact … from/to google-central (…): status code: 429`;
+  copy 404 + Central 429: `Could not transfer artifact … from/to central (…): status code: 429` — both network
+  failures under the rule. Copy 404 + Central 404: `Could not find artifact g:a:jar:v in google-central (<copy url>)` —
+  a real absence (Central was asked too), so the clause of the rule that made a not-found on the copy a network
+  failure goes.
+
+The walk's 8 `clone` refusals: 4 failed in the DNS outage (`Could not resolve host: github.com`), 4 with
+`fatal: shallow file has changed since we read it` (erupts/erupt, labsai/eddi, inception-project/inception,
+arcadedata/arcadedb). Root cause, reproduced on erupts/erupt with `walk_git._fetch`: after each fetch, git 2.54 starts
+`git maintenance run --auto --detach` (`git repack -d -l --cruft --write-midx`) in the background; it rewrites the
+shallow file while the walk's next `--deepen` fetch runs (2 failures in 2 runs, at different deepenings). With
+`maintenance.auto=false`: 3 successes in 3 runs, the same history (3,215 commits). The fetches that succeeded in the
+walk are not affected: the walk checks HEAD and that no shallow commit is after T.
+
+Global constraints of Tasks 10–11:
+- Network failure (case ignored): a line with one of `Could not transfer artifact`, `Could not transfer metadata`,
+  `Too Many Requests`, `status code: 429|502|503|504`, `Connection reset`, `Connect timed out`, `Read timed out`,
+  `UnknownHostException`. Nothing else (no clause on `storage-download.googleapis.com` any more).
+- Same settings rule as before: `-s <tools/maven-settings.xml>` on every Maven call; `$TRACTO_MAVEN_SETTINGS` replaces
+  the path, empty means no `-s` (Maven Central only).
+- Every git command of the tools that writes into a repository (`fetch`) runs with `-c maintenance.auto=false`.
+- Nothing else changes: same flags, same outputs.
+
+### Task 10: The copy first, Central for the files it lacks
+
+**Files:**
+- Modify: `tools/maven-settings.xml` — no `<mirrors>`; one profile `copy-first`, active through `<activeProfiles>`,
+  with a `<repository>` and a `<pluginRepository>` id `google-central`, URL
+  `https://maven-central-eu.storage-download.googleapis.com/maven2/`, releases enabled, snapshots disabled. Header
+  comment: why (the 429 of 2026-11-30), the order (copy, the project's repositories, Central), what Central still
+  receives, `$TRACTO_MAVEN_SETTINGS`, `verify_m2.py`.
+- Modify: `tools/deps/resolve_maven.py` (`network_lines` without the copy-not-found clause; docstrings),
+  `tools/gen/walk_build.py` (drop `MIRROR_NOT_FOUND` or any copy-not-found leftover if unused), docstrings of
+  `tools/gen/walk.py` and `tools/gen/generate.py` that say "through its copy".
+- Modify: `docs/issta2027-dataset-numbers.md` (the paragraph "Libraries from a copy of Maven Central": the copy first,
+  Central for what it lacks, from 2026-12-03; before that the copy alone).
+- Test: `tools/deps/test_resolve_maven.py`, `tools/gen/test_walk_build.py`; new `tools/gen/test_maven_settings.py`.
+
+**Interfaces:**
+- Consumes: `resolve_maven.network_lines(text) -> list[str]`, `settings_args()`, `settings_record()` (Task 8).
+- Produces: the same functions; `network_lines` follows the rule above.
+
+- [ ] **Step 1: Write the failing tests** — in test_resolve_maven / test_walk_build: `Could not find artifact
+  com.example:absent:jar:9.9 in google-central (https://maven-central-eu.storage-download.googleapis.com/maven2/)` is
+  not a network line; `Could not transfer artifact g:a:pom:1 from/to central (https://repo.maven.apache.org/maven2):
+  status code: 429, reason phrase: Too Many Requests (429)` and the same `from/to google-central` are. In
+  test_maven_settings: `test_settings_copy_first` (parse the XML: no mirror; the active profile lists `google-central`
+  with the EU URL as first repository and plugin repository, snapshots disabled); `test_maven_copy_first` (real Maven
+  against two local fake repositories on 127.0.0.1, skipped when `mvn` or a JDK 21 is missing or the environment
+  variable `TRACTO_MAVEN_IT` is not `1`): copy 404 → the file comes from Central; copy 429 → from Central; healthy
+  copy → Central gets only `maven-metadata.xml` requests for a version-range dependency; both 404 → Maven fails and
+  `network_lines` of its output is empty; copy 404 + Central 429 → `network_lines` non-empty. The test points the
+  settings' URLs at the fake servers (a copy of the settings file with the URL replaced, and a mirror of `central`
+  to the second server), a scratch `-Dmaven.repo.local`, files served from a temporary folder it fills.
+- [ ] **Step 2: Run to verify they fail.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `python3 -m unittest tools/deps/test_resolve_maven.py tools/gen/test_walk_build.py
+  tools/gen/test_generate.py tools/gen/test_walk.py tools/gen/test_verify_m2.py tools/gen/test_maven_settings.py`,
+  and once `TRACTO_MAVEN_IT=1 python3 -m unittest tools/gen/test_maven_settings.py` — Expected: OK.
+- [ ] **Step 5: Commit**, message `[SYMBOLIC MODULE] Maven: the copy of Central first, Central for the files it lacks;
+  a not-found on the copy is no longer a network failure`.
+
+### Task 11: git fetches without background maintenance
+
+**Files:**
+- Modify: `tools/gen/walk_git.py` (`_fetch`: every git command it runs gets `-c maintenance.auto=false` right after
+  `git`; docstring: the cause above, in two sentences), `tools/gen/generate.py` (the clone's `git fetch --depth 1`)
+- Test: `tools/gen/test_walk_git.py`, `tools/gen/test_generate.py`
+
+- [ ] **Step 1: Write the failing tests** — `test_fetch_without_maintenance` (a fake `generate.run_process` records the
+  commands of `_fetch`: every `git` command has `-c maintenance.auto=false` right after `git`); the same for the
+  clone's fetch in test_generate.
+- [ ] **Step 2–4:** fail, implement, pass (`python3 -m unittest tools/gen/test_walk_git.py tools/gen/test_generate.py
+  tools/gen/test_walk.py`).
+- [ ] **Step 5: Commit**, message `[SYMBOLIC MODULE] git fetches without background maintenance (it rewrote the
+  shallow file during the walk's deepening)`.
+
+After both: the walk retries the 24 `clone` and `does not build with any JDK (network)` refusals with
+`--limit` equal to their exact number (rdf4j, #241 of the large group, comes after them and must not start).
