@@ -1,7 +1,7 @@
 """Tests of tools/maven-settings.xml: the copy of Maven Central first, Central for the files the copy lacks.
 
-`test_maven_copy_first` runs the real Maven against fake repositories on 127.0.0.1 (nothing leaves the machine); it needs
-`mvn`, a JDK 21 and TRACTO_MAVEN_IT=1.
+`test_maven_copy_first` and `test_classifier_network_failures` run the real Maven against fake repositories on 127.0.0.1
+(nothing leaves the machine); they need `mvn`, a JDK 21 and TRACTO_MAVEN_IT=1.
 """
 import http.server
 import os
@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -47,7 +48,8 @@ class SettingsTest(unittest.TestCase):
 
 
 class FakeRepository:
-    """A Maven repository on 127.0.0.1 (free port): mode 404 or 429 refuses everything, `serve` serves a folder."""
+    """A Maven repository on 127.0.0.1 (free port): mode `serve` serves a folder, an HTTP status (404, 429, 503)
+    refuses everything with it."""
 
     def __init__(self, mode, root=None):
         self.requests = []  # (method, status, path)
@@ -63,7 +65,7 @@ class FakeRepository:
             def answer(self, body):
                 path = self.path.split('?')[0].lstrip('/')
                 data = b''
-                if mode in ('404', '429'):
+                if mode != 'serve':
                     code = int(mode)
                 else:
                     file = os.path.join(root, path)
@@ -121,7 +123,8 @@ class MavenCopyFirstTest(unittest.TestCase):
         self.addCleanup(self.plugins.close)
         self.pom = os.path.join(self.work, 'pom.xml')
 
-    def run_maven(self, copy_mode, central_mode, version):
+    def repositories(self, copy_mode, central_mode):
+        """The fake copy and Central, and the settings file that points to them (the plugins served offline)."""
         copy = FakeRepository(copy_mode, self.files)
         central = FakeRepository(central_mode, self.files)
         self.addCleanup(copy.close)
@@ -137,6 +140,10 @@ class MavenCopyFirstTest(unittest.TestCase):
         settings = os.path.join(self.work, 'settings.xml')
         with open(settings, 'w') as out:
             out.write(text)
+        return copy, central, settings
+
+    def run_maven(self, copy_mode, central_mode, version):
+        copy, central, settings = self.repositories(copy_mode, central_mode)
         with open(self.pom, 'w') as out:
             out.write('<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>t</artifactId>'
                       '<version>1</version><packaging>pom</packaging><dependencies><dependency>'
@@ -170,6 +177,64 @@ class MavenCopyFirstTest(unittest.TestCase):
         done, copy, central = self.run_maven('404', '429', '1.0')
         self.assertNotEqual(0, done.returncode)
         self.assertTrue(rm.network_lines(done.stdout), done.stdout)
+
+    def resolve_classifier(self, copy_mode, central_mode, classifier, declared_mode=None):
+        """The resolver's own calls (rm.copy_dependencies) on a project that depends on com.example:lib:1.0: the
+        binaries, then the jars of `classifier`, which no fake repository has. `declared_mode`: the project declares a
+        third fake repository. Returns the log of the classifier call and the jars it copied."""
+        copy, central, settings = self.repositories(copy_mode, central_mode)
+        repositories = ''
+        if declared_mode:
+            declared = FakeRepository(declared_mode, self.files)
+            self.addCleanup(declared.close)
+            repositories = f'<repositories><repository><id>declared-repo</id><url>{declared.url}</url></repository>' \
+                           '</repositories>'
+        project = tempfile.mkdtemp(dir=self.work)
+        with open(os.path.join(project, 'pom.xml'), 'w') as out:
+            out.write('<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>t</artifactId>'
+                      f'<version>1</version><packaging>pom</packaging>{repositories}<dependencies><dependency>'
+                      '<groupId>com.example</groupId><artifactId>lib</artifactId><version>1.0</version>'
+                      '</dependency></dependencies></project>')
+        env = {'TRACTO_MAVEN_SETTINGS': settings, 'JAVA_HOME': JDK21,
+               'MAVEN_OPTS': '-Dmaven.repo.local=' + os.path.join(project, 'local')}
+        binaries_log, log = os.path.join(project, 'binaries.log'), os.path.join(project, 'maven.log')
+        with mock.patch.dict(os.environ, env):
+            status = rm.copy_dependencies(project, os.path.join(project, 'binaries'), binaries_log)
+            with open(binaries_log) as f:
+                self.assertEqual(0, status, f.read())
+            rm.copy_dependencies(project, os.path.join(project, 'out'), log, classifier=classifier, fail_at_end=True)
+        with open(log) as f:
+            text = f.read()
+        copied = [name for _, _, names in os.walk(os.path.join(project, 'out')) for name in names]
+        return text, copied
+
+    def test_classifier_network_failures(self):
+        # the dependency plugin logs a sources or javadoc jar it could not resolve only at debug: the copy does not
+        # have it and Central refuses (429), or the copy refuses: a network failure, a Central line
+        for copy_mode, central_mode, classifier, repository in (('serve', '429', 'sources', 'central'),
+                                                                 ('serve', '429', 'javadoc', 'central'),
+                                                                 ('429', 'serve', 'sources', 'google-central')):
+            log, copied = self.resolve_classifier(copy_mode, central_mode, classifier)
+            case = f'copy {copy_mode}, Central {central_mode}, {classifier}\n{log}'
+            self.assertEqual([], copied, case)
+            self.assertIn(f'error resolving: com.example:lib:jar:{classifier}:1.0', log, case)
+            lines = rm.network_lines(log)
+            self.assertTrue(lines, case)
+            self.assertTrue(rm.central_lines(lines), case)
+            self.assertTrue(all(f'from/to {repository} (' in line for line in lines), case)
+            # the stack trace cut to its exception
+            details = [line for line in log.splitlines() if line.lstrip().startswith(('at ', 'Caused by:'))]
+            self.assertEqual([], details, case)
+        # neither has it: a real absence, logged, no network line
+        log, copied = self.resolve_classifier('serve', 'serve', 'sources')
+        self.assertEqual([], copied, log)
+        self.assertIn('Could not find artifact com.example:lib:jar:sources:1.0', log)
+        self.assertEqual([], rm.network_lines(log), log)
+        # a repository the project declares refuses (503): a network line that names it, not a Central line
+        log, copied = self.resolve_classifier('serve', 'serve', 'sources', declared_mode='503')
+        lines = rm.network_lines(log)
+        self.assertTrue(lines, log)
+        self.assertEqual([], rm.central_lines(lines), log)
 
 
 if __name__ == '__main__':

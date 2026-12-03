@@ -6,6 +6,8 @@ Usage:
 
 Every Maven call passes `-s tools/maven-settings.xml` (the copy of Maven Central first, Central for the files it lacks; $TRACTO_MAVEN_SETTINGS
 replaces the path, empty: no `-s`, Maven Central itself) and `-U` (an artifact marked missing in ~/.m2 is asked again).
+The calls of the sources and javadoc jars log each jar the dependency plugin could not resolve, with the error
+(DEPENDENCY_PLUGIN_DEBUG; its stack trace cut to the exception): a sources jar refused by Central is a network failure.
 
 What it does:
   1. The effective POM of every module of the repository (`help:effective-pom` at its root): it needs no dependency
@@ -253,31 +255,57 @@ def central_lines(lines):
 
 TIMEOUT_LINE = 'TIMEOUT: Maven stopped after '  # written to maven.log by a Maven call that hit MAVEN_CALL_SECONDS
 
+# The dependency plugin (3.8.1, AbstractDependencyFilterMojo.resolve) logs a jar of a classifier (sources, javadoc) it
+# could not resolve at debug only, network failure or not: without this option a sources jar refused by Central (the
+# copy 404, Central 429) left no line in maven.log, and the artifact got stubs in a resolution cached as complete.
+DEPENDENCY_PLUGIN_DEBUG = '-Dorg.slf4j.simpleLogger.log.org.apache.maven.plugins.dependency=debug'
+# Maven prints a stack trace (~11 KB) with each such jar. Its first line is kept: the exception, whose message names
+# the repository and ends with the message of the cause. The frames and the `Caused by:` lines are left out: they
+# repeat that message, and a bare cause (`Caused by: java.net.SocketException: Connection reset`) would count as a
+# Central line even when only a repository the project declares failed.
+TRACE_DETAIL = re.compile(rb'\s+at \S|\s+\.\.\. \d+ more\s*$|\s*Caused by: ')
 
-def maven(arguments, cwd, log_path):
+
+def maven(arguments, cwd, log_path, traces=True):
+    """Runs Maven with its output appended to the log; `traces` False: its stack traces cut (TRACE_DETAIL)."""
     command = ['mvn', '-B', '-ntp', *settings_args(), '-U', *MAVEN_NETWORK_OPTIONS, *arguments]
     with open(log_path, 'a') as log:
         log.write('$ ' + ' '.join(command) + '\n')
         log.flush()
+        start = os.fstat(log.fileno()).st_size
         try:
             status = subprocess.run(command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                     timeout=MAVEN_CALL_SECONDS).returncode
         except subprocess.TimeoutExpired:
-            log.write(f'{TIMEOUT_LINE}{MAVEN_CALL_SECONDS} s\n')
+            # On a line of its own: the last line of Maven may not end with a newline
+            log.write(f'\n{TIMEOUT_LINE}{MAVEN_CALL_SECONDS} s\n')
             status = 124
+    if not traces:
+        cut_traces(log_path, start)
     return status
+
+
+def cut_traces(log_path, start):
+    """Leaves out of the log, from the byte `start` on, the lines of stack traces that TRACE_DETAIL matches."""
+    with open(log_path, 'r+b') as log:
+        log.seek(start)
+        kept = [line for line in log if not TRACE_DETAIL.match(line)]
+        log.seek(start)
+        log.truncate()
+        log.writelines(kept)
 
 
 def copy_dependencies(pom_dir, output, log_path, classifier=None, include_artifacts=None, fail_at_end=False):
     arguments = [f'{DEPENDENCY_PLUGIN}:copy-dependencies', '-DincludeScope=test', '-Dmdep.useRepositoryLayout=true',
                  '-Dmdep.copyPom=false', f'-DoutputDirectory={output}']
     if classifier:
-        arguments.append(f'-Dclassifier={classifier}')
+        # A jar of the classifier not resolved: its error in maven.log, for network_lines
+        arguments += [f'-Dclassifier={classifier}', DEPENDENCY_PLUGIN_DEBUG]
     if include_artifacts is not None:
         arguments.append('-DincludeArtifactIds=' + ','.join(sorted(include_artifacts)))
     if fail_at_end:
         arguments.append('-fae')
-    return maven(arguments, pom_dir, log_path)
+    return maven(arguments, pom_dir, log_path, traces=not classifier)
 
 
 def artifacts_in_layout(root):

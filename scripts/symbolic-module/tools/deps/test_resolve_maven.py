@@ -217,6 +217,18 @@ class NetworkResolutionTest(unittest.TestCase):
         self.assertEqual([], report['networkErrors'])
         self.assertEqual([], self.resolutions())
 
+    def test_a_limit_hit_after_a_line_without_newline_is_counted(self):
+        def maven_output(command, stdout, **kwargs):
+            os.write(stdout.fileno(), b'[INFO] Downloading from central: https://repo.maven.apache.org/maven2/a.pom')
+            raise rm.subprocess.TimeoutExpired('mvn', 1)
+
+        def call(log_path):
+            with mock.patch.object(rm.subprocess, 'run', side_effect=maven_output):
+                self.assertEqual(124, rm.maven(['validate'], self.repo, log_path))
+        report = self.resolve(['$ mvn x'], call)
+        self.assertEqual(1, report['mavenTimeouts'])
+        self.assertEqual([], self.resolutions())
+
     def test_clean_resolution_cached(self):
         report = self.resolve(['$ mvn x', '[INFO] BUILD SUCCESS'])
         self.assertEqual(([], 0), (report['networkErrors'], report['mavenTimeouts']))
@@ -224,6 +236,83 @@ class NetworkResolutionTest(unittest.TestCase):
         again = rm.run(self.repo, self.cache)  # from the cache: no Maven run, no network line
         self.assertTrue(again['cached'])
         self.assertEqual(([], 0), (again['networkErrors'], again['mavenTimeouts']))
+
+
+class ClassifierCallsTest(unittest.TestCase):
+    """The calls of the sources and javadoc jars log the jars the dependency plugin could not resolve (at debug), their
+    stack traces cut to the line of the exception."""
+    TRACE = [
+        '[DEBUG] error resolving: com.example:lib:jar:sources:1.0',
+        'org.eclipse.aether.resolution.ArtifactResolutionException: The following artifacts could not be resolved: '
+        'com.example:lib:jar:sources:1.0 (absent): Could not transfer artifact com.example:lib:jar:sources:1.0 from/to '
+        'declared-repo (http://127.0.0.1:1/): Connection reset',
+        '    at org.eclipse.aether.internal.impl.DefaultArtifactResolver.resolve (DefaultArtifactResolver.java:472)',
+        '\tat org.apache.maven.cli.MavenCli.main(MavenCli.java:206)',
+        'Caused by: org.eclipse.aether.transfer.ArtifactTransferException: Could not transfer artifact '
+        'com.example:lib:jar:sources:1.0 from/to declared-repo (http://127.0.0.1:1/): Connection reset',
+        '    at org.eclipse.aether.connector.basic.ArtifactTransportListener.transferFailed (Listener.java:44)',
+        '    ... 12 more',
+        'Caused by: java.net.SocketException: Connection reset',
+        '\t... 3 more',
+        '[INFO] BUILD SUCCESS',
+    ]
+
+    EARLIER = 'earlier call\n    at x.Y.z (Y.java:1)\nCaused by: java.net.SocketException: Connection reset\n'
+
+    def run_maven(self, output, **kwargs):
+        """rm.copy_dependencies with a fake Maven that prints `output` into a log that has the output of an earlier
+        call; returns (command, log)."""
+        commands = []
+
+        def maven_run(command, stdout, **_):
+            commands.append(command)
+            os.write(stdout.fileno(), output.encode())
+            return mock.Mock(returncode=0)
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(rm.subprocess, 'run', side_effect=maven_run):
+            log_path = os.path.join(work, 'maven.log')
+            with open(log_path, 'w') as log:
+                log.write(self.EARLIER)
+            rm.copy_dependencies(work, os.path.join(work, 'out'), log_path, **kwargs)
+            with open(log_path) as log:
+                return commands[0], log.read()
+
+    def test_the_classifier_calls_log_at_debug(self):
+        for classifier in ('sources', 'javadoc'):
+            command, _ = self.run_maven('', classifier=classifier, fail_at_end=True)
+            self.assertIn('-Dclassifier=' + classifier, command)
+            self.assertIn(rm.DEPENDENCY_PLUGIN_DEBUG, command)
+        command, _ = self.run_maven('')
+        self.assertNotIn(rm.DEPENDENCY_PLUGIN_DEBUG, command)
+        self.assertEqual('-Dorg.slf4j.simpleLogger.log.org.apache.maven.plugins.dependency=debug',
+                         rm.DEPENDENCY_PLUGIN_DEBUG)
+
+    def test_traces_cut_to_their_exception(self):
+        command, log = self.run_maven('\n'.join(self.TRACE) + '\n', classifier='sources', fail_at_end=True)
+        # the output of an earlier call is left as it is; the frames and causes of this call are left out
+        kept = self.TRACE[:2] + self.TRACE[-1:]
+        self.assertEqual(self.EARLIER + '$ ' + ' '.join(command) + '\n' + '\n'.join(kept) + '\n', log)
+        # the line kept names the repository: the bare cause would have counted as a Central line
+        lines = rm.network_lines(log[len(self.EARLIER):])
+        self.assertEqual([self.TRACE[1]], lines)
+        self.assertEqual([], rm.central_lines(lines))
+
+    def test_traces_of_the_binaries_call_kept(self):
+        command, log = self.run_maven('\n'.join(self.TRACE) + '\n')
+        self.assertTrue(log.endswith('$ ' + ' '.join(command) + '\n' + '\n'.join(self.TRACE) + '\n'))
+
+    def test_cut_traces(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = os.path.join(work, 'maven.log')
+            with open(path, 'wb') as log:
+                log.write(b'    at kept.Before (A.java:1)\n')
+                start = log.tell()
+                log.write(b'[INFO] x\n    at a.B.c (B.java:3)\n\tat a.B.c(B.java:3)\n    ... 7 more\n\t... 7 more\n'
+                          b'Caused by: a.E: m\n\tCaused by: a.F\n    Suppressed: a.G: n\n[INFO] at the end\n'
+                          b'[INFO] no newline at \xc3\xa9nd')
+            rm.cut_traces(path, start)
+            with open(path, 'rb') as log:
+                self.assertEqual(b'    at kept.Before (A.java:1)\n[INFO] x\n    Suppressed: a.G: n\n[INFO] at the end\n'
+                                 b'[INFO] no newline at \xc3\xa9nd', log.read())
 
 
 class CentralLinesTest(unittest.TestCase):

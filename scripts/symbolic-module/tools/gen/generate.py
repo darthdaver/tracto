@@ -52,9 +52,10 @@ Subcommands:
       to start when the settings file does not exist (the error names it); the manifest records its path and sha256.
       Incomplete dependencies: a repository whose resolution may miss dependencies for a reason that passes fails with
       a stable reason, its outputs removed, and is never cached by the resolver. `dependencies network`: a line of
-      maven.log (the report, or the log alone when the resolver was killed before its report) with `Could not transfer
-      artifact|metadata`, `Too Many Requests`, `status code: 429|502|503|504`, `Connection reset`, `Connect timed out`,
-      `Read timed out`, `UnknownHostException` (a not-found is none: the copy and Central were both asked); the first 20 lines are in
+      maven.log (the report, or the log alone when the resolver was killed before its report; a sources or javadoc jar
+      that failed is logged too) with `Could not transfer artifact|metadata`, `Too Many Requests`, `status code:
+      429|502|503|504`, `Connection reset`, `Connect timed out`, `Read timed out`, `UnknownHostException` (a not-found
+      is none: the copy and Central were both asked); the first 20 lines are in
       `deps.networkErrors` (with `deps.centralNetworkErrors`, the Central lines among all of them). Network lines that name only a
       repository the project declares (`from/to <id> (`, id not `central`/`google-central`, no Central host) do not fail a
       resolution whose report is `ok`: the generation goes on and `deps.otherRepositoriesUnreachable` is true; a `partial`/`failed`
