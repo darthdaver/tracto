@@ -376,3 +376,54 @@ Global constraints of Tasks 10–11:
 
 After both: the walk retries the 24 `clone` and `does not build with any JDK (network)` refusals with
 `--limit` equal to their exact number (rdf4j, #241 of the large group, comes after them and must not start).
+
+### Task 12: Unreachable repositories that a project declares do not fail a complete resolution
+
+Found on 2026-12-03 while the walk retried: `resolve_maven.py` on joserodpt/realscoreboard (an eligible project of the
+walk) gives `status ok` (74 artifacts, 0 failed, 0 unresolvable) and 20 network lines, all of the form
+`[WARNING] Could not transfer metadata com.sk89q.worldguard:worldguard-legacy:7.0.0-SNAPSHOT/maven-metadata.xml from/to
+devmart-other (https://nexuslite.gcnt.net/repos/other/): status code: 500, …` (a repository the project declares,
+answering 500 for the metadata of a snapshot): Task 8's rule fails it as `dependencies network`, and a retry cannot
+help. In the walk, 6 of the 222 projects that built had such lines for repositories they declare (CodeMC,
+devmart-other, nexus-releases, greengrass-common, maven-default-http-blocker, camunda-nexus, myrobotlab).
+
+Rule (it keeps "never `done` with fewer dependencies for a reason that passes"): a repository fails with `dependencies
+network` when its report has network lines **and** either the resolution is not `ok` (`partial`/`failed`: something
+may be missing), or at least one network line is a **Central line**: a line naming the repository id `central` or
+`google-central` (`from/to central (`, `from/to google-central (`), or the host `repo.maven.apache.org`,
+`repo1.maven.org` or `storage-download.googleapis.com`, or naming no repository at all (no `from/to <id> (` and no
+`http(s)://` URL: e.g. `Connection reset`, `UnknownHostException`) — such a line may stand for a sources jar that
+failed for a reason that passes. Otherwise (resolution `ok`, every network line names another repository) the
+generation goes on and the status keeps the evidence. `mavenTimeouts` unchanged. A resolution with network lines is
+still never cached. `walk_build` is unchanged (the walk keeps its rule).
+
+**Files:**
+- Modify: `tools/deps/resolve_maven.py` (new `central_lines(lines: list[str]) -> list[str]`; the report gets
+  `centralNetworkErrors`: the first 20 Central lines among **all** the network lines of this resolution's maven.log, not
+  only the first 20; docstring), `tools/gen/generate.py` (`Runner.generate`: the decision above; with no report (the
+  resolver killed) the resolution counts as not `ok`; the status gets `deps.centralNetworkErrors` and, when the
+  generation goes on despite network lines, `deps.otherRepositoriesUnreachable: true`; docstring)
+- Test: `tools/deps/test_resolve_maven.py`, `tools/gen/test_generate.py`
+
+**Interfaces:**
+- Consumes: `resolve_maven.network_lines(text)` (unchanged), the report fields `status`, `networkErrors`,
+  `mavenTimeouts`.
+- Produces: `resolve_maven.central_lines(lines) -> list[str]` (in order); report `centralNetworkErrors`;
+  status `deps.centralNetworkErrors`, `deps.otherRepositoriesUnreachable`.
+
+- [ ] **Step 1: Write the failing tests** — `test_central_lines` (each case: `from/to central (`, `from/to
+  google-central (`, a line with `https://repo.maven.apache.org/…`, `https://repo1.maven.org/…`,
+  `https://maven-central-eu.storage-download.googleapis.com/…`, `Connection reset` alone: Central lines; the
+  realscoreboard line above, a `failed to transfer from https://nexuslite.gcnt.net/repos/other/ during a previous
+  attempt … from/to devmart-other (…)` line, `from/to maven-default-http-blocker (http://0.0.0.0/)`, `from/to
+  maven.yugabyte.repo (s3://repository.yugabyte.com/maven)`: not); `test_central_errors_over_all_lines` (25 network
+  lines, the first 21 of other repositories, the 22nd `from/to google-central (…): status code: 429`: the report's
+  `centralNetworkErrors` has it). In test_generate: `test_other_repository_lines_ok_resolution_goes_on` (status ok, only
+  realscoreboard-like lines: the stages run, `deps.otherRepositoriesUnreachable` true, `deps.networkErrors` kept),
+  `test_other_repository_lines_partial_fails` (status partial: failed `dependencies network`),
+  `test_central_line_ok_resolution_fails` (status ok + one `from/to google-central` 429 line: failed),
+  `test_no_report_counts_as_not_ok` (no dependencies.json, maven.log with only other-repository lines: failed).
+- [ ] **Step 2–4:** fail, implement, pass (`python3 -m unittest tools/deps/test_resolve_maven.py
+  tools/gen/test_generate.py tools/gen/test_walk_build.py tools/gen/test_walk.py`).
+- [ ] **Step 5: Commit**, message `[SYMBOLIC MODULE] Runner: unreachable repositories a project declares do not fail a
+  complete resolution; Central lines and incomplete resolutions still do`.
