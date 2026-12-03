@@ -730,6 +730,31 @@ class RunnerTest(TempDirTest):
         self.assertEqual(5, summary['datapoints'])
         self.assertEqual(1.0, summary['cpuHours'])
         self.assertEqual({'detected': 1}, summary['javaVersionSource'])
+        self.assertEqual({'networkErrors': 0, 'otherRepositoriesUnreachable': 0, 'incompleteDepsAccepted': 0},
+                         summary['doneDeps'])
+
+    def test_report_counts_the_done_repositories_with_network_lines(self):
+        line = 'Could not transfer artifact a:b:pom:1 from/to devmart-other (https://n/): status code: 503'
+        statuses = {
+            '1': {'status': 'done', 'deps': {'networkErrors': [line], 'otherRepositoriesUnreachable': True}},
+            '2': {'status': 'done', 'deps': {'networkErrors': [line]}, 'incompleteDepsAccepted': True},
+            '3': {'status': 'done', 'deps': {'networkErrors': []}},
+            '4': {'status': 'done', 'deps': {'networkErrors': [], 'timeout': True}, 'incompleteDepsAccepted': True},
+            '5': {'status': 'done'},  # no dependencies (written before them)
+            '6': {'status': 'skipped', 'reason': 'no pom.xml'},
+            # not in the dataset: not counted
+            '7': {'status': 'failed', 'reason': 'oracles exit status 1', 'incompleteDepsAccepted': True,
+                  'deps': {'networkErrors': [line], 'otherRepositoriesUnreachable': True}},
+            '8': {'status': 'failed', 'reason': 'dependencies network', 'deps': {'networkErrors': [line]}},
+        }
+        os.makedirs(os.path.join(self.dir, 'status'))
+        for repo_id, status in statuses.items():
+            g.write_json(os.path.join(self.dir, 'status', f'{repo_id}.json'), status)
+        summary = g.report(self.dir)
+        self.assertEqual({'networkErrors': 2, 'otherRepositoriesUnreachable': 1, 'incompleteDepsAccepted': 2},
+                         summary['doneDeps'])
+        with open(os.path.join(self.dir, 'report.json')) as f:
+            self.assertEqual(summary['doneDeps'], json.load(f)['doneDeps'])
 
 
 class LeftoverProcessesTest(TempDirTest):

@@ -85,7 +85,9 @@ Subcommands:
       start; exit status 1). A run that ends with all its repositories has exit status 0.
   report <run-dir>
       Totals of a run: the repositories by status and reason, datapoints, CPU hours, peak memory, the source of the
-      Java version (how often it was not detected), the size of the output. Writes <run-dir>/report.json.
+      Java version (how often it was not detected), the size of the output, the done repositories whose dependencies
+      met network lines (`doneDeps`: with lines, only of repositories the projects declare, accepted incomplete).
+      Writes <run-dir>/report.json.
 """
 import argparse
 import collections
@@ -1147,6 +1149,7 @@ def report(run_dir):
     by_status = collections.Counter(s['status'] for s in statuses)
     by_reason = collections.Counter(f'{s["status"]}: {s.get("reason")}' for s in statuses if s['status'] != 'done' or s.get('reason'))
     done = [s for s in statuses if s['status'] == 'done']
+    done_deps = [s.get('deps') or {} for s in done]
     cpu = sum(s.get(stage, {}).get('cpu_s', 0) for s in statuses for stage in ('deps', 'oracles', 'tokens'))
     summary = {
         'repositories': len(statuses),
@@ -1160,6 +1163,13 @@ def report(run_dir):
         'compressedBytes': sum((s.get('compression') or {}).get('compressedBytes', 0) for s in done),
         'tokensOutputGb': round(sum(s.get('outputBytes', 0) for s in done) / GIB, 2),
         'deps': dict(collections.Counter((s.get('deps') or {}).get('status') for s in statuses if 'deps' in s)),
+        # The done repositories (the dataset) whose dependencies met network lines, those of them whose lines name only
+        # repositories the projects declare, and those the operator accepted incomplete (--accept-incomplete-deps)
+        'doneDeps': {
+            'networkErrors': sum(1 for d in done_deps if d.get('networkErrors')),
+            'otherRepositoriesUnreachable': sum(1 for d in done_deps if d.get('otherRepositoriesUnreachable')),
+            'incompleteDepsAccepted': sum(1 for s in done if s.get('incompleteDepsAccepted')),
+        },
     }
     write_json(os.path.join(run_dir, 'report.json'), summary)
     print(json.dumps(summary, indent=1))
