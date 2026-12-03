@@ -48,8 +48,9 @@ Subcommands:
            done are removed; the clone of a done or skipped one is deleted (--keep-repos keeps it).
       Maven settings: every Maven call (the resolver of the dependencies) passes `-s tools/maven-settings.xml`, which
       asks a copy of Maven Central first and Central for the files it lacks (Central answered 429), and `-U` (a retry asks again what ~/.m2
-      marked missing). $TRACTO_MAVEN_SETTINGS replaces the path; empty: no `-s`, Maven Central itself. The run refuses
-      to start when the settings file does not exist (the error names it); the manifest records its path and sha256.
+      marked missing). $TRACTO_MAVEN_SETTINGS replaces the path (a relative one from the folder of the start; the
+      resolver gets it absolute); empty: no `-s`, Maven Central itself. The run refuses to start when the settings file
+      does not exist (the error names it); the manifest records its path and sha256.
       Incomplete dependencies: a repository whose resolution may miss dependencies for a reason that passes fails with
       a stable reason, its outputs removed, and is never cached by the resolver. `dependencies network`: a line of
       maven.log (the report, or the log alone when the resolver was killed before its report; a sources or javadoc jar
@@ -832,6 +833,10 @@ class Runner:
             return {'status': 'skipped', 'reason': 'no JUnit test'}
         # The dependencies (a failure is not a failure of the generation: it goes on without them)
         env = dict(os.environ, JAVA_HOME=JAVA_HOME, PYTHONDONTWRITEBYTECODE='1')
+        if 'TRACTO_MAVEN_SETTINGS' in env:
+            # The file the run checked and hashed (from its own folder): the resolver runs in MODULE
+            settings = resolve_maven.settings_args()
+            env['TRACTO_MAVEN_SETTINGS'] = settings[1] if settings else ''
         deps_log = os.path.join(self.logs, repo_id, 'deps.log')
         command = [sys.executable, RESOLVE_MAVEN, path, '--tracto-jar', self.jar]
         if self.args.deps_cache:

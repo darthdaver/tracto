@@ -1278,9 +1278,10 @@ class DependencyLicencesTest(TempDirTest):
                                             {'licenceSource': 'no licence declared'}, {'licenceSource': 'parent a:b:1'}]),
                          {'artifacts': 4, 'withLicence': 2, 'noLicenceDeclared': 1, 'pomMissing': 1})
 
-    def generate(self, report, fail=None, deps=None, maven_log=None, process=False, **overrides):
+    def generate(self, report, fail=None, deps=None, maven_log=None, process=False, calls=None, **overrides):
         """runner.generate (runner.process with process=True) with the clone, the resolver (`deps`: its run_process
-        answer) and the stages replaced; the report and the maven.log are what the resolver left in the clone."""
+        answer; `calls`: a list that gets the arguments of each run_process call) and the stages replaced; the report
+        and the maven.log are what the resolver left in the clone."""
         runner = g.Runner(args(self.dir, **overrides))
         runner.m2 = os.path.join(self.dir, 'm2')
         job = g.Job({'id': '7', 'name': 'o/r', 'commit': 'c'}, runner)
@@ -1295,11 +1296,14 @@ class DependencyLicencesTest(TempDirTest):
                 with open(os.path.join(path, 'processed_libs', 'maven.log'), 'w') as f:
                     f.write(maven_log)
             return True
+        def run_process(*arguments):
+            if calls is not None:
+                calls.append(arguments)
+            return deps or {'exit': 0, 'timeout': False}
         runner.stage_mock = mock.Mock(return_value=({'timeout': True, 'exit': 0}, ''))
         result = {}
         with mock.patch.object(g, 'clone', clone), mock.patch.object(g, 'has_junit_tests', lambda p: True), \
-                mock.patch.object(g, 'run_process', lambda *a, **k: deps or {'exit': 0, 'timeout': False}), \
-                mock.patch.object(runner, 'stage', runner.stage_mock):
+                mock.patch.object(g, 'run_process', run_process), mock.patch.object(runner, 'stage', runner.stage_mock):
             if process:
                 return runner, runner.process(job), result
             if fail:
@@ -1421,6 +1425,24 @@ class DependencyLicencesTest(TempDirTest):
             self.assertEqual(1, runner.stage_mock.call_count)
             self.assertTrue(result['incompleteDepsAccepted'])
             self.assertEqual((report or {}).get('networkErrors', []), result['deps']['networkErrors'])
+
+    def test_resolver_gets_the_settings_path_the_run_checked(self):
+        # the run checks and hashes $TRACTO_MAVEN_SETTINGS from its own folder, the resolver runs in the module's
+        for value, expected in (('rel/s.xml', os.path.abspath('rel/s.xml')), ('', ''), ('/x/s.xml', '/x/s.xml')):
+            self.generate_clean_dir()
+            calls = []
+            with mock.patch.dict(os.environ, {'TRACTO_MAVEN_SETTINGS': value}):
+                self.generate({'cached': True, 'artifacts': []}, calls=calls)
+            command, _, cwd, _, _, env = calls[0]
+            self.assertEqual((g.RESOLVE_MAVEN, g.MODULE), (command[1], cwd))
+            self.assertEqual(expected, env['TRACTO_MAVEN_SETTINGS'], value)
+        # not set: not set (the resolver's default, an absolute path)
+        self.generate_clean_dir()
+        calls = []
+        with mock.patch.dict(os.environ):
+            os.environ.pop('TRACTO_MAVEN_SETTINGS', None)
+            self.generate({'cached': True, 'artifacts': []}, calls=calls)
+        self.assertNotIn('TRACTO_MAVEN_SETTINGS', calls[0][5])
 
     def test_clean_report_has_no_network_errors(self):
         runner, outcome, result = self.generate({'cached': True, 'artifacts': []})
