@@ -68,8 +68,9 @@ Subcommands:
       resolution, a missing report, or one Central line (id/host of Central or its copy, or no repository named) still
       fails. `dependencies timeout`: the resolver process hit its time limit, or a Maven call of it hit its own
       (`deps.mavenTimeouts`). `dependencies resolver`: Maven refused a POM that the resolver wrote (the report's error
-starts with `resolve_maven.REFUSED_POM`, the problem is in `deps.error`); a fault of the tools, so it fails also with
-`--accept-incomplete-deps`. `--retry-failed` runs them again.
+      starts with `resolve_maven.REFUSED_POM`, or, with no report, `resolve_maven.refused_pom` finds the refusal in
+      maven.log; the problem is in `deps.error`); a fault of the tools, so it wins over the other reasons and fails also
+      with `--accept-incomplete-deps`. `--retry-failed` runs them again.
       Ways out of a repository that fails so on every retry (a dependency missing while a repository the project
       declares fails: `maven-default-http-blocker` for its http:// repositories, 401/403, a host that no longer exists;
       or a resolution that always hits its time limit): `TRACTO_MAVEN_SETTINGS= generate.py run <run-dir> ...
@@ -874,7 +875,11 @@ class Runner:
         else:  # the resolver was killed before its report: what its Maven calls logged
             try:
                 with open(os.path.join(path, 'processed_libs', 'maven.log'), encoding='utf-8', errors='replace') as f:
-                    lines = resolve_maven.network_lines(f.read())
+                    log_text = f.read()
+                lines = resolve_maven.network_lines(log_text)
+                problem = resolve_maven.refused_pom(log_text)
+                if problem:
+                    result['deps']['error'] = f'{resolve_maven.REFUSED_POM}: {problem}'
                 network_errors, central_errors = lines[:20], resolve_maven.central_lines(lines)[:20]
             except OSError:
                 network_errors, central_errors = [], []
@@ -892,7 +897,7 @@ class Runner:
         incomplete = 'dependencies network' if network_fails else \
             'dependencies timeout' if result['deps'].get('timeout') or maven_timeouts else None
         # Maven refused a POM of the resolver: a fault of the tools that no retry or option passes over
-        if str((report or {}).get('error') or '').startswith(resolve_maven.REFUSED_POM):
+        if str(result['deps'].get('error') or '').startswith(resolve_maven.REFUSED_POM):
             return {'status': 'failed', 'reason': 'dependencies resolver'}
         if incomplete:
             if not self.args.accept_incomplete_deps:

@@ -527,10 +527,6 @@ class MultiModuleIntegrationTest(unittest.TestCase):
         self.assertEqual(provided, {(a['artifactId'], a['version']): a['provided'] for a in again['artifacts']})
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 REFUSED_LOG = """[ERROR] [ERROR] Some problems were encountered while processing the POMs:
 [ERROR] 'repositories.repository.id' must be unique: central -> https://repo.maven.apache.org/maven2 vs https://repo1.maven.org/maven2 @ line 1, column 706
  @ 
@@ -636,3 +632,27 @@ class OlderResolverCacheTest(unittest.TestCase):
         report = self.run_again()
         self.assertTrue(report['cached'])
         self.assertEqual(('partial', 1), (report['status'], self.calls))
+
+    def test_the_old_file_is_kept_when_the_new_resolution_is_not_cacheable(self):
+        self.cached('partial')
+        with open(self.path) as f:
+            old = f.read()
+        for resolution in ({'status': 'failed', 'artifacts': [], 'failed': [], 'unresolvable': [], 'error': 'x'},
+                           {'status': 'ok', 'mode': 'none', 'modules': 1, 'artifacts': [], 'failed': [],
+                            'unresolvable': [], 'error': None}):
+            def resolve_repository(repo, cache, log_path, tracto_jar):
+                with open(log_path, 'a') as log:
+                    log.write('Could not transfer artifact a:b:pom:1 from/to central (https://x/): status code: 429\n'
+                              if resolution['status'] == 'ok' else '')
+                return resolution
+            with mock.patch.object(rm, 'resolve_repository', resolve_repository):
+                report = rm.run(self.repo, self.cache)
+            self.assertFalse(report['cached'])
+            self.assertEqual(resolution['status'], report['status'])
+            with open(self.path) as f:
+                self.assertEqual(old, f.read())
+
+
+
+if __name__ == '__main__':
+    unittest.main()

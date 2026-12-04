@@ -1280,6 +1280,14 @@ def pom_xml(licences=(), parent=None, namespace=True):
     return f'<project{ns}>{par}<licenses>{lic}</licenses></project>' if licences else f'<project{ns}>{par}</project>'
 
 
+REFUSED_LOG = """[ERROR] [ERROR] Some problems were encountered while processing the POMs:
+[ERROR]   
+[ERROR]   The project tracto.deps:whole:1 (/tmp/tracto-deps-x/whole/pom.xml) has 1 error
+[ERROR]     'repositories.repository.id' must be unique: central -> https://a/ vs https://b/ @ line 1, column 706
+[ERROR] 
+"""
+
+
 class DependencyLicencesTest(TempDirTest):
     def pom(self, g_, a, v, text, root='m2'):
         return self.write(os.path.join(root, *g_.split('.'), a, v, f'{a}-{v}.pom'), text)
@@ -1486,6 +1494,15 @@ class DependencyLicencesTest(TempDirTest):
         self.generate_clean_dir()
         status = self.assert_incomplete('dependencies resolver', report, accept_incomplete_deps=True)
         self.assertEqual(self.REFUSED, status['deps']['error'])
+
+    def test_a_refusal_in_the_log_without_a_report_fails_the_repository(self):
+        log = '$ mvn x\n' + REFUSED_LOG
+        for options in ({}, {'accept_incomplete_deps': True}):
+            self.generate_clean_dir()
+            status = self.assert_incomplete('dependencies resolver', deps={'exit': -9, 'timeout': True},
+                                            maven_log=log + self.LINE + '\n', **options)
+            self.assertTrue(status['deps']['error'].startswith('Maven refused a POM of the resolver: '))
+            self.assertIn('must be unique', status['deps']['error'])
 
     def test_another_failed_report_is_treated_as_before(self):
         report = {'status': 'failed', 'artifacts': [], 'error': 'help:effective-pom failed (see maven.log)'}
