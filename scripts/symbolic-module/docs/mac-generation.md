@@ -349,9 +349,18 @@ came from the copy of Central first: the same outputs as with Central.
    # the options of every start and pass of the run
    G=(--jar $M/tmp/gen/ref9.jar --repos $M/tmp/gen/issta2027/run-order.csv --deps-cache $M/tmp/gen/issta2027/deps-cache
       --xmx 12g --min-free-disk-gb 100 --keep-repos)
+   # 1. the 142 experiment and validation projects (the first 142 of the order): oracles 6 h, tokens 48 h
+   caffeinate -dims python3 tools/gen/generate.py run $RUN "${G[@]}" -j 4 --limit 142 \
+       --oracles-timeout 21600 --tokens-timeout 172800 >> $LOG 2>&1; echo "exit status $?"
+   # 2. when 1 has ended with exit status 0: the fine-tuning repositories, with the limits of the design (2 h, 12 h)
    caffeinate -dims python3 tools/gen/generate.py run $RUN "${G[@]}" -j 4 >> $LOG 2>&1; echo "exit status $?"
    ```
 
+   The longer limits of part 1 were decided by the author on 2026-12-04: the time limits bound the cost of the
+   fine-tuning repositories, while a project selected for the experiments must not be lost to them
+   (`equinor/neqsim` and `labsai/eddi` have more than 50,000 datapoints each: 7 to 29 hours of the tokens stage at
+   the 0.5–2 s per datapoint of phase E). The two commands, with Maven 3.9.4 and Python 3.12.0 by their paths, are
+   in `tmp/gen/issta2027/launch-run.sh` (started with `tmux new-session -d -s tracto-run 'zsh <that file>'`).
    Follow it with `tail -f $LOG` in another pane. The manifest of the start (`$RUN/manifests/`) must show the commit
    of the worktree and `gitDirty` false. The run is resumable: after an interruption (reboot, crash), the same command
    continues (`--keep-repos` included, the same list and cache); the repositories without a status run again from the
@@ -374,7 +383,9 @@ came from the copy of Central first: the same outputs as with Central.
    GEN=(caffeinate -dims python3 tools/gen/generate.py run $RUN "${G[@]}")
    # 1. memory pressure, one repository at a time
    IDS=$(ids 'memory pressure'); [ -n "$IDS" ] && "${GEN[@]}" -j 1 --retry-failed --only "$IDS" >> $LOG 2>&1
-   # 2. the timeouts, once, with the limits doubled (decision F.4)
+   # 2. the timeouts, once, with the limits doubled (decision F.4): first those of the 142 experiment and validation
+   #    projects, from their own limits (12 h, 96 h), then the others (4 h, 24 h)
+   "${GEN[@]}" -j 4 --retry-timeouts --limit 142 --oracles-timeout 21600 --tokens-timeout 172800 >> $LOG 2>&1
    "${GEN[@]}" -j 4 --retry-timeouts >> $LOG 2>&1
    # 3. the dependencies, with Maven Central only (no settings file)
    IDS=$(ids 'dependencies network' 'dependencies timeout')

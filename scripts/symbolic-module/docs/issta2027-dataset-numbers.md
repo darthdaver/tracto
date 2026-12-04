@@ -348,9 +348,16 @@ T, recorded as one more measure (`seenInHistory`). **(to fill)**
   (the test statistics record the clone folder); their outputs 4.32 GB → 57.8 MB with zstd -3 (75×).
 - Runner `tools/gen/generate.py run`: every JSON output compressed with zstd; all the contextual information kept;
   time limits of 2 hours (oracles stage) and 12 hours (tokens stage), the timeouts retried once with doubled limits; a
-  manifest of the run (commit, status, jar, configuration, JDK per repository).
+  manifest of the run (commit, status, jar, configuration, JDK per repository). For the 142 experiment and validation
+  projects the limits are 6 hours and 48 hours (decided by the author on 2026-12-04: the limits bound the cost of the
+  fine-tuning repositories; a project selected for the experiments must not be lost to them — two of them have more
+  than 50,000 datapoints each).
 - Order: experiment projects, validation projects, then the fine-tuning repositories (seeded random order balanced by
-  size), with a time limit of about 7 days for the fine-tuning part.
+  size). The design gave the fine-tuning part a time limit of about 7 days, for the calendar; on 2026-12-04 the author
+  put the quality before the deadline (which is not strict: a journal paper is an option), so the run may go on, and
+  where it stops is decided on its daily reports and stated as a criterion: the first N repositories of the order,
+  each with its status, never "what was done in 7 days" (a faster machine would do more). The runner takes the
+  repositories strictly in the order of the list, and a clean stop lets those started finish.
 - Results **(to fill)**: repositories done, skipped, failed, timeout (by reason); datapoints and oracles per set;
   size of the datasets; time.
 
