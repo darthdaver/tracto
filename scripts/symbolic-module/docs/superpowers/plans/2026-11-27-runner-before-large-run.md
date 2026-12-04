@@ -516,3 +516,82 @@ Global constraints of Tasks 13–14:
 
 After both: `walk.py run --dir tmp/gen/issta2027/walk -j 2 --limit 2 --retest 4130444,3267717` (the walk's start
 empties `walk/work`; rdf4j, #241, is the only other candidate not evaluated and must not start).
+
+## Addendum (2026-12-04): the run on an empty local Maven repository, clones with a neutral git configuration
+
+Found on 2026-12-04 by the check of `~/.m2` against Maven Central (`verify_m2.py check`, stopped by hand at 9,039 of
+64,748 candidates): 9,006 files as on Central, 9 missing on both, 1 without an answer, **23 different** — none a wrong
+file of the copy. 17 `.pom` files have the bytes of a repository the project declares (`openmrs-repo`,
+`adobe-public-releases`: the `<repositories>` or `<developers>` sections absent) although recorded for `central` too
+(downloaded on 2026-12-01, when the copy was a mirror in the place of Central, after the project's repositories).
+6 bucket4j 8.23.0 jars and the hutool-all 5.8.48 sources jar were overwritten by the selection walk: it builds each
+project with `mvn clean install`, which writes the project's own artifacts into `~/.m2` under their coordinates.
+`~/.m2/repository` (63 GB, 67,166 version folders) has 3,486 folders with such a local install (8,534 files, 1,804
+of them not SNAPSHOT), 29 of them where a file recorded from Central sits next to one. A locally installed artifact
+is visible to every Maven call: a project of the large run that depends on one of those versions would get our build
+instead of the published library, so the datasets would depend on the history of this machine. (The resolver leaves
+the modules of the repository itself out — their sources are in the clone — and the runner never installs.)
+
+Also found: the user's git configuration has the git-lfs filters (`filter.lfs.smudge`, `required=true`): a clone of a
+repository with LFS files downloads them at checkout, or fails when the LFS server refuses, and a machine without
+git-lfs gets the pointer files — the clone depends on the machine's git configuration.
+
+Decided by the author on 2026-12-04 ("Empty everything that can poison the generation and the replicability"): the
+large run starts from an empty local Maven repository of its own, and nothing of the machine's configuration that can
+change an output is left in.
+
+Global constraints of Task 15:
+- Without `$TRACTO_MAVEN_LOCAL_REPO` every Maven command is exactly as before (no `-Dmaven.repo.local`), and the
+  licences are read from `~/.m2/repository`.
+- Nothing else changes: same flags, same reports and outputs; the status fields are unchanged; the manifest gets one
+  new field.
+- The walk (`walk_build.py`) is not changed.
+
+### Task 15: The local Maven repository of a run; clones that ignore the machine's git configuration
+
+**Files:**
+- Modify: `tools/deps/resolve_maven.py` (`local_repository() -> str`: the absolute path of `$TRACTO_MAVEN_LOCAL_REPO`
+  when set and not empty, else of `~/.m2/repository`; `local_repository_args() -> list[str]`: `[]` when the variable
+  is unset or empty, else `['-Dmaven.repo.local=<absolute path>']`; `maven()` adds them right after the settings
+  arguments; module documentation)
+- Modify: `tools/gen/generate.py` (`Runner`: `self.m2 = resolve_maven.local_repository()`, created with
+  `os.makedirs(..., exist_ok=True)` at the start of a run when the variable is set; the resolver process gets
+  `TRACTO_MAVEN_LOCAL_REPO` absolute in its environment when it is set, as it gets the settings path; the manifest gets
+  `mavenLocalRepository` (the absolute path, also for the default); `clone`: the environment of its git commands also
+  has `GIT_CONFIG_GLOBAL=os.devnull` and `GIT_CONFIG_NOSYSTEM='1'`; docstring: the variable, and that the clones
+  ignore the user's and the system's git configuration — LFS files stay pointer files)
+- Modify: `docs/mac-generation.md` (G.3: `export TRACTO_MAVEN_LOCAL_REPO=$M/tmp/gen/issta2027/m2` among the variables
+  of the run, a new empty folder, why in two sentences; the check of the copy at the end is on that folder with an
+  inventory of the empty folder), `docs/issta2027-dataset-numbers.md` (the paragraph "Libraries from a copy of Maven
+  Central": replace `**(to fill: N files, all identical)**` by the result above in two sentences and the decision;
+  the runner line of section 8: the empty local repository and the neutral git configuration)
+- Test: `tools/deps/test_resolve_maven.py`, `tools/gen/test_generate.py`
+
+**Interfaces:**
+- Consumes: `resolve_maven.maven(arguments, cwd, log_path, traces=True)`, `settings_args()`; `generate.clone`.
+- Produces: `resolve_maven.local_repository()`, `resolve_maven.local_repository_args()`; manifest
+  `mavenLocalRepository`.
+
+- [ ] **Step 1: Write the failing tests** — test_resolve_maven: `test_local_repository` (variable unset or empty:
+  `local_repository()` is `os.path.expanduser('~/.m2/repository')`, `local_repository_args()` is `[]`, and the command
+  `maven()` runs has no argument starting with `-Dmaven.repo.local`; set to a relative path `repo/m2`: the absolute
+  path of it, `['-Dmaven.repo.local=<that>']`, and the command has it right after the `-s <settings>` pair — with
+  `$TRACTO_MAVEN_SETTINGS` empty, right after `-ntp`). test_generate: `test_local_repository_of_a_run` (variable set
+  to a folder that does not exist: the run creates it, the resolver's environment has it absolute, the manifest's
+  `mavenLocalRepository` is it, and the licences of a dependency are read from a pom placed in it, not from
+  `~/.m2`); `test_default_local_repository` (unset: the manifest has the expanded `~/.m2/repository`, the resolver's
+  environment has no `TRACTO_MAVEN_LOCAL_REPO`); `test_clone_ignores_the_git_configuration` (a real `git` clone of a
+  local repository whose `.gitattributes` gives `*.txt filter=upper`, with `HOME` set to a temporary folder whose
+  `.gitconfig` defines `filter.upper.smudge` as `tr a-z A-Z`: the file checked out by `clone` has the committed
+  lowercase bytes; and the environment the git commands get has `GIT_CONFIG_GLOBAL` = `os.devnull`,
+  `GIT_CONFIG_NOSYSTEM` = `1`, `GIT_TERMINAL_PROMPT` = `0`).
+- [ ] **Step 2–4:** fail, implement, pass (`../../.venv/bin/python -m unittest tools/deps/test_resolve_maven.py
+  tools/gen/test_generate.py tools/gen/test_walk_build.py tools/gen/test_walk.py tools/gen/test_verify_m2.py
+  tools/gen/test_maven_settings.py tools/gen/test_run_order.py`, and once `TRACTO_MAVEN_IT=1 … tools/gen/test_maven_settings.py`).
+- [ ] **Step 5: Commit**, message `[SYMBOLIC MODULE] Runner: a local Maven repository of the run
+  ($TRACTO_MAVEN_LOCAL_REPO); clones ignore the machine's git configuration`.
+
+After it: the worktree of the run moves to the new commit; steve, uuid and ffmpeg are generated from the worktree with
+an empty local repository and an empty dependency cache and compared with `tmp/gen/ref9` (same bytes once
+decompressed, as in Task 6), with `~/.m2/repository` unchanged by the run; then the large run, on another empty
+folder.
