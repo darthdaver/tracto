@@ -167,9 +167,12 @@ during the selection (the only moment the state of the repository at T is at han
 
 Planned experiments: the main one with the default filter (`oldLines` = 0, not `duplicate`); the same approaches with
 stricter thresholds on `similarity` (e.g. below 0.7, below 0.5) and without `seen` oracles; the results of each approach
-by similarity range. The filter is a script applied to `resources/issta2027-targets.csv` together with the mapping of
-the targets to the datapoints (after the generation). **(to fill)**: the distributions of the measures over the
-targets; the size of the experiment set under each filter.
+by similarity range. The filter is a script applied to the targets file (one row per oracle of the new tests of the
+experiment and validation projects: 249,163 rows, written by `walk.py split` to `tmp/gen/issta2027/walk/targets.csv`,
+sha256 `3c6cfc7b…`; not in git by the author's decision of 2026-12-03 — 77 MB, and the same evaluations give the same
+bytes — kept with the selection's folder) together with the mapping of the targets to the datapoints (after the
+generation). **(to fill)**: the distributions of the measures over the targets; the size of the experiment set under
+each filter.
 
 The same measures between the targets and the fine-tuning data (other repositories) are computed after the
 generation (section 6, check 4, extended to near-duplicates).
@@ -231,7 +234,66 @@ filled is reported as it is, never filled from another group.
 Candidates (Maven, created before T, owner with a single Maven repository): small 194, medium 248, large 257; plus
 the 19 repositories created after T, evaluated apart.
 
-Results **(to fill)**: seed; candidates examined per group; refused by reason; accepted per group; oracles per group.
+Results (selection of 2026-11-30 to 2026-12-03, seed 20261127; size bounds 13,207 and 50,647 Java code lines; set
+of every repository in `resources/issta2027-split.csv`, sha256 `71fafb3a…`):
+
+| Group | Candidates | Examined | Eligible | JUnit 4: experiment + validation (more eligible) | Jupiter: experiment + validation (more eligible) |
+|---|---|---|---|---|---|
+| small | 194 | 194 | 38 | 9 + 0 (0) | 20 + 5 (4) |
+| medium | 248 | 248 | 67 | 20 + 0 (0) | 20 + 5 (22) |
+| large | 257 | 256 | 86 | 20 + 5 (2) | 20 + 5 (27) |
+
+Not filled: small/JUnit 4 (9 projects; every small candidate was examined) and the validation projects of
+small/JUnit 4 and medium/JUnit 4 (none; every candidate examined). One large candidate was not examined
+(`eclipse-rdf4j/rdf4j`, 241st of its order: both large groups were full before it).
+
+| Refused because | small | medium | large |
+|---|---|---|---|
+| fewer than 10 oracles in new tests | 140 | 153 | 109 |
+| fewer than 10 oracles in new tests that pass | 4 | 4 | 13 |
+| does not build with any JDK | 12 | 20 | 39 |
+| does not build, with network errors in the log (see below) | 0 | 4 | 2 |
+| unreadable test file at the cutoff | 0 | 0 | 6 |
+| history starts after the cutoff although created before it | 0 | 0 | 1 |
+
+The 6 refusals with network errors are not failures of our network: 4 projects need credentials for the repositories
+they declare (GitHub Packages or JitPack, *401 Unauthorized*: `felleslosninger/efm-integrasjonspunkt`,
+`OmniTrustILM/core`, `spiculedata/saiku`, `eiffel-community/eiffel-intelligence`), one needs Docker to build
+(`yugabyte/debezium-connector-yugabytedb`), one runs integration tests against a server during the build
+(`forcedotcom/dataloader`).
+
+Oracles of the new tests that pass (default filter), experiment / validation: small JUnit 4 314 / 0, small Jupiter
+1,172 / 315, medium JUnit 4 7,347 / 0, medium Jupiter 4,477 / 2,132, large JUnit 4 5,869 / 925, large Jupiter
+55,341 / 49,478. Repositories created after T: 19, of which 13 experiment projects (large/Jupiter 10, medium/Jupiter
+1, small/Jupiter 2; 80,245 oracles) and 6 excluded (3 with fewer than 10 oracles in new tests, 1 with fewer than 10
+that pass, 1 that does not build, 1 duplicate of another: `matevip/mateclaw` of `mateaix/mateclaw`). In total: 122
+experiment projects (154,765 oracles; 69 multi-module), 20 validation projects (52,850 oracles; 13 multi-module),
+1,416 fine-tuning repositories, 14 excluded (the 6 above, 7 with the owner and 1 with the repository name of an
+experiment or validation project).
+
+Per experiment project the oracles are very uneven: median 103, third quartile 468, 90th percentile 1,553, maximum
+42,315. Two projects hold most of the oracles of large/Jupiter: `equinor/neqsim` 42,315 of the 55,341 experiment
+oracles, `labsai/eddi` 47,069 of the 49,478 validation oracles (eddi: 41 test files at T, 1,888 at the pinned
+commit). Decided by the author on 2026-12-03 and 2026-12-04: the selection stays as it is and nothing is removed; in
+the experiments the oracles of a project are capped and sampled for diversity (each oracle gets a *shape*: literals
+and local names hidden; the sample goes through the classes, then the methods, taking the least-used shape first,
+at random with a fixed seed among equals), and the results are also reported by how common the shape is. **(to fill:
+the cap, the shapes per project, the size of the experiment set)**
+
+Incidents of the selection, each found and repaired before the results above:
+- Maven Central's *429* (2026-11-30): see "Libraries from a copy of Maven Central"; the 52 projects refused meanwhile
+  were evaluated again.
+- 8 clones failed (4 in a DNS outage, 4 with git's `shallow file has changed since we read it`: git 2.54 starts a
+  background maintenance after each fetch, which rewrote that file during the next one); fetches now run with
+  `maintenance.auto=false`, and the 24 projects refused for a clone or the network were evaluated again on
+  2026-12-03: 5 became eligible.
+- 2 projects with tens of thousands of new tests (`equinor/neqsim` 11,891, `labsai/eddi` 24,006) were refused with
+  no passing test: the list of tests given to Maven (`-Dtest=…`, 610 KB and 987 KB) exceeded the operating system's
+  limit for a command line, so no test ran. Such a list now goes through `.mvn/maven.config`; both were evaluated
+  again on 2026-12-03 with the new tests already found (finding them took 13.3 h for neqsim) and are eligible.
+  Every log of the selection was searched for the same error: no other project.
+- The test runs of all the evaluated projects were searched for network errors (2026-12-03): none in a refused
+  project.
 
 ## 6. No similar projects on both sides
 
