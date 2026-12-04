@@ -1476,6 +1476,23 @@ class DependencyLicencesTest(TempDirTest):
         status = self.assert_incomplete('dependencies timeout', {'cached': False, 'artifacts': [], 'mavenTimeouts': 2})
         self.assertEqual(2, status['deps']['mavenTimeouts'])
 
+    REFUSED = ("Maven refused a POM of the resolver: 'repositories.repository.id' must be unique: central -> "
+               "https://repo.maven.apache.org/maven2 vs https://repo1.maven.org/maven2 @ line 1, column 706")
+
+    def test_a_pom_of_the_resolver_refused_fails_the_repository(self):
+        report = {'status': 'failed', 'artifacts': [], 'error': self.REFUSED, 'networkErrors': []}
+        status = self.assert_incomplete('dependencies resolver', report)
+        self.assertEqual(self.REFUSED, status['deps']['error'])
+        self.generate_clean_dir()
+        status = self.assert_incomplete('dependencies resolver', report, accept_incomplete_deps=True)
+        self.assertEqual(self.REFUSED, status['deps']['error'])
+
+    def test_another_failed_report_is_treated_as_before(self):
+        report = {'status': 'failed', 'artifacts': [], 'error': 'help:effective-pom failed (see maven.log)'}
+        runner, outcome, result = self.generate(report)
+        self.assertEqual({'status': 'timeout', 'reason': 'oracles'}, outcome)  # the stages ran
+        self.assertEqual(1, runner.stage_mock.call_count)
+
     def test_network_wins_over_timeout(self):
         self.assert_incomplete('dependencies network', {'artifacts': [], 'networkErrors': [self.LINE], 'mavenTimeouts': 1})
 

@@ -67,7 +67,9 @@ Subcommands:
       whose report is `ok`: the generation goes on and `deps.otherRepositoriesUnreachable` is true; a `partial`/`failed`
       resolution, a missing report, or one Central line (id/host of Central or its copy, or no repository named) still
       fails. `dependencies timeout`: the resolver process hit its time limit, or a Maven call of it hit its own
-      (`deps.mavenTimeouts`). `--retry-failed` runs them again.
+      (`deps.mavenTimeouts`). `dependencies resolver`: Maven refused a POM that the resolver wrote (the report's error
+starts with `resolve_maven.REFUSED_POM`, the problem is in `deps.error`); a fault of the tools, so it fails also with
+`--accept-incomplete-deps`. `--retry-failed` runs them again.
       Ways out of a repository that fails so on every retry (a dependency missing while a repository the project
       declares fails: `maven-default-http-blocker` for its http:// repositories, 401/403, a host that no longer exists;
       or a resolution that always hits its time limit): `TRACTO_MAVEN_SETTINGS= generate.py run <run-dir> ...
@@ -889,6 +891,9 @@ class Runner:
         # unless the operator asked for it
         incomplete = 'dependencies network' if network_fails else \
             'dependencies timeout' if result['deps'].get('timeout') or maven_timeouts else None
+        # Maven refused a POM of the resolver: a fault of the tools that no retry or option passes over
+        if str((report or {}).get('error') or '').startswith(resolve_maven.REFUSED_POM):
+            return {'status': 'failed', 'reason': 'dependencies resolver'}
         if incomplete:
             if not self.args.accept_incomplete_deps:
                 return {'status': 'failed', 'reason': incomplete}

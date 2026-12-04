@@ -41,6 +41,14 @@ A resolution that may be incomplete for a reason that passes is never cached: th
 MAVEN_CALL_SECONDS) not empty/zero. A cached resolution reports `networkErrors` [] and `mavenTimeouts` 0. `centralNetworkErrors` are the
 first 20 Central lines (see central_lines) among all the network lines of the log: the network lines that name only a
 repository the project declares do not fail a complete resolution of the runner (tools/gen/generate.py).
+A cached resolution has `resolver` (RESOLUTION_VERSION): one written by an older resolver (no field: 1) whose status is
+not `ok` is resolved again and written over, since it may have been wrong.
+The POMs the resolver writes give each repository an id of its own: when the modules declare one id for several URLs,
+the first URL keeps it and the later ones are named `<id>-2`, `<id>-3`, ... (Maven refuses a POM whose repository ids
+repeat, and the resolution would find every dependency missing).
+A POM of the resolver that Maven refuses (`The project tracto.deps:... has N error` in maven.log, after the resolver's
+Maven calls began) makes the resolution `failed` with the error `REFUSED_POM: <the problem Maven reported>`, never
+`partial`: it is a fault of the resolver, not of the project, and a failed resolution is not cached.
 The cache: `--cache`, else $TRACTO_DEPS_CACHE, else ~/.cache/tracto-deps. Maven: `mvn` on the PATH, with JAVA_HOME.
 The module: `--tracto-jar`, else $TRACTO_JAR, else target/tracto-jar-with-dependencies.jar of the module.
 """
@@ -62,6 +70,11 @@ HELP_PLUGIN = 'org.apache.maven.plugins:maven-help-plugin:3.5.1'
 LIBS = 'processed_libs'
 POM_NS = 'http://maven.apache.org/POM/4.0.0'
 REPORT_VERSION = 1
+# The version of the resolver that wrote a cached resolution: increased when a resolution that is not `ok` may be
+# different now (an older one that is `partial` or `failed` is resolved again)
+RESOLUTION_VERSION = 2
+# The error of a resolution when Maven refused a POM written by the resolver
+REFUSED_POM = 'Maven refused a POM of the resolver'
 # The version of the stubs in the cache: increased when the stub generator changes what it writes
 STUBS_VERSION = 1
 MODULE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -155,7 +168,15 @@ def synthetic_pom(artifact_id, dependencies, repositories, modules=()):
             ET.SubElement(modules_node, 'module').text = module
     if repositories:
         repositories_node = ET.SubElement(project, 'repositories')
+        # Maven refuses a POM whose repositories share an id: the first URL of an id keeps it
+        taken, ids = set(), set(repositories.values())
         for url, repository_id in sorted(repositories.items()):
+            if repository_id in taken:
+                number = 2
+                while f'{repository_id}-{number}' in ids or f'{repository_id}-{number}' in taken:
+                    number += 1
+                repository_id = f'{repository_id}-{number}'
+            taken.add(repository_id)
             repository = ET.SubElement(repositories_node, 'repository')
             ET.SubElement(repository, 'id').text = repository_id
             ET.SubElement(repository, 'url').text = url
@@ -173,6 +194,21 @@ def synthetic_pom(artifact_id, dependencies, repositories, modules=()):
                     ET.SubElement(exclusion, 'groupId').text = group_id or '*'
                     ET.SubElement(exclusion, 'artifactId').text = artifact or '*'
     return ET.tostring(project, encoding='unicode')
+
+
+def refused_pom(log_text):
+    """The problem Maven reported for a POM of the resolver (groupId tracto.deps), None when it read them all."""
+    lines = log_text.splitlines()
+    for index, line in enumerate(lines):
+        if 'The project tracto.deps:' not in line:
+            continue
+        for following in lines[index + 1:]:
+            problem = following.strip()
+            if problem.startswith('[ERROR]'):
+                problem = problem[len('[ERROR]'):].strip()
+            if problem:
+                return problem
+    return None
 
 
 # --------------------------------------------------------------------------------------------------------- Maven
@@ -628,6 +664,8 @@ def run(repo, cache, copy=False, refresh=False, tracto_jar=DEFAULT_TRACTO_JAR):
             resolution = json.load(cached)
         if not all(os.path.exists(a['jar']) for a in resolution['artifacts']):
             resolution = None
+        elif resolution.get('status') != 'ok' and resolution.get('resolver', 1) < RESOLUTION_VERSION:
+            resolution = None
     if resolution is None:
         resolution = resolve_repository(repo, cache, log_path, tracto_jar)
         try:
@@ -643,7 +681,7 @@ def run(repo, cache, copy=False, refresh=False, tracto_jar=DEFAULT_TRACTO_JAR):
         if resolution['status'] != 'failed' and not report['networkErrors'] and not report['mavenTimeouts']:
             os.makedirs(os.path.dirname(resolution_path), exist_ok=True)
             with open(resolution_path, 'w') as out:
-                json.dump(resolution, out, indent=1)
+                json.dump(dict(resolution, resolver=RESOLUTION_VERSION), out, indent=1)
         report['cached'] = False
     else:
         report['cached'] = True
@@ -696,7 +734,15 @@ def resolve_repository(repo, cache, log_path, tracto_jar):
         if not dependencies:
             resolution['status'], resolution['mode'] = 'ok', 'none'
             return resolution
+        log_start = os.path.getsize(log_path) if os.path.exists(log_path) else 0
         binaries, sources, javadocs, mode, failed = resolve(dependencies, repositories, work, log_path)
+        # A POM of the resolver that Maven refused resolved nothing: that is not a set of missing dependencies
+        with open(log_path, 'rb') as log:
+            log.seek(log_start)
+            problem = refused_pom(log.read().decode('utf-8', errors='replace'))
+        if problem:
+            resolution.update(status='failed', mode=mode, error=f'{REFUSED_POM}: {problem}')
+            return resolution
         resolution['mode'] = mode
         resolution['failed'] = [f"{d['groupId']}:{d['artifactId']}:{d['version']}" for d in failed]
         for coordinates, path in sorted(binaries.items()):

@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -85,6 +86,28 @@ class ExternalDependenciesTest(unittest.TestCase):
         self.assertIn('<scope>test</scope>', pom)
         self.assertIn('<artifactId>hamcrest-core</artifactId>', pom)
         self.assertIn('<packaging>pom</packaging>', pom)
+
+    def test_synthetic_pom_repository_ids_are_unique(self):
+        repositories = {'https://repo.maven.apache.org/maven2': 'central', 'https://repo1.maven.org/maven2': 'central',
+                        'https://a.example/r': 'central-2', 'https://b.example/r': 'x', 'https://c.example/r': 'x'}
+        root = ET.fromstring(rm.synthetic_pom('whole', [], repositories))
+        found = [(r.find('{%s}id' % rm.POM_NS).text, r.find('{%s}url' % rm.POM_NS).text)
+                 for r in root.iter('{%s}repository' % rm.POM_NS)]
+        self.assertEqual([('central-2', 'https://a.example/r'), ('x', 'https://b.example/r'),
+                          ('x-2', 'https://c.example/r'), ('central', 'https://repo.maven.apache.org/maven2'),
+                          ('central-3', 'https://repo1.maven.org/maven2')], found)
+
+    def test_synthetic_pom_without_a_repeated_id_is_unchanged(self):
+        dependency = {'groupId': 'g', 'artifactId': 'a', 'version': '1.0', 'exclusions': []}
+        repositories = {'https://repo.maven.apache.org/maven2': 'central', 'https://r.example/m2': 'r'}
+        self.assertEqual(
+            '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
+            '<groupId>tracto.deps</groupId><artifactId>whole</artifactId><version>1</version>'
+            '<packaging>pom</packaging><repositories><repository><id>r</id><url>https://r.example/m2</url>'
+            '</repository><repository><id>central</id><url>https://repo.maven.apache.org/maven2</url></repository>'
+            '</repositories><dependencies><dependency><groupId>g</groupId><artifactId>a</artifactId>'
+            '<version>1.0</version></dependency></dependencies></project>',
+            rm.synthetic_pom('whole', [dependency], repositories))
 
 
 class MavenSettingsTest(unittest.TestCase):
@@ -506,3 +529,110 @@ class MultiModuleIntegrationTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+REFUSED_LOG = """[ERROR] [ERROR] Some problems were encountered while processing the POMs:
+[ERROR] 'repositories.repository.id' must be unique: central -> https://repo.maven.apache.org/maven2 vs https://repo1.maven.org/maven2 @ line 1, column 706
+ @ 
+[ERROR] The build could not read 1 project -> [Help 1]
+[ERROR]   
+[ERROR]   The project tracto.deps:whole:1 (/private/var/folders/T/tracto-deps-4z7vwnn0/whole/pom.xml) has 1 error
+[ERROR]     'repositories.repository.id' must be unique: central -> https://repo.maven.apache.org/maven2 vs https://repo1.maven.org/maven2 @ line 1, column 706
+[ERROR] 
+"""
+PROBLEM = ("'repositories.repository.id' must be unique: central -> https://repo.maven.apache.org/maven2 "
+           "vs https://repo1.maven.org/maven2 @ line 1, column 706")
+
+
+class RefusedPomTest(unittest.TestCase):
+    def test_refused_pom(self):
+        self.assertEqual(PROBLEM, rm.refused_pom(REFUSED_LOG))
+        project = REFUSED_LOG.replace('tracto.deps:whole:1 (/private/var/folders/T/tracto-deps-4z7vwnn0/whole',
+                                      'org.example:app:1.0 (/x')
+        self.assertIsNone(rm.refused_pom(project))
+        self.assertIsNone(rm.refused_pom('[ERROR] Failed to execute goal: Could not find artifact a:b:jar:1 in central\n'))
+        self.assertIsNone(rm.refused_pom(''))
+
+    def setUp(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, work)
+        self.repo, self.cache = os.path.join(work, 'repo'), os.path.join(work, 'cache')
+        os.makedirs(self.repo)
+        with open(os.path.join(self.repo, 'pom.xml'), 'w') as out:
+            out.write('<project><modelVersion>4.0.0</modelVersion></project>')
+
+    def run_with(self, before, during, status):
+        """run() with the Maven calls replaced: the effective POM call succeeds and logs `before`; the others log
+        `during` and end with `status`."""
+        def maven(arguments, cwd, log_path, traces=True):
+            with open(log_path, 'a') as log:
+                if any(a.startswith('-Doutput=') for a in arguments):
+                    log.write(before)
+                    with open(next(a for a in arguments if a.startswith('-Doutput='))[len('-Doutput='):], 'w') as out:
+                        out.write(EFFECTIVE_POM)
+                    return 0
+                log.write(during)
+            return status
+        with mock.patch.object(rm, 'maven', maven), mock.patch.object(rm, 'generated_stubs', return_value=None):
+            return rm.run(self.repo, self.cache)
+
+    def resolutions(self):
+        directory = os.path.join(self.cache, 'resolutions')
+        return os.listdir(directory) if os.path.isdir(directory) else []
+
+    def test_a_refused_pom_fails_the_resolution(self):
+        report = self.run_with('', REFUSED_LOG, 1)
+        self.assertEqual('failed', report['status'])
+        self.assertTrue(report['error'].startswith(rm.REFUSED_POM))
+        self.assertIn('must be unique', report['error'])
+        self.assertEqual(([], []), (report['artifacts'], report['failed']))
+        self.assertEqual([], self.resolutions())
+
+    def test_lines_of_an_earlier_resolution_do_not_fail_this_one(self):
+        report = self.run_with(REFUSED_LOG, '', 0)
+        self.assertNotEqual('failed', report['status'])
+
+
+class OlderResolverCacheTest(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, work)
+        self.repo, self.cache = os.path.join(work, 'repo'), os.path.join(work, 'cache')
+        os.makedirs(self.repo)
+        with open(os.path.join(self.repo, 'pom.xml'), 'w') as out:
+            out.write('<project><modelVersion>4.0.0</modelVersion></project>')
+        self.path = os.path.join(self.cache, 'resolutions', rm.pom_hash(self.repo) + '.json')
+        self.calls = 0
+
+    def cached(self, status, resolver=None):
+        resolution = {'status': status, 'mode': 'none', 'modules': 1, 'artifacts': [], 'failed': [],
+                      'unresolvable': [], 'error': None}
+        if resolver is not None:
+            resolution['resolver'] = resolver
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, 'w') as out:
+            json.dump(resolution, out)
+
+    def run_again(self):
+        def resolve_repository(repo, cache, log_path, tracto_jar):
+            self.calls += 1
+            return {'status': 'ok', 'mode': 'none', 'modules': 1, 'artifacts': [], 'failed': [], 'unresolvable': [],
+                    'error': None}
+        with mock.patch.object(rm, 'resolve_repository', resolve_repository):
+            return rm.run(self.repo, self.cache)
+
+    def written(self):
+        with open(self.path) as f:
+            return json.load(f)
+
+    def test_cached_resolutions_of_the_older_resolver(self):
+        self.cached('partial')
+        self.assertFalse(self.run_again()['cached'])
+        self.assertEqual((1, 2, 'ok'), (self.calls, self.written()['resolver'], self.written()['status']))
+        self.cached('ok')
+        self.assertTrue(self.run_again()['cached'])
+        self.assertEqual(1, self.calls)
+        self.cached('partial', 2)
+        report = self.run_again()
+        self.assertTrue(report['cached'])
+        self.assertEqual(('partial', 1), (report['status'], self.calls))

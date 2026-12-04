@@ -416,7 +416,8 @@ came from the copy of Central first: the same outputs as with Central.
    a host that no longer exists, the `maven-default-http-blocker` of its http:// repositories), or a resolution that
    always hits its time limit. Those repositories are generated without the missing dependencies; their status has
    `incompleteDepsAccepted` true and the evidence (`deps.networkErrors`, `deps.timeout`, `deps.mavenTimeouts`), and
-   `report` counts them in `doneDeps`. Then `report` once more, for the numbers of the paper. The check of the copy
+   `report` counts them in `doneDeps`. A repository failed with `dependencies resolver` is a fault of the tools: fix
+   the resolver and run it again, do not accept it incomplete. Then `report` once more, for the numbers of the paper. The check of the copy
    of Maven Central runs on the run's own local repository, after the run (one request per second: about 2.8 hours
    per 10,000 files):
 
