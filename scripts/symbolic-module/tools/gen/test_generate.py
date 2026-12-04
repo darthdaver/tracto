@@ -1495,9 +1495,6 @@ class DependencyLicencesTest(TempDirTest):
         local = os.path.join(self.dir, 'new', 'm2')
         calls = []
         with mock.patch.dict(os.environ, {'TRACTO_MAVEN_LOCAL_REPO': local}):
-            self.pom('org.x', 'a', '1', pom_xml(['MIT']), root=os.path.join('new', 'm2'))
-            shutil.rmtree(local)  # the folder does not exist: the run creates it
-            runner, outcome, result = None, None, {}
             runner = g.Runner(args(self.dir))
             self.assertTrue(os.path.isdir(local))
             self.assertEqual(local, runner.m2)

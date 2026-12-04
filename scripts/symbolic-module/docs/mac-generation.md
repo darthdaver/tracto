@@ -347,6 +347,9 @@ came from the copy of Central first: the same outputs as with Central.
    export TRACTO_JAVA_HOME=/Users/usi/repositories/tracto/scripts/utils/resources/sdkman/candidates/java/21.0.6-amzn
    export JAVA_HOME=$TRACTO_JAVA_HOME
    export TRACTO_MAVEN_LOCAL_REPO=$M/tmp/gen/issta2027/m2
+   # before the first start only: the inventory of the empty folder (the check of G.5 needs it)
+   mkdir -p $TRACTO_MAVEN_LOCAL_REPO
+   python3 tools/gen/verify_m2.py inventory --m2 $TRACTO_MAVEN_LOCAL_REPO --out $M/tmp/gen/issta2027/m2-empty.tsv
    # the options of every start and pass of the run
    G=(--jar $M/tmp/gen/ref9.jar --repos $M/tmp/gen/issta2027/run-order.csv --deps-cache $M/tmp/gen/issta2027/deps-cache
       --xmx 12g --min-free-disk-gb 100 --keep-repos)
@@ -356,6 +359,9 @@ came from the copy of Central first: the same outputs as with Central.
    # 2. when 1 has ended with exit status 0: the fine-tuning repositories, with the limits of the design (2 h, 12 h)
    caffeinate -dims python3 tools/gen/generate.py run $RUN "${G[@]}" -j 4 >> $LOG 2>&1; echo "exit status $?"
    ```
+
+   A resumed run keeps the same `$TRACTO_MAVEN_LOCAL_REPO` and `--deps-cache`: a cached resolution does not download
+   again, so with a new local repository the licences of that repository would read "pom missing".
 
    The longer limits of part 1 were decided by the author on 2026-12-04: the time limits bound the cost of the
    fine-tuning repositories, while a project selected for the experiments must not be lost to them
@@ -402,8 +408,15 @@ came from the copy of Central first: the same outputs as with Central.
    always hits its time limit. Those repositories are generated without the missing dependencies; their status has
    `incompleteDepsAccepted` true and the evidence (`deps.networkErrors`, `deps.timeout`, `deps.mavenTimeouts`), and
    `report` counts them in `doneDeps`. Then `report` once more, for the numbers of the paper. The check of the copy
-   of Maven Central runs on the run's own local repository, after the run: `python3 tools/gen/verify_m2.py check
-   --m2 $M/tmp/gen/issta2027/m2 --before <inventory of the empty folder>`. After the run:
+   of Maven Central runs on the run's own local repository, after the run (one request per second: about 2.8 hours
+   per 10,000 files):
+
+   ```shell
+   python3 tools/gen/verify_m2.py check --m2 $M/tmp/gen/issta2027/m2 --before $M/tmp/gen/issta2027/m2-empty.tsv \
+       --results $M/tmp/gen/issta2027/m2-run-check.tsv
+   ```
+
+   After the run:
    `git worktree remove /Users/usi/repositories/tracto-run` (it holds no output).
 
 ## H. Estimate (to be redone with the numbers of phase E)
