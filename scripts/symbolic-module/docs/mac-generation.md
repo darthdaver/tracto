@@ -293,16 +293,23 @@ came from the copy of Central first: the same outputs as with Central.
    the retests included), from `scripts/symbolic-module` of this checkout:
 
    ```shell
-   ../../.venv/bin/python tools/gen/walk.py split --dir tmp/gen/issta2027/walk
+   ../../.venv/bin/python tools/gen/walk.py split --dir tmp/gen/issta2027/walk \
+       --targets tmp/gen/issta2027/walk/targets.csv
    python3 tools/gen/run_order.py --out tmp/gen/issta2027/run-order.csv
    ```
 
-   `split` writes `resources/issta2027-split.csv` (the set of every Maven repository) and
-   `resources/issta2027-targets.csv`; report the counts per set (`tmp/gen/issta2027/walk/summary.json`).
-   `run_order.py` writes the repositories of the run in the order of `generate.py run --repos`: the experiment
-   projects, the validation projects, then the fine-tuning repositories interleaved by size (seed 20261128;
-   `excluded` never). Commit the two CSV files of the split: the manifest of each start records the sha256 of the
-   split in the code of the run (next point).
+   `split` writes `resources/issta2027-split.csv` (the set of every Maven repository) and the targets (one row per
+   oracle of the new test methods of the experiment and validation projects) next to the walk's evaluations; report
+   the counts per set (`tmp/gen/issta2027/walk/summary.json`). `run_order.py` writes the repositories of the run in
+   the order of `generate.py run --repos`: the experiment projects, the validation projects, then the fine-tuning
+   repositories interleaved by size (seed 20261128; `excluded` never). Commit the split CSV: the manifest of each
+   start records the sha256 of the split in the code of the run (next point). The targets file is not committed
+   (decided by the author on 2026-12-03: 77 MB, not the final dataset, and `split` gives the same bytes from the
+   same evaluations); it goes to CSCS with the walk folder.
+
+   Done on 2026-12-04: 1,572 Maven repositories — 122 experiment (13 created after T), 20 validation, 1,416
+   fine-tuning, 14 excluded; 249,163 target oracles; 1,558 repositories in the run order. Each command run twice:
+   the same bytes (split sha256 `71fafb3a…`, targets `3c6cfc7b…`).
 2. **The code of the run in its own worktree.** Development goes on in this checkout during the run, and the runner
    reads `tools/deps/resolve_maven.py` and `tools/maven-settings.xml` from its own folder for every repository: run it
    from a `git worktree` at the commit reviewed for the run (`<commit>`: with the split of point 1), never from this
@@ -315,10 +322,10 @@ came from the copy of Central first: the same outputs as with Central.
    cd /Users/usi/repositories/tracto
    git worktree add --detach /Users/usi/repositories/tracto-run <commit>
    W=/Users/usi/repositories/tracto-run/scripts/symbolic-module
-   cp -cR scripts/symbolic-module/lib/java* $W/lib/
+   cp -cR scripts/symbolic-module/lib/java[0-9]* $W/lib/
    # the same JDK sources: no output
-   diff <(cd scripts/symbolic-module/lib && find java* -type f -print0 | sort -z | xargs -0 shasum) \
-        <(cd $W/lib && find java* -type f -print0 | sort -z | xargs -0 shasum)
+   diff <(cd scripts/symbolic-module/lib && find java[0-9]* -type f -print0 | sort -z | xargs -0 shasum) \
+        <(cd $W/lib && find java[0-9]* -type f -print0 | sort -z | xargs -0 shasum)
    ```
 
 3. **The run**, with the author's go-ahead, in `tmux`. The run folder, the jar, the list, the dependency cache and the
@@ -360,12 +367,9 @@ came from the copy of Central first: the same outputs as with Central.
 
    ```shell
    ids() {  # the ids of the repositories of $RUN whose status has one of the given reasons, comma-separated
-     python3 - "$RUN" "$@" <<'EOF'
-   import glob, json, os, sys
-   paths = glob.glob(os.path.join(sys.argv[1], 'status', '*.json'))
-   ids = [os.path.basename(p)[:-len('.json')] for p in paths if json.load(open(p)).get('reason') in sys.argv[2:]]
-   print(','.join(sorted(ids, key=int)))
-   EOF
+     python3 -c 'import glob, json, os, sys; print(",".join(sorted(
+        (os.path.basename(p)[:-5] for p in glob.glob(os.path.join(sys.argv[1], "status", "*.json"))
+         if json.load(open(p)).get("reason") in sys.argv[2:]), key=int)))' "$RUN" "$@"
    }
    GEN=(caffeinate -dims python3 tools/gen/generate.py run $RUN "${G[@]}")
    # 1. memory pressure, one repository at a time

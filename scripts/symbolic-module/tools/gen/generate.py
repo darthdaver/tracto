@@ -56,16 +56,19 @@ Subcommands:
       maven.log (the report, or the log alone when the resolver was killed before its report; a sources or javadoc jar
       that failed is logged too) with `Could not transfer artifact|metadata`, `Too Many Requests`, `status code:
       429|502|503|504`, `Connection reset`, `Connect timed out`, `Read timed out`, `UnknownHostException` (a not-found
-      is none: the copy and Central were both asked); the first 20 lines are in
-      `deps.networkErrors` (with `deps.centralNetworkErrors`, the Central lines among all of them). Network lines that name only a
-      repository the project declares (`from/to <id> (`, id not `central`/`google-central`, no Central host) do not fail a
-      resolution whose report is `ok`: the generation goes on and `deps.otherRepositoriesUnreachable` is true; a `partial`/`failed`
-      resolution, a missing report, or one Central line (id/host of Central or its copy, or no repository named) still fails. `dependencies timeout`: the resolver process hit its time limit, or a Maven call of it hit its own (`deps.mavenTimeouts`). `--retry-failed` runs them again.
-      Ways out of a repository that fails so on every retry (these cases include an artifact absent from Central, named
-      `in google-central (<copy URL>)`, `maven-default-http-blocker` for the http:// repositories of a project, and 401/403
-      from the repositories a project declares): `TRACTO_MAVEN_SETTINGS= generate.py run <run-dir> ... --retry-failed`
-      (Maven Central itself), and for the last pass `--only <ids> --retry-failed --accept-incomplete-deps`: the
-      generation goes on without those dependencies, `done` as before, `incompleteDepsAccepted` is true in its status
+      is none: the copy and Central were both asked); the first 20 lines are in `deps.networkErrors` (with
+      `deps.centralNetworkErrors`, the Central lines among all of them). Network lines that name only a repository the
+      project declares (`from/to <id> (`, id not `central`/`google-central`, no Central host) do not fail a resolution
+      whose report is `ok`: the generation goes on and `deps.otherRepositoriesUnreachable` is true; a `partial`/`failed`
+      resolution, a missing report, or one Central line (id/host of Central or its copy, or no repository named) still
+      fails. `dependencies timeout`: the resolver process hit its time limit, or a Maven call of it hit its own
+      (`deps.mavenTimeouts`). `--retry-failed` runs them again.
+      Ways out of a repository that fails so on every retry (a dependency missing while a repository the project
+      declares fails: `maven-default-http-blocker` for its http:// repositories, 401/403, a host that no longer exists;
+      or a resolution that always hits its time limit): `TRACTO_MAVEN_SETTINGS= generate.py run <run-dir> ...
+      --retry-failed` (Maven Central itself), and for the last pass `--only <ids> --retry-failed
+      --accept-incomplete-deps`: the generation goes on without those dependencies, `done` as before,
+      `incompleteDepsAccepted` is true in its status
       and `deps.networkErrors` / `deps.timeout` / `deps.mavenTimeouts` keep the evidence.
       An unexpected error of the runner fails its repository (`runner error <type>`, the traceback in
       <run-dir>/logs/<id>/runner-error.log, outputs removed, the clone kept as for any failure); the run goes on.
