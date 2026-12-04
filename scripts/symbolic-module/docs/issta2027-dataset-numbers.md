@@ -213,8 +213,15 @@ passing can be run by the experiment:
   day; https://maven-central.storage.googleapis.com/index.html; used by Apache projects' builds; not an officially
   supported Google product), through `tools/maven-settings.xml`. The files are those of Central, and we checked it:
   the local repository was inventoried before the copy was used (79,452 files), and every file the copy gave was
-  compared with the checksum Central publishes for it (`tools/gen/verify_m2.py`): **(to fill: N files, all
-  identical)**. Until 2026-12-02 the copy was the only source (a mirror of Central): a file it lacked counted as a
+  compared with the checksum Central publishes for it (`tools/gen/verify_m2.py`): the check was
+  stopped by hand at 9,039 of the 64,748 candidates: 9,006 files are as on Central, 9 are missing on both, 1 had no answer and 23
+  differ, none of them a wrong file of the copy. Two causes: 17 `.pom` files have the bytes of a repository the project
+  declares (downloaded on 2026-12-01, when the copy was a mirror in the place of Central), and 6 jars and one sources
+  jar were overwritten by the selection walk, whose `mvn clean install` writes the projects' own artifacts into
+  `~/.m2` under their coordinates (a locally installed artifact would be visible to every Maven call). The author decided
+  on 2026-12-04 that the large run starts from an empty local Maven repository of its own
+  (`$TRACTO_MAVEN_LOCAL_REPO`), and the check runs again on that repository after the run.
+  Until 2026-12-02 the copy was the only source (a mirror of Central): a file it lacked counted as a
   network failure (tried again), and the projects still refused for the network at the end were to be evaluated once
   more against Central itself, at a low rate. **From 2026-12-03 Maven asks the copy first and Central only for the
   files the copy does not give** (a 404, a late refresh, an error such as 429): the copy is a repository of a settings
@@ -346,7 +353,9 @@ T, recorded as one more measure (`seenInHistory`). **(to fill)**
   time and a 12 GB heap; outputs compressed with zstd (level 3: 53×).
 - Runner checked end to end (2026-12-03): steve, uuid, ffmpeg byte-identical to the calibration run once decompressed
   (the test statistics record the clone folder); their outputs 4.32 GB → 57.8 MB with zstd -3 (75×).
-- Runner `tools/gen/generate.py run`: every JSON output compressed with zstd; all the contextual information kept;
+- Runner `tools/gen/generate.py run`: the Maven calls use an empty local repository of the run
+  (`$TRACTO_MAVEN_LOCAL_REPO`, recorded in the manifest as `mavenLocalRepository`) and the clones ignore the machine's
+  git configuration (LFS files stay pointer files); every JSON output compressed with zstd; all the contextual information kept;
   time limits of 2 hours (oracles stage) and 12 hours (tokens stage), the timeouts retried once with doubled limits; a
   manifest of the run (commit, status, jar, configuration, JDK per repository). For the 142 experiment and validation
   projects the limits are 6 hours and 48 hours (decided by the author on 2026-12-04: the limits bound the cost of the

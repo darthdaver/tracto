@@ -51,6 +51,11 @@ Subcommands:
       marked missing). $TRACTO_MAVEN_SETTINGS replaces the path (a relative one from the folder of the start; the
       resolver gets it absolute); empty: no `-s`, Maven Central itself. The run refuses to start when the settings file
       does not exist (the error names it); the manifest records its path and sha256.
+      Local Maven repository: $TRACTO_MAVEN_LOCAL_REPO (set and not empty; a relative path from the folder of the
+      start; the resolver gets it absolute) is the local repository of every Maven call (`-Dmaven.repo.local`) and the
+      one the licences are read from; the run creates it. Unset: ~/.m2/repository. The manifest records it
+      (`mavenLocalRepository`). The clones ignore the user's and the system's git configuration
+      (GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1): LFS files stay pointer files.
       Incomplete dependencies: a repository whose resolution may miss dependencies for a reason that passes fails with
       a stable reason, its outputs removed, and is never cached by the resolver. `dependencies network`: a line of
       maven.log (the report, or the log alone when the resolver was killed before its report; a sources or javadoc jar
@@ -543,8 +548,9 @@ def has_junit_tests(repo):
 
 
 def clone(repo, commit, path, log_path, job=None):
-    """The pinned commit only, no history; True if checked out."""
-    env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
+    """The pinned commit only, no history; True if checked out. The git commands ignore the user's and the system's git
+    configuration (no smudge filters: LFS files stay pointer files)."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
     url = f'https://github.com/{repo}.git'
     os.makedirs(path)
     for command in (['git', 'init', '-q'], ['git', 'remote', 'add', 'origin', url],
@@ -686,7 +692,9 @@ class Runner:
         for d in (self.output, self.status_dir, self.work, self.logs):
             os.makedirs(d, exist_ok=True)
         self.jar = os.path.abspath(args.jar)
-        self.m2 = os.path.expanduser('~/.m2/repository')
+        self.m2 = resolve_maven.local_repository()
+        if os.environ.get('TRACTO_MAVEN_LOCAL_REPO'):
+            os.makedirs(self.m2, exist_ok=True)
         self.config = os.path.abspath(args.config)
         self.jvm = [f'-Xmx{args.xmx}']
         self.reservation = heap_bytes(args.xmx) + int(OVERHEAD_GIB * GIB)
@@ -842,6 +850,8 @@ class Runner:
             # The file the run checked and hashed (from its own folder): the resolver runs in MODULE
             settings = resolve_maven.settings_args()
             env['TRACTO_MAVEN_SETTINGS'] = settings[1] if settings else ''
+        if os.environ.get('TRACTO_MAVEN_LOCAL_REPO'):
+            env['TRACTO_MAVEN_LOCAL_REPO'] = self.m2  # absolute: the resolver runs in MODULE
         deps_log = os.path.join(self.logs, repo_id, 'deps.log')
         command = [sys.executable, RESOLVE_MAVEN, path, '--tracto-jar', self.jar]
         if self.args.deps_cache:
@@ -1117,6 +1127,8 @@ def write_manifest(run_dir, args, argv):
         'resolveMavenSha256': sha256_file(RESOLVE_MAVEN),
         # The settings of every Maven call (-s); null: no settings file, Maven Central itself
         'mavenSettings': resolve_maven.settings_record(),
+        # The local Maven repository of the run ($TRACTO_MAVEN_LOCAL_REPO; else ~/.m2/repository)
+        'mavenLocalRepository': resolve_maven.local_repository(),
         'gitCommit': first_line(git),
         'gitDirty': None if dirty is None else bool(dirty.strip()),  # None: git failed
         'source': SOURCE,

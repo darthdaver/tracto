@@ -6,6 +6,8 @@ Usage:
 
 Every Maven call passes `-s tools/maven-settings.xml` (the copy of Maven Central first, Central for the files it lacks; $TRACTO_MAVEN_SETTINGS
 replaces the path, empty: no `-s`, Maven Central itself) and `-U` (an artifact marked missing in ~/.m2 is asked again).
+$TRACTO_MAVEN_LOCAL_REPO (set and not empty; a relative path from the current folder) is the local Maven repository of
+every call (`-Dmaven.repo.local=<absolute path>`, right after the settings); unset: Maven's own, ~/.m2/repository.
 The calls of the sources and javadoc jars log each jar the dependency plugin could not resolve, with the error
 (DEPENDENCY_PLUGIN_DEBUG; its stack trace cut to the exception): a sources jar refused by Central is a network failure.
 
@@ -194,6 +196,19 @@ def settings_args():
     return ['-s', os.path.abspath(path)] if path else []
 
 
+def local_repository():
+    """The local Maven repository: the absolute path of $TRACTO_MAVEN_LOCAL_REPO when set and not empty (a relative one
+    from the current folder), else ~/.m2/repository. Read at each call."""
+    path = os.environ.get('TRACTO_MAVEN_LOCAL_REPO', '')
+    return os.path.abspath(path) if path else os.path.expanduser('~/.m2/repository')
+
+
+def local_repository_args():
+    """`-Dmaven.repo.local` of every Maven call: [] when $TRACTO_MAVEN_LOCAL_REPO is unset or empty."""
+    path = os.environ.get('TRACTO_MAVEN_LOCAL_REPO', '')
+    return [f'-Dmaven.repo.local={os.path.abspath(path)}'] if path else []
+
+
 def settings_record():
     """The settings file of the Maven calls and its sha256 (manifest, runs.json), None without one."""
     args = settings_args()
@@ -268,7 +283,8 @@ TRACE_DETAIL = re.compile(rb'\s+at \S|\s+\.\.\. \d+ more\s*$|\s*Caused by: ')
 
 def maven(arguments, cwd, log_path, traces=True):
     """Runs Maven with its output appended to the log; `traces` False: its stack traces cut (TRACE_DETAIL)."""
-    command = ['mvn', '-B', '-ntp', *settings_args(), '-U', *MAVEN_NETWORK_OPTIONS, *arguments]
+    command = ['mvn', '-B', '-ntp', *settings_args(), *local_repository_args(), '-U', *MAVEN_NETWORK_OPTIONS,
+               *arguments]
     with open(log_path, 'a') as log:
         log.write('$ ' + ' '.join(command) + '\n')
         log.flush()

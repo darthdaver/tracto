@@ -108,6 +108,31 @@ class MavenSettingsTest(unittest.TestCase):
         # the settings right after the batch options; -U: a retry asks again what ~/.m2 marked missing
         self.assertEqual(['mvn', '-B', '-ntp', '-s', '/x/s.xml', '-U'], run.call_args[0][0][:6])
 
+    def test_local_repository(self):
+        default = os.path.expanduser('~/.m2/repository')
+        for value in (None, ''):
+            with mock.patch.dict(os.environ, {'TRACTO_MAVEN_SETTINGS': '/x/s.xml'}):
+                if value is None:
+                    os.environ.pop('TRACTO_MAVEN_LOCAL_REPO', None)
+                else:
+                    os.environ['TRACTO_MAVEN_LOCAL_REPO'] = value
+                self.assertEqual(default, rm.local_repository())
+                self.assertEqual([], rm.local_repository_args())
+                self.assertFalse([a for a in self.command() if a.startswith('-Dmaven.repo.local')])
+        absolute = os.path.abspath('repo/m2')
+        with mock.patch.dict(os.environ, {'TRACTO_MAVEN_SETTINGS': '/x/s.xml', 'TRACTO_MAVEN_LOCAL_REPO': 'repo/m2'}):
+            self.assertEqual(absolute, rm.local_repository())
+            self.assertEqual([f'-Dmaven.repo.local={absolute}'], rm.local_repository_args())
+            self.assertEqual(['-s', '/x/s.xml', f'-Dmaven.repo.local={absolute}', '-U'], self.command()[3:7])
+        with mock.patch.dict(os.environ, {'TRACTO_MAVEN_SETTINGS': '', 'TRACTO_MAVEN_LOCAL_REPO': 'repo/m2'}):
+            self.assertEqual(['-ntp', f'-Dmaven.repo.local={absolute}', '-U'], self.command()[2:5])
+
+    def command(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(rm.subprocess, 'run') as run:
+            run.return_value.returncode = 0
+            rm.maven(['validate'], '.', os.path.join(work, 'maven.log'))
+        return run.call_args[0][0]
+
     def test_settings_path_is_absolute_and_checked(self):
         with mock.patch.dict(os.environ, {'TRACTO_MAVEN_SETTINGS': 'rel/s.xml'}):
             self.assertEqual(['-s', os.path.abspath('rel/s.xml')], rm.settings_args())

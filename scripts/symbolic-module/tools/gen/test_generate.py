@@ -149,6 +149,45 @@ class RepositoryTest(TempDirTest):
         self.assertEqual(1, len(fetch))
         self.assertEqual(['git', '-c', 'maintenance.auto=false', 'fetch'], fetch[0][:4])
 
+    def test_clone_ignores_the_git_configuration(self):
+        home, source = os.path.join(self.dir, 'home'), os.path.join(self.dir, 'source')
+        os.makedirs(home)
+        os.makedirs(source)
+        with open(os.path.join(home, '.gitconfig'), 'w') as f:
+            f.write('[filter "upper"]\n\tsmudge = tr a-z A-Z\n')
+        git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']
+        with open(os.path.join(source, '.gitattributes'), 'w') as f:
+            f.write('*.txt filter=upper\n')
+        with open(os.path.join(source, 'a.txt'), 'w') as f:
+            f.write('lowercase\n')
+        clean = dict(os.environ, HOME=home, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
+        subprocess.run(['git', 'init', '-q'], cwd=source, env=clean, check=True)
+        subprocess.run(['git', 'add', '.'], cwd=source, env=clean, check=True)
+        subprocess.run([*git, 'commit', '-q', '-m', 'x'], cwd=source, env=clean, check=True)
+        commit = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=source, env=clean, capture_output=True, text=True,
+                                check=True).stdout.strip()
+        environments = []
+        real = g.run_process
+
+        def run(command, log_path, cwd, seconds, job, env):
+            environments.append(env)
+            if command[:3] == ['git', 'remote', 'add']:
+                command = command[:4] + [source]
+            return real(command, log_path, cwd, seconds, job, env)
+
+        with mock.patch.dict(os.environ, {'HOME': home}):
+            os.environ.pop('GIT_CONFIG_GLOBAL', None)
+            os.environ.pop('GIT_CONFIG_NOSYSTEM', None)
+            with mock.patch.object(g, 'run_process', run):
+                self.assertTrue(g.clone('a/b', commit, os.path.join(self.dir, 'clone'),
+                                        os.path.join(self.dir, 'log.txt')))
+        with open(os.path.join(self.dir, 'clone', 'a.txt')) as f:
+            self.assertEqual('lowercase\n', f.read())
+        self.assertEqual(4, len(environments))
+        for env in environments:
+            self.assertEqual((os.devnull, '1', '0'), (env['GIT_CONFIG_GLOBAL'], env['GIT_CONFIG_NOSYSTEM'],
+                                                      env['GIT_TERMINAL_PROMPT']))
+
     def test_admission(self):
         limit, reservation = 100 * g.GIB, 14 * g.GIB
         self.assertTrue(g.can_admit(6, reservation, limit, 10 * g.GIB))   # 7 x 14 = 98
@@ -1242,8 +1281,8 @@ def pom_xml(licences=(), parent=None, namespace=True):
 
 
 class DependencyLicencesTest(TempDirTest):
-    def pom(self, g_, a, v, text):
-        return self.write(os.path.join('m2', *g_.split('.'), a, v, f'{a}-{v}.pom'), text)
+    def pom(self, g_, a, v, text, root='m2'):
+        return self.write(os.path.join(root, *g_.split('.'), a, v, f'{a}-{v}.pom'), text)
 
     def artifact(self, g_, a, v, classifier='', provided='jar'):
         return {'groupId': g_, 'artifactId': a, 'version': v, 'classifier': classifier, 'provided': provided}
@@ -1308,7 +1347,8 @@ class DependencyLicencesTest(TempDirTest):
         answer; `calls`: a list that gets the arguments of each run_process call) and the stages replaced; the report
         and the maven.log are what the resolver left in the clone."""
         runner = g.Runner(args(self.dir, **overrides))
-        runner.m2 = os.path.join(self.dir, 'm2')
+        if not os.environ.get('TRACTO_MAVEN_LOCAL_REPO'):
+            runner.m2 = os.path.join(self.dir, 'm2')
         job = g.Job({'id': '7', 'name': 'o/r', 'commit': 'c'}, runner)
         os.makedirs(os.path.join(runner.logs, '7'))
 
@@ -1450,6 +1490,51 @@ class DependencyLicencesTest(TempDirTest):
             self.assertEqual(1, runner.stage_mock.call_count)
             self.assertTrue(result['incompleteDepsAccepted'])
             self.assertEqual((report or {}).get('networkErrors', []), result['deps']['networkErrors'])
+
+    def test_local_repository_of_a_run(self):
+        local = os.path.join(self.dir, 'new', 'm2')
+        calls = []
+        with mock.patch.dict(os.environ, {'TRACTO_MAVEN_LOCAL_REPO': local}):
+            self.pom('org.x', 'a', '1', pom_xml(['MIT']), root=os.path.join('new', 'm2'))
+            shutil.rmtree(local)  # the folder does not exist: the run creates it
+            runner, outcome, result = None, None, {}
+            runner = g.Runner(args(self.dir))
+            self.assertTrue(os.path.isdir(local))
+            self.assertEqual(local, runner.m2)
+            self.pom('org.x', 'a', '1', pom_xml(['MIT']), root=os.path.join('new', 'm2'))
+            runner, outcome, result = self.generate({'cached': True, 'artifacts': [self.artifact('org.x', 'a', '1')]},
+                                                    calls=calls)
+            self.assertEqual(local, calls[0][5]['TRACTO_MAVEN_LOCAL_REPO'])
+            self.assertEqual(1, result['dependencyLicences']['withLicence'])  # the pom is only in the local repository
+            run_dir = os.path.join(self.dir, 'run')
+            os.makedirs(run_dir)
+            with mock.patch.object(g.subprocess, 'run', side_effect=FileNotFoundError('x')):
+                m = read_json_file(g.write_manifest(run_dir, args(run_dir, jar=self.write('t.jar', 'jar'),
+                                                                  config=self.write('c.json', '{}'),
+                                                                  repos=self.write('r.csv', 'id\n1\n')), ['x']))
+        self.assertEqual(local, m['mavenLocalRepository'])
+        # a relative path: the resolver gets it absolute
+        self.generate_clean_dir()
+        calls = []
+        with mock.patch.dict(os.environ, {'TRACTO_MAVEN_LOCAL_REPO': 'rel/m2'}):
+            self.generate({'cached': True, 'artifacts': []}, calls=calls)
+        self.assertEqual(os.path.abspath('rel/m2'), calls[0][5]['TRACTO_MAVEN_LOCAL_REPO'])
+        shutil.rmtree(os.path.abspath('rel'), ignore_errors=True)
+
+    def test_default_local_repository(self):
+        calls = []
+        with mock.patch.dict(os.environ):
+            os.environ.pop('TRACTO_MAVEN_LOCAL_REPO', None)
+            self.generate({'cached': True, 'artifacts': []}, calls=calls)
+            run_dir = os.path.join(self.dir, 'run')
+            os.makedirs(run_dir)
+            with mock.patch.object(g.subprocess, 'run', side_effect=FileNotFoundError('x')):
+                m = read_json_file(g.write_manifest(run_dir, args(run_dir, jar=self.write('t.jar', 'jar'),
+                                                                  config=self.write('c.json', '{}'),
+                                                                  repos=self.write('r.csv', 'id\n1\n')), ['x']))
+            self.assertEqual(os.path.expanduser('~/.m2/repository'), g.Runner(args(self.dir)).m2)
+        self.assertNotIn('TRACTO_MAVEN_LOCAL_REPO', calls[0][5])
+        self.assertEqual(os.path.expanduser('~/.m2/repository'), m['mavenLocalRepository'])
 
     def test_resolver_gets_the_settings_path_the_run_checked(self):
         # the run checks and hashes $TRACTO_MAVEN_SETTINGS from its own folder, the resolver runs in the module's

@@ -346,6 +346,7 @@ came from the copy of Central first: the same outputs as with Central.
    LOG=$M/tmp/gen/issta2027/run.log
    export TRACTO_JAVA_HOME=/Users/usi/repositories/tracto/scripts/utils/resources/sdkman/candidates/java/21.0.6-amzn
    export JAVA_HOME=$TRACTO_JAVA_HOME
+   export TRACTO_MAVEN_LOCAL_REPO=$M/tmp/gen/issta2027/m2
    # the options of every start and pass of the run
    G=(--jar $M/tmp/gen/ref9.jar --repos $M/tmp/gen/issta2027/run-order.csv --deps-cache $M/tmp/gen/issta2027/deps-cache
       --xmx 12g --min-free-disk-gb 100 --keep-repos)
@@ -400,7 +401,9 @@ came from the copy of Central first: the same outputs as with Central.
    a host that no longer exists, the `maven-default-http-blocker` of its http:// repositories), or a resolution that
    always hits its time limit. Those repositories are generated without the missing dependencies; their status has
    `incompleteDepsAccepted` true and the evidence (`deps.networkErrors`, `deps.timeout`, `deps.mavenTimeouts`), and
-   `report` counts them in `doneDeps`. Then `report` once more, for the numbers of the paper. After the run:
+   `report` counts them in `doneDeps`. Then `report` once more, for the numbers of the paper. The check of the copy
+   of Maven Central runs on the run's own local repository, after the run: `python3 tools/gen/verify_m2.py check
+   --m2 $M/tmp/gen/issta2027/m2 --before <inventory of the empty folder>`. After the run:
    `git worktree remove /Users/usi/repositories/tracto-run` (it holds no output).
 
 ## H. Estimate (to be redone with the numbers of phase E)
