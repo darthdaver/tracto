@@ -595,3 +595,124 @@ After it: the worktree of the run moves to the new commit; steve, uuid and ffmpe
 an empty local repository and an empty dependency cache and compared with `tmp/gen/ref9` (same bytes once
 decompressed, as in Task 6), with `~/.m2/repository` unchanged by the run; then the large run, on another empty
 folder.
+
+---
+
+## Addendum (2026-12-04, afternoon): a project that declares a repository id twice
+
+Found by the look at the large run, 2.5 hours after its start. `jzy3d/jzy3d-api` (id 227600, an experiment project)
+ended `done` with 588 datapoints and **none of its 27 dependencies**: `deps.status` `partial`, `counts.artifacts` 0,
+`counts.failed` 27, no network line, the resolver done in 5 seconds.
+
+Root cause (in `work/227600/processed_libs/maven.log`): Maven refused every POM the resolver wrote,
+`'repositories.repository.id' must be unique: central -> https://repo.maven.apache.org/maven2 vs
+https://repo1.maven.org/maven2`. One module of the project (`jzy3d-core/jzy3d-core/pom.xml`) declares a repository
+with the id `central` and the URL `https://repo1.maven.org/maven2`; in its effective POM it replaces the `central` of
+Maven's super POM, in the other modules `central` is `https://repo.maven.apache.org/maven2`.
+`external_dependencies` collects the repositories of all the modules by URL, so the POM of the resolver had two
+repositories with the id `central`, which Maven does not accept. Every Maven call of the resolution failed before any
+download, the resolver took it for 27 dependencies that exist nowhere (`partial`), cached that resolution, and the
+runner generated the project without them (a `partial` without a network line is a `done` by design: a dependency
+that no longer exists anywhere is a fact of the project). The same happens to any project in which two modules give
+the same repository id two URLs.
+
+Decisions (mine, to be confirmed by the author with the report of the incident):
+- The POM of the resolver gets unique repository ids; nothing changes for a project without a repeated id (the POM
+  written for it has the same bytes as before, so its resolution and its datapoints are the same).
+- A POM of the resolver that Maven refuses is a fault of the tool, never a fact of the project: the resolution is
+  `failed` with an error that says so, is not cached, and the runner fails the repository (`dependencies resolver`)
+  instead of generating it without its dependencies, with or without `--accept-incomplete-deps`.
+- A cached resolution that is not `ok` and was written before this fix is not reused (it may be a product of the
+  fault); the `ok` ones are (the fault cannot give an `ok`).
+- The large run goes on from its worktree at 483edd66, untouched. How the affected repositories are generated again
+  (a pass at the end from a worktree at the fixed commit, or a new start of the whole run) is the author's decision;
+  the option of the runner for it is a later task.
+
+### Task 16: Unique repository ids in the resolver's POM; a POM Maven refuses fails the repository
+
+**Files:**
+- Modify: `tools/deps/resolve_maven.py`
+  - `synthetic_pom(artifact_id, dependencies, repositories, modules=())`: the repositories in the order of their URLs
+    as today; the first URL of an id keeps the id; each later URL whose id is taken gets `<id>-2`, `<id>-3`, … — the
+    first such name that is neither an id of `repositories` nor already given. Without a repeated id the returned
+    string is the same as before the change.
+  - `REFUSED_POM = 'Maven refused a POM of the resolver'` and `refused_pom(log_text) -> str | None`: the problem Maven
+    reported for a POM of the resolver, None when it read them all. A POM of the resolver is refused when a line of
+    the log has `The project tracto.deps:` (Maven's `The project <groupId>:<artifactId>:<version> (<path>) has N
+    error(s)`, after `The build could not read N project(s)`); the problem is the next line that is not empty once
+    `[ERROR]` and the spaces around it are removed.
+  - `resolve_repository`: after `resolve(...)`, the part of `maven.log` written since `resolve` began is read; when
+    `refused_pom` gives a problem the resolution returned is `{'status': 'failed', 'error': f'{REFUSED_POM}:
+    {problem}', 'artifacts': [], 'failed': [], …}` with `modules`, `mode` and `unresolvable` as computed (a `failed`
+    resolution is never cached: unchanged rule).
+  - `RESOLUTION_VERSION = 2`: every resolution written to the cache has `'resolver': RESOLUTION_VERSION`; `run()`
+    does not reuse a cached resolution whose `status` is not `ok` and whose `resolver` (1 when absent) is lower than
+    2 — it resolves again and writes the new one over it (or leaves the old file when the new one is not cacheable).
+  - module documentation: the three rules, two or three sentences each.
+- Modify: `tools/gen/generate.py`: a report (or resolver output) whose `error` starts with
+  `resolve_maven.REFUSED_POM` fails the repository: `{'status': 'failed', 'reason': 'dependencies resolver'}`, its
+  outputs removed as for the other dependency failures, also with `--accept-incomplete-deps`; `deps.error` keeps the
+  problem; `--retry-failed` runs it again as any failed repository. Docstring: the reason, next to `dependencies
+  network` and `dependencies timeout`, in two sentences.
+- Modify: `docs/mac-generation.md` (G.5: one sentence — a repository failed with `dependencies resolver` is a fault
+  of the tools: fix the resolver, do not accept it incomplete).
+- Test: `tools/deps/test_resolve_maven.py`, `tools/gen/test_generate.py`
+
+**Interfaces:**
+- Consumes: `resolve_maven.synthetic_pom`, `resolve`, `resolve_repository`, `run`; the runner's handling of the
+  dependency report (`generate.py`, the block that sets `dependencies network` / `dependencies timeout`).
+- Produces: `resolve_maven.REFUSED_POM`, `resolve_maven.refused_pom(log_text)`, `resolve_maven.RESOLUTION_VERSION`,
+  the field `resolver` of a cached resolution; the runner's reason `dependencies resolver`.
+
+- [ ] **Step 1: Write the failing tests** — test_resolve_maven:
+  - `test_synthetic_pom_repository_ids_are_unique`: repositories `{'https://repo.maven.apache.org/maven2': 'central',
+    'https://repo1.maven.org/maven2': 'central', 'https://a.example/r': 'central-2', 'https://b.example/r': 'x',
+    'https://c.example/r': 'x'}` — the `<repository>` elements of the POM, in order, are (`central-2`,
+    `https://a.example/r`), (`x`, `https://b.example/r`), (`x-2`, `https://c.example/r`), (`central`,
+    `https://repo.maven.apache.org/maven2`), (`central-3`, `https://repo1.maven.org/maven2`).
+  - `test_synthetic_pom_without_a_repeated_id_is_unchanged`: for one dependency (`g:a:1.0`, no exclusions) and the
+    repositories `{'https://repo.maven.apache.org/maven2': 'central', 'https://r.example/m2': 'r'}` the returned
+    string equals a literal written in the test — the string the function returns **before** the change (run it
+    first, paste its output; the test must pass before and after the change).
+  - `test_refused_pom`: `refused_pom` on the excerpt below gives `"'repositories.repository.id' must be unique:
+    central -> https://repo.maven.apache.org/maven2 vs https://repo1.maven.org/maven2 @ line 1, column 706"`; on a
+    log where Maven could not read a POM **of the project** (`The project org.example:app:1.0 (/x/pom.xml) has 1
+    error`) and on a log with a missing artifact only, None. The excerpt (from the run):
+    ```
+    [ERROR] [ERROR] Some problems were encountered while processing the POMs:
+    [ERROR] 'repositories.repository.id' must be unique: central -> https://repo.maven.apache.org/maven2 vs https://repo1.maven.org/maven2 @ line 1, column 706
+     @ 
+    [ERROR] The build could not read 1 project -> [Help 1]
+    [ERROR]   
+    [ERROR]   The project tracto.deps:whole:1 (/private/var/folders/T/tracto-deps-4z7vwnn0/whole/pom.xml) has 1 error
+    [ERROR]     'repositories.repository.id' must be unique: central -> https://repo.maven.apache.org/maven2 vs https://repo1.maven.org/maven2 @ line 1, column 706
+    [ERROR] 
+    ```
+  - `test_a_refused_pom_fails_the_resolution`: with the Maven calls replaced as the other tests of the file do, the
+    effective POM call succeeds and the calls of `resolve` write that excerpt and fail: `run()` reports `status`
+    `failed`, `error` starting with `REFUSED_POM` and containing `must be unique`, `artifacts` and `failed` empty,
+    and writes no file under `<cache>/resolutions`. Lines of an earlier resolution already in `maven.log` (the
+    excerpt written before the resolution starts) do not fail a resolution whose own calls succeed.
+  - `test_cached_resolutions_of_the_older_resolver`: a cached `partial` resolution without `resolver` is resolved
+    again (`cached` false) and the file then has `resolver` 2; a cached `ok` one without `resolver` is reused
+    (`cached` true); a cached `partial` one with `resolver` 2 is reused; a resolution cached by `run()` has
+    `resolver` 2.
+  test_generate:
+  - `test_a_pom_of_the_resolver_refused_fails_the_repository`: the resolver's report has `status` `failed` and
+    `error` `Maven refused a POM of the resolver: 'repositories.repository.id' must be unique: …`, no network line:
+    the status is `failed` with the reason `dependencies resolver`, `deps.error` has the problem, the outputs of the
+    repository are removed, no oracles or tokens stage ran; the same with `--accept-incomplete-deps`; a report
+    `failed` with another error (`help:effective-pom failed (see maven.log)`) is treated as before the change.
+- [ ] **Step 2–4:** fail (the unchanged-POM test passes from the start), implement, pass
+  (`../../.venv/bin/python -m unittest tools/deps/test_resolve_maven.py tools/gen/test_generate.py
+  tools/gen/test_walk_build.py tools/gen/test_walk.py tools/gen/test_verify_m2.py tools/gen/test_maven_settings.py
+  tools/gen/test_run_order.py`).
+- [ ] **Step 5: Commit**, message `[SYMBOLIC MODULE] Resolver: unique repository ids in its POM; a POM Maven refuses
+  fails the repository instead of a generation without dependencies`.
+
+Never touch `/Users/usi/repositories/tracto-run` (the worktree of the large run) nor anything under
+`tmp/gen/issta2027/` (the run reads and writes there); no Maven call that uses `tmp/gen/issta2027/m2`.
+
+After it (by the controller): the fixed resolver on a copy of jzy3d-api at ecb6f87e in a scratch folder, with a local
+repository and a dependency cache of its own — its 27 dependencies resolved; and the three reference projects'
+resolver POMs unchanged.
