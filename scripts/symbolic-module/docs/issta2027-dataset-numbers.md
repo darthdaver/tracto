@@ -352,7 +352,10 @@ T, recorded as one more measure (`seenInHistory`). **(to fill)**
 - Calibration on nine reference projects (2026-11-26): 9,148 oracles datapoints, 76 minutes with 4 repositories at a
   time and a 12 GB heap; outputs compressed with zstd (level 3: 53×).
 - Runner checked end to end (2026-12-03): steve, uuid, ffmpeg byte-identical to the calibration run once decompressed
-  (the test statistics record the clone folder); their outputs 4.32 GB → 57.8 MB with zstd -3 (75×).
+  (the test statistics record the clone folder); their outputs 4.32 GB → 57.8 MB with zstd -3 (75×). Checked again on
+  2026-12-04 from the code of the large run with an empty local Maven repository and an empty dependency cache: the
+  same bytes, and no file of the machine's own Maven repository changed.
+- The large run started on 2026-12-04 at 13:02:49 (code `483edd66`, jar sha256 `8939c667…`).
 - Runner `tools/gen/generate.py run`: the Maven calls use an empty local repository of the run
   (`$TRACTO_MAVEN_LOCAL_REPO`, recorded in the manifest as `mavenLocalRepository`) and the clones ignore the machine's
   git configuration (LFS files stay pointer files); every JSON output compressed with zstd; all the contextual information kept;

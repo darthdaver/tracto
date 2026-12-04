@@ -373,6 +373,15 @@ came from the copy of Central first: the same outputs as with Central.
    continues (`--keep-repos` included, the same list and cache); the repositories without a status run again from the
    start. Exit status 2: the free disk went under 100 GB; 3: drained by `$RUN/STOP` (see the docstring of
    `generate.py`).
+
+   **Started on 2026-12-04 at 13:02:49** (worktree at `483edd66`, manifest `20261204T120250Z.json`: `gitDirty` false,
+   jar `8939c667…`, split `71fafb3a…`, settings `053e8fb7…`, Maven 3.9.4, Python 3.12.0, Java 21.0.6; the inventory of
+   the empty local repository has 0 files). Just before, from the same worktree, steve, uuid and ffmpeg were generated
+   with an empty local repository and an empty dependency cache (`tmp/gen/runner-check-m2`): 163, 369 and 586
+   datapoints, the 152 files of the calibration run (`tmp/gen/ref9`) byte-identical once decompressed (the 3
+   `test-stats-*.json` once the clone folder is replaced), the same dependencies and licences, no file of
+   `~/.m2/repository` changed (4,610 files, 259 MB, in the run's own repository). A look at the run, with the signs
+   that something is wrong: `python3 tmp/gen/issta2027/check-run.py` (in this checkout).
 4. **Every day**, from the worktree: `python3 tools/gen/generate.py report $RUN` (by status and reason, datapoints, CPU
    hours, disk; `doneDeps`: the done repositories whose dependencies met network lines) and `du -sh $RUN/work` (the
    clones: tell the author before it reaches ~100 GB). Look at the new `failed` reasons and the timeouts; a systematic
