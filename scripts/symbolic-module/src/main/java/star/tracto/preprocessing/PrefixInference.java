@@ -334,7 +334,7 @@ public final class PrefixInference {
                                                           OracleDatapoint point) throws Exception {
         PreparedTest test = prepareTest(repo, data, point);
         Map<String, String> request = new LinkedHashMap<>();
-        request.put(TEST, test.method().getDeclarationAsString() + METHOD_BODY_START + OracleInsertion.MASK + CLOSE_BLOCK_LINE);
+        request.put(TEST, test.method().clone().setBody(new BlockStmt()).toString());
         request.put(FOCAL_SOURCE_FIELD, Files.readString(test.focalFile()));
         return request;
     }
@@ -427,6 +427,21 @@ public final class PrefixInference {
                                               BlockStmt body) throws Exception {
         PreparedTest test = prepareTest(repo, data, point);
         test.method().setBody(OracleInsertion.withoutOracle(body));
+        return compile(test.unit(), output, classpath,
+                packageRoot(test.focalFile(), data.focalClass().packageIdentifier()),
+                packageRoot(test.testFile(), data.testClass().packageIdentifier()));
+    }
+
+    /**
+     * Compiles a partial test body as it is, without a placeholder: each step of the prefix/oracle cycle, so that an
+     * error is reported to the prefix model at the step that introduced it. The call to the focal class is not
+     * required here, since the first steps may come before it.
+     */
+    public static String validatePartialBody(Path repo, Path output, String classpath,
+                                             TestClazzDatapoints<OracleDatapoint> data, OracleDatapoint point,
+                                             BlockStmt body) throws Exception {
+        PreparedTest test = prepareTest(repo, data, point);
+        test.method().setBody(body.clone());
         return compile(test.unit(), output, classpath,
                 packageRoot(test.focalFile(), data.focalClass().packageIdentifier()),
                 packageRoot(test.testFile(), data.testClass().packageIdentifier()));

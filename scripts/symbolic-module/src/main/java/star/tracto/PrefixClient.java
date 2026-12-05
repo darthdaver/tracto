@@ -2,11 +2,13 @@ package star.tracto;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.javaparser.ParseProblemException;
+import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.stmt.AssertStmt;
 import com.github.javaparser.ast.stmt.BlockStmt;
 import star.tracto.data.enums.JUnitAssertionType;
 import star.tracto.preprocessing.OracleInsertion;
+import star.tracto.preprocessing.OracleCycleCursor;
 import star.tracto.preprocessing.PrefixInference;
 import star.tracto.preprocessing.components.*;
 import star.tracto.preprocessing.utils.TokensUtilsTestPrefix;
@@ -27,12 +29,9 @@ public final class PrefixClient {
     static final int DEFAULT_MAX_STEPS = 128;
     /** The JDK sources used by the prefix modes when no Java version is configured. */
     private static final String DEFAULT_JAVA_VERSION = "21";
-    private static final String CYCLE_BODY = "oracleCycleBody";
+    private static final String CYCLE_MODE = "oracleCycleMode";
     private static final String CYCLE_REJECTED = "oracleCycleRejected";
-    private static final String CYCLE_DRAFT = "oracleCycleDraft";
-    private static final String CYCLE_INSERTION_POINTS = "oracleCycleInsertionPoints";
     private static final String CYCLE_DIAGNOSTIC = "oracleCycleDiagnostic";
-    private static final String READY = "READY";
     private static final String STOP = "STOP";
     private static final String BLOCK_REQUEST_FILE = "block-request.json";
     private static final String BLOCK_RESPONSE_FILE = "block-response.txt";
@@ -77,8 +76,8 @@ public final class PrefixClient {
         }
         int maxSteps = args.length > 6 ? Integer.parseInt(args[6]) : DEFAULT_MAX_STEPS;
         PrefixGenerationMode mode = readGenerationMode(args);
-        if (mode == PrefixGenerationMode.PREFIX_ORACLE_CYCLE_LINES && maxSteps < 1) {
-            throw new IllegalArgumentException("Line generation requires a positive maxSteps");
+        if (mode.usesOracleCycle() && maxSteps < 1) {
+            throw new IllegalArgumentException("Cycle generation requires a positive maxSteps");
         }
         int replayIndex = mode == PrefixGenerationMode.TOKEN ? 7 : 8;
         Iterator<String> replay = args.length > replayIndex
@@ -237,9 +236,8 @@ public final class PrefixClient {
     }
 
     /**
-     * Alternates a prefix model insertion proposal with one oracle from original Tracto.
-     * A rejected round (invalid insertion, prefix that does not compile, or test that does not compile once the
-     * oracle is inserted) is retried once, showing the prefix model the diagnostic and its rejected proposal.
+     * Advances the mask after each accepted prefix reply and invokes Tracto on assertion requests.
+     * A rejected reply is retried once with the diagnostic and the rejected method.
      */
     private static PrefixInference.Result generatePrefixOracleCycle(
             TestClazzDatapoints<OracleDatapoint> testClass, OracleDatapoint testCase,
@@ -252,10 +250,14 @@ public final class PrefixClient {
         try {
             PrefixInference.clearCyclePublications(options.output(), caseOutput);
             var request = PrefixInference.oracleCycleTemplate(options.repo(), testClass, testCase);
-            for (; segment <= options.maxOracles() + 1; segment++) {
+            var method = StaticJavaParser.parseMethodDeclaration(request.get("test"));
+            boolean singleLine = options.mode() == PrefixGenerationMode.PREFIX_ORACLE_CYCLE_LINES;
+            request.put(CYCLE_MODE, singleLine ? "line" : "block");
+            int cursor = 0;
+            for (; segment <= options.maxSteps(); segment++) {
                 Path segmentOutput = Files.createDirectories(caseOutput.resolve("segment-" + segment));
-                request.put(CYCLE_BODY, state.body);
-                request.put(CYCLE_INSERTION_POINTS, OracleInsertion.insertionPoints(state.accepted));
+                String input = OracleCycleCursor.masked(method, cursor);
+                request.put("test", input);
                 request.remove(CYCLE_DIAGNOSTIC);
                 request.remove(CYCLE_REJECTED);
                 for (int attempt = 0; ; attempt++) {
@@ -263,25 +265,46 @@ public final class PrefixClient {
                             : Files.createDirectories(segmentOutput.resolve("prefix-repair"));
                     String proposal = null;
                     try {
-                        var generated = readCycleProposal(request, attemptOutput, originalName, options, mapper);
-                        if (generated.isEmpty()) {
-                            return state.incomplete(testName, LIMIT, start,
-                                    "Prefix line limit reached in segment " + segment);
-                        }
-                        proposal = generated.get();
+                        proposal = requestCycleReply(request, attemptOutput, originalName, options, mapper).strip();
                         Files.writeString(attemptOutput.resolve(BLOCK_RESPONSE_FILE), proposal);
                         if (STOP.equals(proposal)) {
                             if (state.validated == null) {
                                 throw new IllegalArgumentException("STOP before the first oracle");
                             }
-                            PrefixInference.publishValidatedBody(state.validatedOutput, caseOutput);
-                            return new PrefixInference.Result(testName, state.body, OK,
-                                    elapsedMillis(start), state.validated.message());
+                            var empty = OracleCycleCursor.emptyBlock(method.getBody().orElseThrow());
+                            if (empty.isPresent()) {
+                                throw new IllegalArgumentException("STOP with an empty block: fill "
+                                        + empty.get() + " before STOP");
+                            }
+                            var result = PrefixInference.validateBody(options.repo(), attemptOutput, classpath,
+                                    testClass, testCase, method.getBody().orElseThrow());
+                            if (!OK.equals(result.status())) throw new IllegalArgumentException(result.message());
+                            PrefixInference.publishValidatedBody(attemptOutput, caseOutput);
+                            return new PrefixInference.Result(testName, result.prefix(), OK,
+                                    elapsedMillis(start), result.message());
                         }
-                        if (segment > options.maxOracles()) {
-                            return state.incomplete(testName, LIMIT, start, "Oracle limit reached");
+                        var edit = OracleCycleCursor.read(input, proposal, singleLine);
+                        if (assertionCount(edit.body()) != assertionCount(method.getBody().orElseThrow())) {
+                            throw new IllegalArgumentException("Leave the new assertion to Tracto");
                         }
-                        runRound(proposal, state, attemptOutput, testClass, testCase, testName, options, classpath);
+                        int next = OracleCycleCursor.next(method.getBody().orElseThrow(), edit, cursor);
+                        if (next >= OracleCycleCursor.size(edit.body())) {
+                            throw new IllegalArgumentException("At the end of the method, add code or reply STOP");
+                        }
+                        if (edit.oracle()) {
+                            if (state.oracles >= options.maxOracles()) {
+                                return state.incomplete(testName, LIMIT, start, "Oracle limit reached");
+                            }
+                            runRound(edit.body(), state, attemptOutput, testClass, testCase, testName, options, classpath);
+                        } else {
+                            // Each step compiles, so that an error is reported at the step that introduced it
+                            String diagnostic = PrefixInference.validatePartialBody(options.repo(),
+                                    attemptOutput.resolve("prefix-validation"), classpath, testClass, testCase,
+                                    edit.body());
+                            if (!diagnostic.isEmpty()) throw new IllegalArgumentException(diagnostic);
+                        }
+                        method.setBody(edit.body());
+                        cursor = next;
                         break;
                     } catch (IllegalArgumentException | ParseProblemException rejected) {
                         if (attempt != 0) throw rejected;
@@ -293,20 +316,16 @@ public final class PrefixClient {
         } catch (Exception error) {
             return state.incomplete(testName, ERROR, start, "Segment " + segment + ": " + error);
         }
-        throw new IllegalStateException("Oracle cycle ended without a result");
+        return state.incomplete(testName, LIMIT, start, "Prefix step limit reached");
     }
 
     /**
-     * Applies one insertion, asks Tracto for its oracle, and accepts the round only if the whole test compiles.
+     * Asks Tracto for an oracle at the marker and accepts the round only if the whole test compiles.
      * Rejections that the prefix model can correct are reported as {@link IllegalArgumentException}.
      */
-    private static void runRound(String proposal, CycleState state, Path output,
+    private static void runRound(BlockStmt proposedBody, CycleState state, Path output,
                                  TestClazzDatapoints<OracleDatapoint> testClass, OracleDatapoint testCase,
                                  String testName, Options options, String classpath) throws Exception {
-        BlockStmt proposedBody = OracleInsertion.applyProposal(state.accepted, proposal);
-        if (assertionCount(proposedBody) != assertionCount(state.accepted)) {
-            throw new IllegalArgumentException("Leave the new assertion to Tracto");
-        }
         String diagnostic = PrefixInference.validateOraclePrefix(options.repo(),
                 output.resolve("prefix-validation"), classpath, testClass, testCase, proposedBody);
         if (!diagnostic.isEmpty()) throw new IllegalArgumentException(diagnostic);
@@ -324,13 +343,12 @@ public final class PrefixClient {
             throw new IllegalArgumentException("With the generated oracle " + oracle
                     + " the test is invalid: " + result.message());
         }
-        state.accept(proposedBody, result, output);
+        state.accept(result, output);
     }
 
     /** The last validated round of a prefix/oracle cycle. */
     private static final class CycleState {
         private final Path caseOutput;
-        private BlockStmt accepted = new BlockStmt();
         private String body = "";
         private PrefixInference.Result validated;
         private Path validatedOutput;
@@ -340,8 +358,7 @@ public final class PrefixClient {
             this.caseOutput = caseOutput;
         }
 
-        private void accept(BlockStmt proposedBody, PrefixInference.Result result, Path output) {
-            accepted = proposedBody;
+        private void accept(PrefixInference.Result result, Path output) {
             body = result.prefix();
             validated = result;
             validatedOutput = output;
@@ -363,58 +380,6 @@ public final class PrefixClient {
             }
             return new PrefixInference.Result(testName, body, status, elapsedMillis(start), message);
         }
-    }
-
-    private static Optional<String> readCycleProposal(Map<String, String> request, Path output, String originalName,
-                                                       Options options, ObjectMapper mapper) throws Exception {
-        if (options.mode() == PrefixGenerationMode.PREFIX_ORACLE_CYCLE_LINES) {
-            mapper.writeValue(output.resolve(BLOCK_REQUEST_FILE).toFile(), request);
-            return generateLineProposal(request, output, originalName, options, mapper);
-        }
-        return Optional.of(requestCycleReply(request, output, originalName, options, mapper).strip());
-    }
-
-    /** Collects a draft one physical line at a time before it enters the shared oracle cycle. */
-    private static Optional<String> generateLineProposal(Map<String, String> request, Path segmentOutput,
-                                                         String originalName, Options options, ObjectMapper mapper)
-            throws Exception {
-        var lineRequest = new LinkedHashMap<>(request);
-        var draft = new StringBuilder();
-        for (int lines = 0; lines <= options.maxSteps(); lines++) {
-            Path lineOutput = Files.createDirectories(segmentOutput.resolve("line-" + (lines + 1)));
-            lineRequest.put(CYCLE_DRAFT, draft.toString());
-            String response = requestCycleReply(lineRequest, lineOutput, originalName, options, mapper).stripTrailing();
-            Files.writeString(lineOutput.resolve(BLOCK_RESPONSE_FILE), response);
-            if (response.isBlank() && !draft.isEmpty()) {
-                // An empty line inside the insertion: kept, so that the next request continues after it.
-                if (lines == options.maxSteps()) return Optional.empty();
-                draft.append('\n');
-                continue;
-            }
-            if (response.isBlank() || response.lines().count() != 1) {
-                throw new IllegalArgumentException("Expected one Java line, READY or STOP");
-            }
-            switch (response.strip()) {
-                case READY -> {
-                    if (draft.isEmpty()) throw new IllegalArgumentException("READY before the first line");
-                    return Optional.of(draft.toString());
-                }
-                case STOP -> {
-                    if (!draft.isEmpty()) throw new IllegalArgumentException("STOP after starting a prefix draft");
-                    return Optional.of(STOP);
-                }
-                default -> {
-                    // A draft without its header cannot become an insertion: rejected at once, not at READY
-                    if (draft.isEmpty() && !OracleInsertion.isInsertionHeader(response)) {
-                        throw new IllegalArgumentException("Start the insertion with the line AT <block> <slot> "
-                                + "(or AT <block> <slot> ELSE), not: " + response.strip());
-                    }
-                    if (lines == options.maxSteps()) return Optional.empty();
-                    draft.append(response).append('\n');
-                }
-            }
-        }
-        throw new IllegalStateException("Prefix line generation ended without a result");
     }
 
     private static String requestCycleReply(Map<String, String> request, Path output, String originalName,

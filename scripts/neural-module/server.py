@@ -26,14 +26,11 @@ PREFIX_BLOCK_MAX_NEW_TOKENS = 256
 PREFIX_BLOCK_ENDPOINT = '/api/prefix_block'
 NEXT_TOKEN_ENDPOINT = '/api/next_token'
 PREFIX_MASK = '/*<MASK_PLACEHOLDER>*/'
-ORACLE_CYCLE_BODY = 'oracleCycleBody'
-ORACLE_CYCLE_DRAFT = 'oracleCycleDraft'
-ORACLE_CYCLE_INSERTION_POINTS = 'oracleCycleInsertionPoints'
+ORACLE_CYCLE_MODE = 'oracleCycleMode'
 ORACLE_CYCLE_DIAGNOSTIC = 'oracleCycleDiagnostic'
 ORACLE_CYCLE_REJECTED = 'oracleCycleRejected'
-# Empty lines skipped before answering with the next line of a line-mode insertion.
-PREFIX_LINE_BLANK_RETRIES = 3
-PREFIX_READY = 'READY'
+CYCLE_MASK = '<mask>'
+CYCLE_ASSERTION = '<assertion>'
 PREFIX_STOP = 'STOP'
 
 # Generic literal tokens
@@ -169,80 +166,52 @@ class Server:
 
         data = request.get_json(silent=True)
         if (not isinstance(data, dict) or not isinstance(data.get('test'), str)
-                or data['test'].count(PREFIX_MASK) != 1
                 or not isinstance(data.get('focalSource'), str)):
             return make_response(json.dumps({'error': 'Invalid prefix block request'}), 400)
-
-        before, after = data['test'].split(PREFIX_MASK, 1)
+        mode = data.get(ORACLE_CYCLE_MODE)
+        mask = CYCLE_MASK if mode is not None else PREFIX_MASK
         scenario = data.get('scenario', '')
-        if not isinstance(scenario, str):
-            return make_response(json.dumps({'error': 'Invalid scenario'}), 400)
+        if data['test'].count(mask) != 1 or not isinstance(scenario, str):
+            return make_response(json.dumps({'error': 'Invalid mask or scenario'}), 400)
         guidance = ''.join('// Scenario: ' + line + '\n' for line in scenario.splitlines())
-        cycle_body = data.get(ORACLE_CYCLE_BODY)
-        if ORACLE_CYCLE_BODY in data and not isinstance(cycle_body, str):
-            return make_response(json.dumps({'error': 'Invalid oracle cycle body'}), 400)
-        line_mode = ORACLE_CYCLE_DRAFT in data
-        draft = data.get(ORACLE_CYCLE_DRAFT)
-        insertion_points = data.get(ORACLE_CYCLE_INSERTION_POINTS)
-        diagnostic = data.get(ORACLE_CYCLE_DIAGNOSTIC, '')
-        rejected = data.get(ORACLE_CYCLE_REJECTED, '')
-        if line_mode and (cycle_body is None or not isinstance(draft, str)):
-            return make_response(json.dumps({'error': 'Invalid oracle cycle draft'}), 400)
-        if cycle_body is not None and (not isinstance(insertion_points, str) or not isinstance(diagnostic, str)
-                                       or not isinstance(rejected, str)):
-            return make_response(json.dumps({'error': 'Invalid oracle cycle insertion points or diagnostic'}), 400)
-        if cycle_body is not None:
-            instruction = (
-                '// Start with AT <block> <slot>, choosing a boundary from the list below. '
-                'Then return only the new Java statements to insert there.\n'
-                '// To add an else to an existing if at a slot marked may add ELSE, use '
-                'AT <block> <slot> ELSE and return only the statements of its new else body.\n'
-                f'// Include exactly one {PREFIX_MASK} at the next assertion position. '
-                'If the assertion result is needed later, use a local declaration such as '
-                f'Exception error = {PREFIX_MASK}; with an explicit type.\n'
-                '// Do not repeat existing code or generate an assertion yourself. '
-                'For consecutive assertions, return the header and placeholder only.\n'
-            )
-            if line_mode:
-                instruction += (
-                    '// Return exactly one next line of the insertion, starting with the AT header. '
-                    'Continue the draft at the cursor. Do not repeat draft lines or use Markdown.\n'
-                    '// Once the insertion is complete with one placeholder and all new blocks closed, '
-                    f'return {PREFIX_READY} on its own line.\n'
-                )
-                before += draft
-            else:
-                instruction += '// Return the header and insertion without surrounding braces or Markdown.\n'
-            guidance += '// Insertion points:\n' + ''.join('// ' + line + '\n' for line in insertion_points.splitlines())
-            if diagnostic:
-                if rejected:
-                    guidance += '// Previous insertion, rejected:\n' + ''.join(
-                        '// ' + line + '\n' for line in rejected.splitlines())
-                guidance += '// Correct the previous insertion using this diagnostic:\n' + ''.join(
-                    '// ' + line + '\n' for line in diagnostic.splitlines())
-            if cycle_body:
-                if not draft:
-                    guidance += f'// Return only {PREFIX_STOP} if the existing body checks the intended behavior.\n'
-                guidance += (
-                    '// Existing body for context:\n'
-                    + ''.join('// ' + line + '\n' for line in cycle_body.splitlines())
-                )
-            else:
-                guidance += '// Prepare inputs and call the focal class before the first assertion.\n'
-        else:
+        focal = '// Focal class:\n' + data['focalSource'] + '\n'
+        if mode is None:
+            before, after = data['test'].split(mask, 1)
             instruction = (
                 '// Complete only the Java test body. Set up inputs and call '
                 'a method of the focal class. Do not include assertions or Markdown.\n'
             )
-        if cycle_body is None and data.get('continuation') == 'true':
-            # Prefix/oracle cycle: the body already holds setup and assertions.
-            guidance += ('// The test body below already contains setup and assertions. Add only the next '
-                         'setup and call, or output nothing if the test is already complete.\n')
-        prompt = ('<|fim_prefix|>' + instruction
-                  + '// Focal class:\n' + data['focalSource'] + '\n' + guidance
-                  + before + '<|fim_suffix|>' + after + '<|fim_middle|>')
+            if data.get('continuation') == 'true':
+                guidance += ('// The test body below already contains setup and assertions. Add only the next '
+                             'setup and call, or output nothing if the test is already complete.\n')
+            prompt = ('<|fim_prefix|>' + instruction + focal + guidance
+                      + before + '<|fim_suffix|>' + after + '<|fim_middle|>')
+        else:
+            diagnostic = data.get(ORACLE_CYCLE_DIAGNOSTIC, '')
+            rejected = data.get(ORACLE_CYCLE_REJECTED, '')
+            if mode not in ('line', 'block') or not isinstance(diagnostic, str) or not isinstance(rejected, str):
+                return make_response(json.dumps({'error': 'Invalid oracle cycle mode or diagnostic'}), 400)
+            instruction = (
+                f'Edit only at {CYCLE_MASK}. Return the entire updated Java test method without Markdown. '
+                'Preserve all existing code. You may attach an else to the if immediately before the mask. '
+                + ('Add at most one line, or one statement with empty blocks such as if (...) {} or '
+                   'try {} catch (Exception e) {}. ' if mode == 'line' else
+                   'You may add a block of Java statements. ')
+                + f'When a check is needed here, replace only {CYCLE_MASK} with {CYCLE_ASSERTION} on its own line, '
+                f'or with a local that keeps its result, such as Exception error = {CYCLE_ASSERTION}; '
+                'with an explicit type. '
+                'Do not write a new assertion yourself. To advance past existing code, remove the mask '
+                f'without adding any code. When the test is complete, return only {PREFIX_STOP}; '
+                'an if, else, loop or try block must not stay empty.\n'
+            )
+            if diagnostic:
+                guidance += f'// Rejected reply:\n{rejected}\n// Diagnostic:\n{diagnostic}\n'
+            prompt = instruction + focal + guidance + '\nInput method:\n' + data['test'] + '\nOutput:\n'
         ids = self._tokenizer.encode(prompt, add_special_tokens=False)
         max_new_tokens = PREFIX_BLOCK_MAX_NEW_TOKENS
+        if mode is not None:
+            method_tokens = len(self._tokenizer.encode(data['test'], add_special_tokens=False))
+            max_new_tokens += method_tokens
         if len(ids) + max_new_tokens > self._max_src_length:
             return make_response(json.dumps({'error': 'Prefix block context is too long'}), 422)
 
@@ -253,29 +222,18 @@ class Server:
             if len(encoded) == 1 and encoded[0] != self._tokenizer.unk_token_id:
                 stops.add(encoded[0])
         stops.discard(None)
-        line_stop = {'stop_strings': ['\n'], 'tokenizer': self._tokenizer} if line_mode else {}
         with self._model_lock, torch.inference_mode():
-            # In line mode an empty line is kept in the context and the generation continues after it,
-            # so that the answer is the next non-empty line.
-            for _ in range(PREFIX_LINE_BLANK_RETRIES + 1 if line_mode else 1):
-                output = self._model.generate(
-                    input_ids=input_ids,
-                    attention_mask=torch.ones_like(input_ids),
-                    max_new_tokens=max_new_tokens,
-                    do_sample=False,
-                    eos_token_id=list(stops),
-                    pad_token_id=self._tokenizer.eos_token_id,
-                    **line_stop)
-                generated = output[0, input_ids.shape[1]:].tolist()
-                finished = bool(generated) and generated[-1] in stops
-                if finished:
-                    generated.pop()
-                body = self._tokenizer.decode(generated, skip_special_tokens=True)
-                if (not line_mode or finished or body.strip()
-                        or output.shape[1] + max_new_tokens > self._max_src_length):
-                    break
-                input_ids = output
-        body = body.partition('\n')[0].rstrip() if line_mode else body.strip()
+            output = self._model.generate(
+                input_ids=input_ids,
+                attention_mask=torch.ones_like(input_ids),
+                max_new_tokens=max_new_tokens,
+                do_sample=False,
+                eos_token_id=list(stops),
+                pad_token_id=self._tokenizer.eos_token_id)
+        generated = output[0, input_ids.shape[1]:].tolist()
+        if generated and generated[-1] in stops:
+            generated.pop()
+        body = self._tokenizer.decode(generated, skip_special_tokens=True).strip()
         response = make_response(json.dumps({'body': body}), 200)
         response.headers['Content-Type'] = 'application/json'
         return response
