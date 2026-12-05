@@ -38,7 +38,7 @@ public final class PrefixInference {
     private static final String PREFIX_CHOICE_LOG = "[TRACTO - Scelta] Il generatore ha risposto: %s. Ora controllo se posso accettarlo%n";
     private static final String PREFIX_STATEMENT_CHECK_LOG = "[TRACTO - Controllo] Il codice forma istruzioni complete. Provo a compilarlo";
     private static final String PREFIX_END_AVAILABLE_LOG = "[TRACTO - Controllo] Il codice compila e usa la classe da verificare: ora il generatore può scegliere END_PREFIX per terminare";
-    private static final String TEST = "test";
+    public static final String TEST_FIELD = "test";
     private static final String OK = "OK";
     private static final String EMPTY_STRING = "";
     private static final String DASH = "-";
@@ -221,7 +221,7 @@ public final class PrefixInference {
         method.setBody(StaticJavaParser.parseBlock(OPEN_BLOCK_LINE + initialBody + CLOSE_BLOCK_LINE));
         boolean continuation = !initialBody.isEmpty();
         Map<String, String> request = new LinkedHashMap<>();
-        request.put(TEST, method.getDeclarationAsString() + METHOD_BODY_START
+        request.put(TEST_FIELD, method.getDeclarationAsString() + METHOD_BODY_START
                 + (continuation ? initialBody + NEWLINE : EMPTY_STRING) + MASK + CLOSE_BLOCK_LINE);
         request.put(FOCAL_SOURCE_FIELD, Files.readString(test.focalFile()));
         if (continuation) {
@@ -231,7 +231,7 @@ public final class PrefixInference {
         mapper.writeValue(output.resolve(BLOCK_REQUEST_FILE).toFile(), request);
         boolean trace = Boolean.getBoolean(PREFIX_TRACE_PROPERTY);
         if (trace) {
-            System.out.printf(PREFIX_TRACE_TEST, request.get(TEST));
+            System.out.printf(PREFIX_TRACE_TEST, request.get(TEST_FIELD));
         }
         String body = EMPTY_STRING;
         String status = ERROR;
@@ -334,7 +334,7 @@ public final class PrefixInference {
                                                           OracleDatapoint point) throws Exception {
         PreparedTest test = prepareTest(repo, data, point);
         Map<String, String> request = new LinkedHashMap<>();
-        request.put(TEST, test.method().clone().setBody(new BlockStmt()).toString());
+        request.put(TEST_FIELD, test.method().clone().setBody(new BlockStmt()).toString());
         request.put(FOCAL_SOURCE_FIELD, Files.readString(test.focalFile()));
         return request;
     }

@@ -102,23 +102,9 @@ public final class OracleCycleCursor {
         }
     }
 
-    /**
-     * The boundary after an accepted reply. The reply adds boundaries next to the mask: after the mask for a
-     * statement, before it for an else attached to the if that precedes the mask. The cursor goes to the first of
-     * these boundaries that ends its block: inside the first block the reply created, empty (an if, else or loop to be
-     * filled) or not (after its last statement, where an assertion may be requested); otherwise after all the added
-     * code. A reply that adds nothing moves the cursor to the next boundary.
-     */
-    public static int next(BlockStmt previous, Edit edit, int cursor) {
-        List<Slot> slots = slots(edit.body());
-        int added = slots.size() - slots(previous).size();
-        if (added <= 0) return cursor + 1;
-        int first = edit.attachedElse() ? cursor : cursor + 1;
-        for (int index = first; index < first + added && index < slots.size(); index++) {
-            Slot slot = slots.get(index);
-            if (slot.position() == slot.block().getStatements().size()) return index;
-        }
-        return first + added - (edit.attachedElse() ? 0 : 1);
+    /** An attached else starts at the old boundary after its if; other replies advance one boundary. */
+    public static int next(Edit edit, int cursor) {
+        return edit.attachedElse() ? cursor : cursor + 1;
     }
 
     /**

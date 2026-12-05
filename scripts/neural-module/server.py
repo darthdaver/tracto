@@ -26,7 +26,11 @@ PREFIX_BLOCK_MAX_NEW_TOKENS = 256
 PREFIX_BLOCK_ENDPOINT = '/api/prefix_block'
 NEXT_TOKEN_ENDPOINT = '/api/next_token'
 PREFIX_MASK = '/*<MASK_PLACEHOLDER>*/'
+PREFIX_TEST_FIELD = 'test'
+PREFIX_FOCAL_SOURCE_FIELD = 'focalSource'
 ORACLE_CYCLE_MODE = 'oracleCycleMode'
+CYCLE_LINE_MODE = 'line'
+CYCLE_BLOCK_MODE = 'block'
 ORACLE_CYCLE_DIAGNOSTIC = 'oracleCycleDiagnostic'
 ORACLE_CYCLE_REJECTED = 'oracleCycleRejected'
 CYCLE_MASK = '<mask>'
@@ -165,18 +169,18 @@ class Server:
         import torch
 
         data = request.get_json(silent=True)
-        if (not isinstance(data, dict) or not isinstance(data.get('test'), str)
-                or not isinstance(data.get('focalSource'), str)):
+        if (not isinstance(data, dict) or not isinstance(data.get(PREFIX_TEST_FIELD), str)
+                or not isinstance(data.get(PREFIX_FOCAL_SOURCE_FIELD), str)):
             return make_response(json.dumps({'error': 'Invalid prefix block request'}), 400)
         mode = data.get(ORACLE_CYCLE_MODE)
         mask = CYCLE_MASK if mode is not None else PREFIX_MASK
         scenario = data.get('scenario', '')
-        if data['test'].count(mask) != 1 or not isinstance(scenario, str):
+        if data[PREFIX_TEST_FIELD].count(mask) != 1 or not isinstance(scenario, str):
             return make_response(json.dumps({'error': 'Invalid mask or scenario'}), 400)
         guidance = ''.join('// Scenario: ' + line + '\n' for line in scenario.splitlines())
-        focal = '// Focal class:\n' + data['focalSource'] + '\n'
+        focal = '// Focal class:\n' + data[PREFIX_FOCAL_SOURCE_FIELD] + '\n'
         if mode is None:
-            before, after = data['test'].split(mask, 1)
+            before, after = data[PREFIX_TEST_FIELD].split(mask, 1)
             instruction = (
                 '// Complete only the Java test body. Set up inputs and call '
                 'a method of the focal class. Do not include assertions or Markdown.\n'
@@ -189,28 +193,29 @@ class Server:
         else:
             diagnostic = data.get(ORACLE_CYCLE_DIAGNOSTIC, '')
             rejected = data.get(ORACLE_CYCLE_REJECTED, '')
-            if mode not in ('line', 'block') or not isinstance(diagnostic, str) or not isinstance(rejected, str):
+            if mode not in (CYCLE_LINE_MODE, CYCLE_BLOCK_MODE) or not isinstance(diagnostic, str) or not isinstance(rejected, str):
                 return make_response(json.dumps({'error': 'Invalid oracle cycle mode or diagnostic'}), 400)
             instruction = (
                 f'Edit only at {CYCLE_MASK}. Return the entire updated Java test method without Markdown. '
                 'Preserve all existing code. You may attach an else to the if immediately before the mask. '
                 + ('Add at most one line, or one statement with empty blocks such as if (...) {} or '
-                   'try {} catch (Exception e) {}. ' if mode == 'line' else
+                   'try {} catch (Exception e) {}. ' if mode == CYCLE_LINE_MODE else
                    'You may add a block of Java statements. ')
                 + f'When a check is needed here, replace only {CYCLE_MASK} with {CYCLE_ASSERTION} on its own line, '
                 f'or with a local that keeps its result, such as Exception error = {CYCLE_ASSERTION}; '
                 'with an explicit type. '
                 'Do not write a new assertion yourself. To advance past existing code, remove the mask '
-                f'without adding any code. When the test is complete, return only {PREFIX_STOP}; '
+                f'without adding any code. Return only {PREFIX_STOP} when the mask is at the end of the '
+                'method body and the test is complete. '
                 'an if, else, loop or try block must not stay empty.\n'
             )
             if diagnostic:
                 guidance += f'// Rejected reply:\n{rejected}\n// Diagnostic:\n{diagnostic}\n'
-            prompt = instruction + focal + guidance + '\nInput method:\n' + data['test'] + '\nOutput:\n'
+            prompt = instruction + focal + guidance + '\nInput method:\n' + data[PREFIX_TEST_FIELD] + '\nOutput:\n'
         ids = self._tokenizer.encode(prompt, add_special_tokens=False)
         max_new_tokens = PREFIX_BLOCK_MAX_NEW_TOKENS
         if mode is not None:
-            method_tokens = len(self._tokenizer.encode(data['test'], add_special_tokens=False))
+            method_tokens = len(self._tokenizer.encode(data[PREFIX_TEST_FIELD], add_special_tokens=False))
             max_new_tokens += method_tokens
         if len(ids) + max_new_tokens > self._max_src_length:
             return make_response(json.dumps({'error': 'Prefix block context is too long'}), 422)
