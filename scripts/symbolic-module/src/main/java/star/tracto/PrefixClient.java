@@ -329,7 +329,15 @@ public final class PrefixClient {
         if (assertionCount(edit.body()) != assertionCount(current)) {
             throw new IllegalArgumentException("Leave the new assertion to Tracto");
         }
-        int next = OracleCycleCursor.next(edit, cursor);
+        boolean advanceOnly = !edit.oracle() && edit.body().equals(current);
+        if (advanceOnly) {
+            var empty = OracleCycleCursor.leftEmptyBlock(current, cursor);
+            if (empty.isPresent()) {
+                throw new IllegalArgumentException("Leave no empty block: fill " + empty.get()
+                        + " before removing the mask");
+            }
+        }
+        int next = OracleCycleCursor.next(current, edit, cursor);
         if (next >= OracleCycleCursor.size(edit.body())) {
             throw new IllegalArgumentException("At the end of the method, add code or reply STOP");
         }
@@ -338,7 +346,7 @@ public final class PrefixClient {
                 return new Finished(lastValidated.incomplete(cycle.testName(), LIMIT, cycle.start(), "Oracle limit reached"));
             }
             generateAndValidateOracle(cycle, lastValidated, edit.body(), output);
-        } else if (!edit.body().equals(current)) {
+        } else if (!advanceOnly) {
             validateAddedPrefix(cycle, edit.body(), output);
         }
         return new Continue(edit.body(), next);

@@ -1,5 +1,7 @@
 package star.tracto.preprocessing;
 
+import static star.tracto.PrefixConstants.PREFIX_MASK;
+
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.nodeTypes.NodeWithStatements;
@@ -16,7 +18,6 @@ import java.util.List;
 
 /** Represents the active oracle placeholder as a statement for syntactic scope analysis. */
 public final class OracleInsertion {
-    public static final String MASK = "/*<MASK_PLACEHOLDER>*/";
     private static final String NAME = "__tracto_oracle__";
     private static final String MARKER = NAME + "()";
     /** A printed marker statement, with the declaration that may receive its value, on its own line. */
@@ -26,12 +27,12 @@ public final class OracleInsertion {
     private OracleInsertion() {}
 
     public static String parseable(String source) {
-        int index = source.indexOf(MASK);
-        if (index < 0 || source.indexOf(MASK, index + MASK.length()) >= 0 || source.contains(NAME)) {
+        int index = source.indexOf(PREFIX_MASK);
+        if (index < 0 || source.indexOf(PREFIX_MASK, index + PREFIX_MASK.length()) >= 0 || source.contains(NAME)) {
             throw new IllegalArgumentException("Expected exactly one oracle placeholder");
         }
-        String suffix = source.substring(index + MASK.length());
-        return source.replace(MASK, suffix.stripLeading().startsWith(";") ? MARKER : MARKER + ";");
+        String suffix = source.substring(index + PREFIX_MASK.length());
+        return source.replace(PREFIX_MASK, suffix.stripLeading().startsWith(";") ? MARKER : MARKER + ";");
     }
 
     public static ExpressionStmt position(BlockStmt body) {
@@ -70,7 +71,7 @@ public final class OracleInsertion {
      * a local receiving the assertion result, becomes the bare mask comment. The assignment travels separately.
      */
     public static String masked(String source) {
-        return MARKER_STATEMENT.matcher(source).replaceAll("$1" + java.util.regex.Matcher.quoteReplacement(MASK));
+        return MARKER_STATEMENT.matcher(source).replaceAll("$1" + java.util.regex.Matcher.quoteReplacement(PREFIX_MASK));
     }
 
     /**

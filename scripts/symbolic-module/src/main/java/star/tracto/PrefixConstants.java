@@ -34,8 +34,6 @@ public final class PrefixConstants {
     public static final String CHOICE_FIELD = "choice";
     public static final String STATUS_FIELD = "status";
     public static final String REASON_FIELD = "reason";
-    public static final String MASK = PREFIX_MASK;
-    public static final String END = PREFIX_END;
     public static final String CYCLE_MASK = "<mask>";
     public static final String CYCLE_ASSERTION = "<assertion>";
     public static final String INFERENCE = "inference";

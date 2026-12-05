@@ -149,8 +149,6 @@ import java.util.*;
 public final class PrefixInference {
 
 
-    public static final String MASK = star.tracto.PrefixConstants.MASK;
-    public static final String END = star.tracto.PrefixConstants.END;
     private static final Set<String> LITERALS = Set.of(TOKEN_DECIMAL_LITERAL, TOKEN_HEX_LITERAL, TOKEN_OCT_LITERAL, TOKEN_BINARY_LITERAL,
             TOKEN_FLOAT_LITERAL, TOKEN_HEX_FLOAT_LITERAL, TOKEN_CHAR_LITERAL, TOKEN_STRING_LITERAL, TOKEN_TEXT_BLOCK);
     @FunctionalInterface public interface Neural {
@@ -205,7 +203,7 @@ public final class PrefixInference {
         boolean continuation = !initialBody.isEmpty();
         Map<String, String> request = new LinkedHashMap<>();
         request.put(TEST_FIELD, method.getDeclarationAsString() + METHOD_BODY_START
-                + (continuation ? initialBody + NEWLINE : EMPTY_STRING) + MASK + CLOSE_BLOCK_LINE);
+                + (continuation ? initialBody + NEWLINE : EMPTY_STRING) + PREFIX_MASK + CLOSE_BLOCK_LINE);
         request.put(FOCAL_SOURCE_FIELD, Files.readString(test.focalFile()));
         if (continuation) {
             // Lets the model end the prefix/oracle cycle with an empty segment.
@@ -562,7 +560,7 @@ public final class PrefixInference {
         TypeDeclaration<?> type = test.type();
         MethodDeclaration method = test.method();
         // Nessun prefix di riferimento viene lasciato nel corpo o inviato al modello.
-        method.setBody(StaticJavaParser.parseBlock(OPEN_BLOCK_SPACE + MASK + CLOSE_BLOCK_SPACE));
+        method.setBody(StaticJavaParser.parseBlock(OPEN_BLOCK_SPACE + PREFIX_MASK + CLOSE_BLOCK_SPACE));
         Callable masked = TestUtils.processCallable(type, method, List.of());
         TestClazz maskedTestClass = withMaskedTest(data.testClass(), masked);
         TokensUtilsTestPrefix.PrefixSession session = new TokensUtilsTestPrefix.PrefixSession(test.testFile(), test.focalFile(), unit, method);
@@ -585,8 +583,8 @@ public final class PrefixInference {
                 boolean complete = complete(prefix);
                 boolean focal = complete && invokesFocal(method, prefix, data.focalClass());
                 if (focal && compile(unit, method, prefix, output, classpath, session).isEmpty()) {
-                    java.add(END);
-                    if (!rejected.contains(END)) System.out.println("[TRACTO - Controllo] Il codice compila e usa la classe da verificare: ora il generatore può scegliere END_PREFIX per terminare");
+                    java.add(PREFIX_END);
+                    if (!rejected.contains(PREFIX_END)) System.out.println("[TRACTO - Controllo] Il codice compila e usa la classe da verificare: ora il generatore può scegliere END_PREFIX per terminare");
                 }
                 java.removeAll(rejected);
                 if (project.isEmpty() && java.isEmpty() && generic.isEmpty()) throw new IllegalStateException(PREFIX_NO_CANDIDATES);
@@ -612,7 +610,7 @@ public final class PrefixInference {
                     if (rejected.stream().filter(s -> LITERALS.contains(s) || s.equals(IDENTIFIER_TOKEN)).count() >= 3) throw error;
                     continue;
                 }
-                if (END.equals(choice) && java.contains(END)) {
+                if (PREFIX_END.equals(choice) && java.contains(PREFIX_END)) {
                     System.out.println("[TRACTO 4/5 - Controllo] Generazione conclusa: il codice compila e chiama la classe da verificare. I test non sono stati eseguiti");
                     status = OK;
                     message = PREFIX_COMPILED;
@@ -750,7 +748,7 @@ public final class PrefixInference {
     private static String validateChoice(String choice, String proposed, StepCandidates candidates,
                                          Set<String> rejected, boolean declarationName) {
         if (choice == null || choice.isBlank() || rejected.contains(choice) || isAssertion(choice)
-                || LITERALS.contains(choice) || choice.equals(IDENTIFIER_TOKEN) || choice.equals(END)) {
+                || LITERALS.contains(choice) || choice.equals(IDENTIFIER_TOKEN) || choice.equals(PREFIX_END)) {
             return PREFIX_INVALID_CHOICE;
         }
         Set<String> generic = candidates.generic();

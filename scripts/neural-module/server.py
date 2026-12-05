@@ -207,7 +207,7 @@ class Server:
                 'Do not write a new assertion yourself. To advance past existing code, remove the mask '
                 f'without adding any code. Return only {PREFIX_STOP} when the mask is at the end of the '
                 'method body and the test is complete. '
-                'an if, else, loop or try block must not stay empty.\n'
+                'Do not remove the mask from an empty if, else, loop, try or finally block: fill it first.\n'
             )
             if diagnostic:
                 guidance += f'// Rejected reply:\n{rejected}\n// Diagnostic:\n{diagnostic}\n'
