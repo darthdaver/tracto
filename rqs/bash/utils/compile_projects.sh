@@ -82,7 +82,7 @@ while IFS=, read -r repo_id repo_name <&3; do
           attempt=1
           timeout_duration=600
           while [ $attempt -le $max_attempts ]; do
-            timeout "$timeout_duration" mvn clean install -DskipTests -Dgpg.skip=true -Dspotless.check.skip=true -Dmaven.compiler.failOnWarning=false -Dspotless.check.skip=true -Dcheckstyle.skip=true -Dlicense.skip=true -Drat.skip=true -Ddependency-check.skip=true
+            timeout "$timeout_duration" mvn clean install -DskipTests -Dgpg.skip=true -Dsigstore.skip=true -Dspotless.check.skip=true -Dmaven.compiler.failOnWarning=false -Dspotless.check.skip=true -Dcheckstyle.skip=true -Dlicense.skip=true -Drat.skip=true -Ddependency-check.skip=true
             exit_code=$?
             if [ $exit_code -eq 0 ]; then
                 echo "Compilation successful for ${repo_name} with Java version ${version}"

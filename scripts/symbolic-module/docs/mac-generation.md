@@ -276,23 +276,159 @@ Answers of the author, 2026-11-26 (after the report of phase E):
 
 ## G. The large run
 
-1. `python3 tools/gen/generate.py select` (with the author's go-ahead): writes `tmp/gen/maven-repos.csv` (Maven
-   repositories with a `pom.xml` at the root of their pinned commit, smallest first). Resumable. Report the counts
-   (Maven, not Maven, unknown).
-2. The run, in `tmux`, with `caffeinate`:
+**Runner checked end to end (2026-12-03, Task 6 of `docs/superpowers/plans/2026-11-27-runner-before-large-run.md`):**
+`generate.py run tmp/gen/runner-check --jar tmp/gen/ref9.jar --repos tmp/gen/e2e-repos.csv -j 3 --xmx 12g` with a
+fresh dependency cache, the Maven settings "copy first, Central for what it lacks" (sha256 `053e8fb7…`) and the git
+fetches without background maintenance (HEAD `ea7b7f99`): steve 163, uuid 369, ffmpeg 586 datapoints. Every output,
+once decompressed, is byte-identical to the run `tmp/gen/ref9` (same jar, 2026-11-26) for these three projects: 149 of
+152 files as they are, the 3 `test-stats-*.json` once the absolute clone folder is replaced (they record it). Against
+phase C (jar before Steps 52–53) the only other difference is ffmpeg's random anonymous-class name
+`Anonymous-45b2d3a2-…` → `Anonymous-net.bramp.ffmpeg.nut.NutReaderListener` (2 occurrences). The fingerprints have one
+row per Java file of each clone (356, 42, 135); the manifest records the settings file and its sha256. The libraries
+came from the copy of Central first: the same outputs as with Central.
+
+1. **The list and its order.** `generate.py select` is not run for this run: the list is
+   `resources/issta2027-maven-repositories.csv` and the selection walk (`tools/gen/walk.py`,
+   `docs/data-collection-issta2027.md`, step 8) decides the sets. When the walk has ended (its last `walk.py run`,
+   the retests included), from `scripts/symbolic-module` of this checkout:
 
    ```shell
-   ulimit -n 65536
-   python3 tools/gen/generate.py run tmp/gen/full --jar <jar of the final commit> -j <from phase E> --xmx 12g --min-free-disk-gb 100
+   ../../.venv/bin/python tools/gen/walk.py split --dir tmp/gen/issta2027/walk \
+       --targets tmp/gen/issta2027/walk/targets.csv
+   python3 tools/gen/run_order.py --out tmp/gen/issta2027/run-order.csv
    ```
 
-   Keep a copy of the jar used (`tmp/gen/full/tracto.jar`) and note its sha256 and the commit in the manifest. The run
-   is resumable: after an interruption (reboot, crash), the same command continues; the repositories without a status
-   run again from the start.
-3. Check every day: `python3 tools/gen/generate.py report tmp/gen/full` (by status and reason, datapoints, CPU hours,
-   disk). Look at the new `failed` reasons and the timeouts; a systematic failure (same reason in many repositories)
-   is reported to the author before it spreads.
-4. At the end: `--retry-failed -j 1` for the `memory pressure` failures; the timeouts according to decision F.4.
+   `split` writes `resources/issta2027-split.csv` (the set of every Maven repository) and the targets (one row per
+   oracle of the new test methods of the experiment and validation projects) next to the walk's evaluations; report
+   the counts per set (`tmp/gen/issta2027/walk/summary.json`). `run_order.py` writes the repositories of the run in
+   the order of `generate.py run --repos`: the experiment projects, the validation projects, then the fine-tuning
+   repositories interleaved by size (seed 20261128; `excluded` never). Commit the split CSV: the manifest of each
+   start records the sha256 of the split in the code of the run (next point). The targets file is not committed
+   (decided by the author on 2026-12-03: 77 MB, not the final dataset, and `split` gives the same bytes from the
+   same evaluations); it goes to CSCS with the walk folder.
+
+   Done on 2026-12-04: 1,572 Maven repositories — 122 experiment (13 created after T), 20 validation, 1,416
+   fine-tuning, 14 excluded; 249,163 target oracles; 1,558 repositories in the run order. Each command run twice:
+   the same bytes (split sha256 `71fafb3a…`, targets `3c6cfc7b…`).
+2. **The code of the run in its own worktree.** Development goes on in this checkout during the run, and the runner
+   reads `tools/deps/resolve_maven.py` and `tools/maven-settings.xml` from its own folder for every repository: run it
+   from a `git worktree` at the commit reviewed for the run (`<commit>`: with the split of point 1), never from this
+   checkout, and never check out anything else there until the run has ended. The worktree has only the files in
+   git: copy the JDK sources of `lib/` (not in git, 3.2 GB) into it as APFS clones (`cp -c`, no extra disk), not as
+   symbolic links (the tokens stage walks `lib/` without following them), and check the copy: the module ignores a
+   JDK missing from `lib/` with a warning only.
+
+   ```shell
+   cd /Users/usi/repositories/tracto
+   git worktree add --detach /Users/usi/repositories/tracto-run <commit>
+   W=/Users/usi/repositories/tracto-run/scripts/symbolic-module
+   cp -cR scripts/symbolic-module/lib/java[0-9]* $W/lib/
+   # the same JDK sources: no output
+   diff <(cd scripts/symbolic-module/lib && find java[0-9]* -type f -print0 | sort -z | xargs -0 shasum) \
+        <(cd $W/lib && find java[0-9]* -type f -print0 | sort -z | xargs -0 shasum)
+   ```
+
+3. **The run**, with the author's go-ahead, in `tmux`. The run folder, the jar, the list, the dependency cache and the
+   log are in `tmp/` of this checkout, given with absolute paths. The jar is `tmp/gen/ref9.jar` (the code of
+   `0190a87a`, Step 54, sha256 `8939c667…`: the jar of phase E and of the runner check); do not rebuild or overwrite
+   it until the run has ended. The dependency cache is a new folder: `~/.cache/tracto-deps/resolutions` holds
+   resolutions made before the network failures of the dependencies were detected (Tasks 8–12 of the plan above, and
+   the sources and javadoc jars since `1d32efb0`). `--keep-repos` (decided by the author on 2026-12-03): the clones
+   stay in `<run>/work`, ~45 GB expected. The JDK is the one of phase E and of the runner check (the project-local
+   Corretto 21.0.6, not in git: not in the worktree; `~/.sdkman/candidates/java/21.0.6-amzn` is the same build);
+   `mvn -version` must show Maven 3.9.4, the version the resolver was checked with.
+
+   ```shell
+   cd /Users/usi/repositories/tracto-run/scripts/symbolic-module
+   ulimit -n 65536
+   M=/Users/usi/repositories/tracto/scripts/symbolic-module
+   RUN=$M/tmp/gen/issta2027/run
+   LOG=$M/tmp/gen/issta2027/run.log
+   export TRACTO_JAVA_HOME=/Users/usi/repositories/tracto/scripts/utils/resources/sdkman/candidates/java/21.0.6-amzn
+   export JAVA_HOME=$TRACTO_JAVA_HOME
+   export TRACTO_MAVEN_LOCAL_REPO=$M/tmp/gen/issta2027/m2
+   # before the first start only: the inventory of the empty folder (the check of G.5 needs it)
+   mkdir -p $TRACTO_MAVEN_LOCAL_REPO
+   python3 tools/gen/verify_m2.py inventory --m2 $TRACTO_MAVEN_LOCAL_REPO --out $M/tmp/gen/issta2027/m2-empty.tsv
+   # the options of every start and pass of the run
+   G=(--jar $M/tmp/gen/ref9.jar --repos $M/tmp/gen/issta2027/run-order.csv --deps-cache $M/tmp/gen/issta2027/deps-cache
+      --xmx 12g --min-free-disk-gb 100 --keep-repos)
+   # 1. the 142 experiment and validation projects (the first 142 of the order): oracles 6 h, tokens 48 h
+   caffeinate -dims python3 tools/gen/generate.py run $RUN "${G[@]}" -j 4 --limit 142 \
+       --oracles-timeout 21600 --tokens-timeout 172800 >> $LOG 2>&1; echo "exit status $?"
+   # 2. when 1 has ended with exit status 0: the fine-tuning repositories, with the limits of the design (2 h, 12 h)
+   caffeinate -dims python3 tools/gen/generate.py run $RUN "${G[@]}" -j 4 >> $LOG 2>&1; echo "exit status $?"
+   ```
+
+   A resumed run keeps the same `$TRACTO_MAVEN_LOCAL_REPO` and `--deps-cache`: a cached resolution does not download
+   again, so with a new local repository the licences of that repository would read "pom missing".
+
+   The longer limits of part 1 were decided by the author on 2026-12-04: the time limits bound the cost of the
+   fine-tuning repositories, while a project selected for the experiments must not be lost to them
+   (`equinor/neqsim` and `labsai/eddi` have more than 50,000 datapoints each: 7 to 29 hours of the tokens stage at
+   the 0.5–2 s per datapoint of phase E). The two commands, with Maven 3.9.4 and Python 3.12.0 by their paths, are
+   in `tmp/gen/issta2027/launch-run.sh` (started with `tmux new-session -d -s tracto-run 'zsh <that file>'`).
+   Follow it with `tail -f $LOG` in another pane. The manifest of the start (`$RUN/manifests/`) must show the commit
+   of the worktree and `gitDirty` false. The run is resumable: after an interruption (reboot, crash), the same command
+   continues (`--keep-repos` included, the same list and cache); the repositories without a status run again from the
+   start. Exit status 2: the free disk went under 100 GB; 3: drained by `$RUN/STOP` (see the docstring of
+   `generate.py`).
+
+   **Started on 2026-12-04 at 13:02:49** (worktree at `483edd66`, manifest `20261204T120250Z.json`: `gitDirty` false,
+   jar `8939c667…`, split `71fafb3a…`, settings `053e8fb7…`, Maven 3.9.4, Python 3.12.0, Java 21.0.6; the inventory of
+   the empty local repository has 0 files). Just before, from the same worktree, steve, uuid and ffmpeg were generated
+   with an empty local repository and an empty dependency cache (`tmp/gen/runner-check-m2`): 163, 369 and 586
+   datapoints, the 152 files of the calibration run (`tmp/gen/ref9`) byte-identical once decompressed (the 3
+   `test-stats-*.json` once the clone folder is replaced), the same dependencies and licences, no file of
+   `~/.m2/repository` changed (4,610 files, 259 MB, in the run's own repository). A look at the run, with the signs
+   that something is wrong: `python3 tmp/gen/issta2027/check-run.py` (in this checkout).
+4. **Every day**, from the worktree: `python3 tools/gen/generate.py report $RUN` (by status and reason, datapoints, CPU
+   hours, disk; `doneDeps`: the done repositories whose dependencies met network lines) and `du -sh $RUN/work` (the
+   clones: tell the author before it reaches ~100 GB). Look at the new `failed` reasons and the timeouts; a systematic
+   failure (same reason in many repositories) is reported to the author before it spreads.
+5. **At the end**, the passes below, in this order, from the worktree with the variables of point 3. `--retry-failed`
+   runs every failed repository again: `--only` keeps each pass to the reasons it is for, and a pass whose list is
+   empty is skipped (an empty `--only` selects every repository).
+
+   ```shell
+   ids() {  # the ids of the repositories of $RUN whose status has one of the given reasons, comma-separated
+     python3 -c 'import glob, json, os, sys; print(",".join(sorted(
+        (os.path.basename(p)[:-5] for p in glob.glob(os.path.join(sys.argv[1], "status", "*.json"))
+         if json.load(open(p)).get("reason") in sys.argv[2:]), key=int)))' "$RUN" "$@"
+   }
+   GEN=(caffeinate -dims python3 tools/gen/generate.py run $RUN "${G[@]}")
+   # 1. memory pressure, one repository at a time
+   IDS=$(ids 'memory pressure'); [ -n "$IDS" ] && "${GEN[@]}" -j 1 --retry-failed --only "$IDS" >> $LOG 2>&1
+   # 2. the timeouts, once, with the limits doubled (decision F.4): first those of the 142 experiment and validation
+   #    projects, from their own limits (12 h, 96 h), then the others (4 h, 24 h)
+   "${GEN[@]}" -j 4 --retry-timeouts --limit 142 --oracles-timeout 21600 --tokens-timeout 172800 >> $LOG 2>&1
+   "${GEN[@]}" -j 4 --retry-timeouts >> $LOG 2>&1
+   # 3. the dependencies, with Maven Central only (no settings file)
+   IDS=$(ids 'dependencies network' 'dependencies timeout')
+   [ -n "$IDS" ] && TRACTO_MAVEN_SETTINGS= "${GEN[@]}" -j 4 --retry-failed --only "$IDS" >> $LOG 2>&1
+   # 4. those still failed so: generated without the missing dependencies
+   IDS=$(ids 'dependencies network' 'dependencies timeout')
+   [ -n "$IDS" ] && "${GEN[@]}" -j 4 --retry-failed --only "$IDS" --accept-incomplete-deps >> $LOG 2>&1
+   ```
+
+   Pass 3: Central may refuse again (429, in `deps.centralNetworkErrors`): then wait and run pass 3 again before pass
+   4. Pass 4 is for what no retry can fix: a dependency missing while a repository the project declares fails (401/403,
+   a host that no longer exists, the `maven-default-http-blocker` of its http:// repositories), or a resolution that
+   always hits its time limit. Those repositories are generated without the missing dependencies; their status has
+   `incompleteDepsAccepted` true and the evidence (`deps.networkErrors`, `deps.timeout`, `deps.mavenTimeouts`), and
+   `report` counts them in `doneDeps`. A repository failed with `dependencies resolver` is a fault of the tools: fix
+   the resolver and run it again, do not accept it incomplete. Then `report` once more, for the numbers of the paper.
+   The check of the copy
+   of Maven Central runs on the run's own local repository, after the run (one request per second: about 2.8 hours
+   per 10,000 files):
+
+   ```shell
+   python3 tools/gen/verify_m2.py check --m2 $M/tmp/gen/issta2027/m2 --before $M/tmp/gen/issta2027/m2-empty.tsv \
+       --results $M/tmp/gen/issta2027/m2-run-check.tsv
+   ```
+
+   After the run:
+   `git worktree remove /Users/usi/repositories/tracto-run` (it holds no output).
 
 ## H. Estimate (to be redone with the numbers of phase E)
 

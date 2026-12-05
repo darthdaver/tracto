@@ -29,8 +29,9 @@ Started on 2026-11-27. The leakage cutoff is written **T = 2026-03-02** througho
 - **SEART GitHub Search** (https://seart-ghs.si.usi.ch/), export of **2026-11-26** (made by the author):
   `resources/seart-github-repos-updated.csv`, **5,095 repositories**.
 - Criteria of the query: main language Java; at least 100 commits (observed minimum 103), at least 10 contributors, at
-  least 10 stars, at least 50 issues; last commit after the cutoff (observed: from 2026-03-15 to 2026-11-05; the exact
-  date range of the query: **(to fill, from the author)**).
+  least 10 stars, at least 50 issues; **last commit on or after 2026-03-15**, two weeks after the cutoff, so that the
+  projects were still active after it (observed: from 2026-03-15 to 2026-11-05). A repository whose last commit falls
+  between the cutoff and 2026-03-15 would have at most two weeks of new tests.
 - Each repository is pinned to the last commit SEART recorded (`lastCommitSHA`): every result is reproducible at that
   commit.
 - Only this export is used. An earlier list (4,517 repositories, collected in 2025) is not used: its activity window
@@ -98,7 +99,12 @@ vert-x3 22, googleapis 20); 28 archived repositories.
     ours, one project out of 34 gave 16% of the oracles).
 - **Validation set: 5 projects per group (30)**, chosen in the same way, for early stopping.
 - **Fine-tuning set: all the other Maven repositories**, generated in a seeded random order balanced by size, within
-  a time limit.
+  a time limit. **Every test of a fine-tuning repository is used for training**, written before or after the cutoff:
+  the cutoff matters only for the targets of the experiments.
+- The experiment projects are excluded entirely from the fine-tuning, their old tests included: training on a
+  project's own tests would teach the model its helpers and style and inflate the results on its new tests. Their
+  old tests still appear at inference, as context (the other tests of the class), as for any developer. The
+  validation projects are excluded from the fine-tuning too; all their tests serve the early stopping.
 - Results reported per oracle and per project; the overall figure weights the two JUnit groups by their real share in
   the list (the 50/50 design over-represents JUnit 4 in tests written after T).
 
@@ -113,35 +119,117 @@ deadline.
 
 ### Eligibility of an experiment or validation project
 
-1. At least 10 oracles in **test methods added after T**: methods (`@Test`, `@ParameterizedTest`) added by commits
-   whose author and committer dates are both after T, still present at the pinned commit, and whose normalized body
-   did not exist in the repository at T (moved, renamed or copied tests are not targets). An oracle whose test
-   prefix and assertion, local variable names aside, already existed in a test of the repository at T is not a target
-   either (a copy-paste of an older test).
+1. At least 10 oracles in **test methods added after T**, counted with the default filter below. A test method is
+   *new* when its name (class and method) and its normalized body (comments, whitespace and local variable names
+   aside) both did not exist in the repository at T: a moved or renamed test is not new. Test annotations as the
+   module: `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory`, `@TestTemplate`, `@Theory`.
+   **Every new test method is kept in the dataset with its measures** (decided by the author on 2026-11-30): nothing
+   is dropped for leakage or similarity at this stage, so that the experiments can be repeated with more or less
+   restrictive filters. The measures, per oracle, in `resources/issta2027-targets.csv`:
+   - `oldLines`: the lines of the method whose author or committer date is before T (`git blame -w -M -C -C`, which
+     ignores whitespace changes and follows lines moved or copied from other files of the same commit): a test
+     written before T and merged after it (e.g. a rebased pull request), reformatted, or moved and edited;
+   - `duplicate`: the oracle, with its test prefix and local names aside, already existed in a test of the
+     repository at T (a copy of an older test);
+   - `seen`: the assertion alone already appeared in a test at T;
+   - `similarity`, `mostSimilar`: below.
+
+   **Default filter** (the main experiment, and the eligibility of a project): `oldLines` = 0 and not `duplicate`.
+   Only oracles of JUnit 4 or Jupiter test classes count toward the 10. Test files: `*.java` under `src/test/`,
+   except `src/test/resources/` and archetype templates. A repository created before T whose history starts after T
+   (rewritten history), or with a test file at T that tree-sitter cannot parse, is refused (about 1% of the projects
+   in a probe on 134 repositories). The history since T is fetched shallow and deepened until every boundary commit
+   is dated before T.
 2. It **builds and these tests pass** at the pinned commit, because the experiments run the generated oracles. JDKs
-   tried: 8, 11, 17, 21, 25, 26, 27 (Amazon Corretto), the one matching the Java version the project declares first.
+   tried: 8, 11, 17, 21, 25, 26, 27 (Amazon Corretto), the one matching the Java version the project declares first
+   (21 first when none is declared). Build: `mvn clean install -DskipTests` with the flags of the correctness
+   experiment; tests: `mvn test -Dtest=<targets> -DargLine= -Dmaven.test.failure.ignore=true` (as the correctness
+   experiment, which blanks `argLine`), results read from the surefire reports. Whether a project is multi-module is
+   recorded.
 3. Its owner has a **single Maven repository** in the list (section 6).
 
 ### Similarity of the targets to the tests written before the cutoff
 
-Decided on 2026-11-27. A new test that resembles the older tests of its project (same class, same pattern, other
-values) is not leakage: its oracle differs, and this is the usual situation in which developers write tests (Tracto
-even receives the other tests of the class as context). Only a copy is leakage, and copies are removed (eligibility
-1). The resemblance is measured for every target, computed during the selection, when the state of the repository at
-T is at hand:
+Decided on 2026-11-27, revised by the author on 2026-11-30. A new test that resembles the older tests of its project
+(same class, same pattern, other values) is not leakage in itself: its oracle differs, and this is the usual situation
+in which developers write tests (Tracto even receives the other tests of the class as context). A copy, or a test
+written before T, may be. Instead of fixing one threshold now, every new test is kept with its measures, computed
+during the selection (the only moment the state of the repository at T is at hand), and the experiments filter them:
 
-- `similarity`: the largest Jaccard similarity of token multisets (local variable names normalized) between the target
-  test method and a test method of the repository at T (the measure of Allamanis, *The Adverse Effects of Code
-  Duplication in Machine Learning Models of Code*, Onward! 2019, who calls near-duplicates the pairs at 0.7 or more);
-- `oraclesSeen`: whether the assertion alone (normalized) already appeared in a test at T (common assertions such as
+- `similarity`: the largest Jaccard similarity of token multisets (local variable names normalized) between the new
+  test method and a test method of the repository at T, with that method in `mostSimilar` (the measure of Allamanis,
+  *The Adverse Effects of Code Duplication in Machine Learning Models of Code*, Onward! 2019, who calls near-duplicates
+  the pairs at 0.7 or more);
+- `seen`: the assertion alone (normalized) already appeared in a test at T (common assertions such as
   `assertEquals(0, list.size())` are expected);
-- `duplicates`: the oracles removed as copies.
+- `duplicate`: the oracle and its test prefix already existed at T (a copy);
+- `oldLines`: lines written or committed before T.
 
-For the paper: the distribution of `similarity` and `oraclesSeen` over the targets; the results of each approach by
-similarity range; a sensitivity analysis without the targets at 0.7 or more. **(to fill)**
+Planned experiments: the main one with the default filter (`oldLines` = 0, not `duplicate`); the same approaches with
+stricter thresholds on `similarity` (e.g. below 0.7, below 0.5) and without `seen` oracles; the results of each approach
+by similarity range. The filter is a script applied to the targets file (one row per oracle of the new tests of the
+experiment and validation projects: 249,163 rows, written by `walk.py split` to `tmp/gen/issta2027/walk/targets.csv`,
+sha256 `3c6cfc7b…`; not in git by the author's decision of 2026-12-03 — 77 MB, and the same evaluations give the same
+bytes — kept with the selection's folder) together with the mapping of the targets to the datapoints (after the
+generation). **(to fill)**: the distributions of the measures over the targets; the size of the experiment set under
+each filter.
 
 The same measures between the targets and the fine-tuning data (other repositories) are computed after the
 generation (section 6, check 4, extended to near-duplicates).
+
+### Environment of the selection and of the correctness experiment
+
+Decided with the author on 2026-11-30. The selection builds and runs the tests on the machine where the correctness
+experiment will run them (macOS 27 on Apple silicon, Maven 3.9.4, Amazon Corretto JDKs), so that a target counted as
+passing can be run by the experiment:
+
+- **No Docker.** Tests that need external services started in containers (databases or brokers through
+  Testcontainers, Quarkus dev services) count as not passing; the other tests of the same projects still count.
+  Reasons: such tests depend on container images pulled at run time (tags that move), on the network and on timing,
+  so they are hard to reproduce; the experiment runs every generated oracle, and starting containers for each run
+  would cost hours per project; they run the containers of unknown projects on the machine; and the approach targets
+  the oracle of a test, which these tests do not need to show. Scope stated in the paper: tests that run without
+  external services.
+- **Multi-module projects are eligible** (multi-module is recorded per project); the correctness experiment's script,
+  which compiles the tests of the root module only, is extended to run each target in its module before the
+  experiments.
+- Projects whose build refuses the operating system (e.g. a Maven enforcer rule requiring Linux:
+  `tmseidel/ai-git-bot`) are refused: they could not run in the experiment either. Likewise a project that needs
+  Maven 4 (`modelVersion` 4.1.0: `morphiaorg/morphia`) or Docker to build (`docker-maven-plugin`:
+  `yugabyte/debezium-connector-yugabytedb`).
+- **Build flags** (those of the correctness experiment, `rqs/bash/rq2_correctness_all.sh`): `-Dgpg.skip=true
+  -Dsigstore.skip=true -Dspotless.check.skip=true -Dmaven.compiler.failOnWarning=false -Dcheckstyle.skip=true
+  -Dlicense.skip=true -Drat.skip=true -Ddependency-check.skip=true`. `-Dsigstore.skip=true` was added on 2026-12-01
+  to both: the `sign` goal of sigstore-maven-plugin opens a browser to log in and waits (`mercadopago/sdk-java` timed
+  out three times, then built with JDK 11); signing is no part of building, as for gpg.
+- **Libraries from a copy of Maven Central** (decided with the author on 2026-12-01; from 2026-12-03 the copy first,
+  Central for what it lacks, see the end of this paragraph). On 2026-11-30, about two hours
+  into the selection (~63,000 files downloaded into the local Maven repository), Maven Central started refusing our
+  downloads with *429 Too Many Requests*: its consumption limits per network address, which Sonatype does not publish
+  in numbers; blocks are temporary but grow up to 30 days when the traffic goes on
+  (https://central.sonatype.org/faq/429-error/). The selection was stopped (the 52 projects refused meanwhile,
+  labelled network failures, were evaluated again) and from then on the tools download what goes to Central from its
+  copy on Google Cloud Storage (https://maven-central-eu.storage-download.googleapis.com/maven2/, refreshed 4 times a
+  day; https://maven-central.storage.googleapis.com/index.html; used by Apache projects' builds; not an officially
+  supported Google product), through `tools/maven-settings.xml`. The files are those of Central, and we checked it:
+  the local repository was inventoried before the copy was used (79,452 files), and every file the copy gave was
+  compared with the checksum Central publishes for it (`tools/gen/verify_m2.py`): the check was
+  stopped by hand at 9,039 of the 64,748 candidates: 9,006 files are as on Central, 9 are missing on both, 1 had no answer and 23
+  differ, none of them a wrong file of the copy. Two causes: 17 `.pom` files have the bytes of a repository the project
+  declares (downloaded on 2026-12-01, when the copy was a mirror in the place of Central), and 6 jars and one sources
+  jar were overwritten by the selection walk, whose `mvn clean install` writes the projects' own artifacts into
+  `~/.m2` under their coordinates (a locally installed artifact would be visible to every Maven call). The author decided
+  on 2026-12-04 that the large run starts from an empty local Maven repository of its own
+  (`$TRACTO_MAVEN_LOCAL_REPO`), and the check runs again on that repository after the run.
+  Until 2026-12-02 the copy was the only source (a mirror of Central): a file it lacked counted as a
+  network failure (tried again), and the projects still refused for the network at the end were to be evaluated once
+  more against Central itself, at a low rate. **From 2026-12-03 Maven asks the copy first and Central only for the
+  files the copy does not give** (a 404, a late refresh, an error such as 429): the copy is a repository of a settings
+  profile (id `google-central`) instead of a mirror, and Maven's order is the copy, the repositories of the project,
+  Central. Central still receives the files the copy lacks and the `maven-metadata.xml` lists. A not-found is then a
+  real absence (both were asked), no longer a network failure. Repositories that a project declares itself are
+  contacted directly. VPNs or other ways to change our address were ruled out: Sonatype treats
+  them as evading the limits.
 
 ### Selection procedure
 
@@ -150,9 +238,69 @@ T and checked; an eligible candidate fills its group (size × JUnit version) unt
 to validation. Every candidate and the reason it was refused are written to a CSV file. A group that cannot be
 filled is reported as it is, never filled from another group.
 
-Candidates (Maven, owner with a single Maven repository): small 196, medium 249, large 266.
+Candidates (Maven, created before T, owner with a single Maven repository): small 194, medium 248, large 257; plus
+the 19 repositories created after T, evaluated apart.
 
-Results **(to fill)**: seed; candidates examined per group; refused by reason; accepted per group; oracles per group.
+Results (selection of 2026-11-30 to 2026-12-03, seed 20261127; size bounds 13,207 and 50,647 Java code lines; set
+of every repository in `resources/issta2027-split.csv`, sha256 `71fafb3a…`):
+
+| Group | Candidates | Examined | Eligible | JUnit 4: experiment + validation (more eligible) | Jupiter: experiment + validation (more eligible) |
+|---|---|---|---|---|---|
+| small | 194 | 194 | 38 | 9 + 0 (0) | 20 + 5 (4) |
+| medium | 248 | 248 | 67 | 20 + 0 (0) | 20 + 5 (22) |
+| large | 257 | 256 | 86 | 20 + 5 (2) | 20 + 5 (27) |
+
+Not filled: small/JUnit 4 (9 projects; every small candidate was examined) and the validation projects of
+small/JUnit 4 and medium/JUnit 4 (none; every candidate examined). One large candidate was not examined
+(`eclipse-rdf4j/rdf4j`, 241st of its order: both large groups were full before it).
+
+| Refused because | small | medium | large |
+|---|---|---|---|
+| fewer than 10 oracles in new tests | 140 | 153 | 109 |
+| fewer than 10 oracles in new tests that pass | 4 | 4 | 13 |
+| does not build with any JDK | 12 | 20 | 39 |
+| does not build, with network errors in the log (see below) | 0 | 4 | 2 |
+| unreadable test file at the cutoff | 0 | 0 | 6 |
+| history starts after the cutoff although created before it | 0 | 0 | 1 |
+
+The 6 refusals with network errors are not failures of our network: 4 projects need credentials for the repositories
+they declare (GitHub Packages or JitPack, *401 Unauthorized*: `felleslosninger/efm-integrasjonspunkt`,
+`OmniTrustILM/core`, `spiculedata/saiku`, `eiffel-community/eiffel-intelligence`), one needs Docker to build
+(`yugabyte/debezium-connector-yugabytedb`), one runs integration tests against a server during the build
+(`forcedotcom/dataloader`).
+
+Oracles of the new tests that pass (default filter), experiment / validation: small JUnit 4 314 / 0, small Jupiter
+1,172 / 315, medium JUnit 4 7,347 / 0, medium Jupiter 4,477 / 2,132, large JUnit 4 5,869 / 925, large Jupiter
+55,341 / 49,478. Repositories created after T: 19, of which 13 experiment projects (large/Jupiter 10, medium/Jupiter
+1, small/Jupiter 2; 80,245 oracles) and 6 excluded (3 with fewer than 10 oracles in new tests, 1 with fewer than 10
+that pass, 1 that does not build, 1 duplicate of another: `matevip/mateclaw` of `mateaix/mateclaw`). In total: 122
+experiment projects (154,765 oracles; 69 multi-module), 20 validation projects (52,850 oracles; 13 multi-module),
+1,416 fine-tuning repositories, 14 excluded (the 6 above, 7 with the owner and 1 with the repository name of an
+experiment or validation project).
+
+Per experiment project the oracles are very uneven: median 103, third quartile 468, 90th percentile 1,553, maximum
+42,315. Two projects hold most of the oracles of large/Jupiter: `equinor/neqsim` 42,315 of the 55,341 experiment
+oracles, `labsai/eddi` 47,069 of the 49,478 validation oracles (eddi: 41 test files at T, 1,888 at the pinned
+commit). Decided by the author on 2026-12-03 and 2026-12-04: the selection stays as it is and nothing is removed; in
+the experiments the oracles of a project are capped and sampled for diversity (each oracle gets a *shape*: literals
+and local names hidden; the sample goes through the classes, then the methods, taking the least-used shape first,
+at random with a fixed seed among equals), and the results are also reported by how common the shape is. **(to fill:
+the cap, the shapes per project, the size of the experiment set)**
+
+Incidents of the selection, each found and repaired before the results above:
+- Maven Central's *429* (2026-11-30): see "Libraries from a copy of Maven Central"; the 52 projects refused meanwhile
+  were evaluated again.
+- 8 clones failed (4 in a DNS outage, 4 with git's `shallow file has changed since we read it`: git 2.54 starts a
+  background maintenance after each fetch, which rewrote that file during the next one); fetches now run with
+  `maintenance.auto=false`, and the 24 projects refused for a clone or the network were evaluated again on
+  2026-12-03: 5 became eligible.
+- 2 projects with tens of thousands of new tests (`equinor/neqsim` 11,891, `labsai/eddi` 24,006) were refused with
+  no passing test: the list of tests given to Maven (`-Dtest=…`, 610 KB and 987 KB) exceeded the operating system's
+  limit for a command line, so no test ran. Such a list now goes through `.mvn/maven.config`; both were evaluated
+  again on 2026-12-03 with the new tests already found (finding them took 13.3 h for neqsim) and are eligible.
+  Every log of the selection was searched for the same error: no other project.
+- The test runs of all the evaluated projects were searched for network errors (2026-12-03): none in a refused
+  project.
 
 ## 6. No similar projects on both sides
 
@@ -179,6 +327,13 @@ The experiment projects are excluded entirely from the fine-tuning. Similar proj
 Not guaranteed (threats to validity): a similar style between unrelated projects (same style guide, same template),
 which has no measurable definition; edited copies of files, which exact fingerprints do not catch.
 
+Threats on what counts as new (found by the final review of the selection code): seen only from the history since T,
+a test deleted before T and restored after it, a commented-out test re-enabled after T, and a pull request written
+before T but squash-merged after it look new; JUnit 3 tests (no annotation) migrated after T look new except for
+their old lines; targets declared in abstract classes are never reported as passing (they run under the names of the
+subclasses). Planned mitigation for the chosen projects: a search of the target bodies in their full history before
+T, recorded as one more measure (`seenInHistory`). **(to fill)**
+
 ## 7. Scope of the oracles
 
 - An oracle is the last assertion of a test prefix: an `assert` statement or a call to `assertAll`,
@@ -196,13 +351,48 @@ which has no measurable definition; edited copies of files, which exact fingerpr
   configuration of dataset v4; JavaParser 3.28.2 at language level Java 26; JDK sources 8–27 for the type resolution.
 - Calibration on nine reference projects (2026-11-26): 9,148 oracles datapoints, 76 minutes with 4 repositories at a
   time and a 12 GB heap; outputs compressed with zstd (level 3: 53×).
-- Runner `tools/gen/generate.py run`: every JSON output compressed with zstd; all the contextual information kept;
+- Runner checked end to end (2026-12-03): steve, uuid, ffmpeg byte-identical to the calibration run once decompressed
+  (the test statistics record the clone folder); their outputs 4.32 GB → 57.8 MB with zstd -3 (75×). Checked again on
+  2026-12-04 from the code of the large run with an empty local Maven repository and an empty dependency cache: the
+  same bytes, and no file of the machine's own Maven repository changed.
+- The large run started on 2026-12-04 at 13:02:49 (code `483edd66`, jar sha256 `8939c667…`).
+- Runner `tools/gen/generate.py run`: the Maven calls use an empty local repository of the run
+  (`$TRACTO_MAVEN_LOCAL_REPO`, recorded in the manifest as `mavenLocalRepository`) and the clones ignore the machine's
+  git configuration (LFS files stay pointer files); every JSON output compressed with zstd; all the contextual information kept;
   time limits of 2 hours (oracles stage) and 12 hours (tokens stage), the timeouts retried once with doubled limits; a
-  manifest of the run (commit, status, jar, configuration, JDK per repository).
+  manifest of the run (commit, status, jar, configuration, JDK per repository). For the 142 experiment and validation
+  projects the limits are 6 hours and 48 hours (decided by the author on 2026-12-04: the limits bound the cost of the
+  fine-tuning repositories; a project selected for the experiments must not be lost to them — two of them have more
+  than 50,000 datapoints each).
 - Order: experiment projects, validation projects, then the fine-tuning repositories (seeded random order balanced by
-  size), with a time limit of about 7 days for the fine-tuning part.
+  size). The design gave the fine-tuning part a time limit of about 7 days, for the calendar; on 2026-12-04 the author
+  put the quality before the deadline (which is not strict: a journal paper is an option), so the run may go on, and
+  where it stops is decided on its daily reports and stated as a criterion: the first N repositories of the order,
+  each with its status, never "what was done in 7 days" (a faster machine would do more). The runner takes the
+  repositories strictly in the order of the list, and a clean stop lets those started finish.
+- Incident of the run (2026-12-04, found 2.5 hours after the start, the run not stopped): the experiment project
+  `jzy3d/jzy3d-api` ended `done` with 588 datapoints generated **without its dependencies** (`deps.status`
+  `partial`, 0 artifacts, 27 failed, no network line). One of its modules declares a repository with the id `central`
+  and another URL (`repo1.maven.org`); the POM the resolver writes then had two repositories with the id `central`,
+  Maven refused it (`'repositories.repository.id' must be unique`), and the resolver took the 27 dependencies for
+  missing everywhere. Fix (commits `1f240961`, `0a561c8a`): unique repository ids in that POM; a POM of the resolver
+  that Maven refuses fails the repository (`dependencies resolver`) instead of a generation without dependencies; a
+  cached resolution that is not complete and older than the fix is not reused. Checks: with the fix the project
+  resolves completely (76 artifacts, 71 with their sources, none failed); for a project without a repeated id the
+  POM of the resolver has the same bytes as before (20,000 random cases, and 2,129 more by the reviewer), so the
+  repositories generated by the code of the run are those the fixed code generates. The repositories the run
+  generates this way are listed from their statuses and their Maven logs and generated again with the fixed code
+  **(to fill: how — a pass at the end or a new start, the author's decision — and the list)**.
 - Results **(to fill)**: repositories done, skipped, failed, timeout (by reason); datapoints and oracles per set;
   size of the datasets; time.
+
+### Third-party content in the datasets
+
+The contextual information of a datapoint includes code and documentation that is not of the repository: the javadoc
+of the JDK (GPLv2 with the Classpath Exception) and of JUnit (EPL), and the method bodies and javadoc of the project's
+dependencies. Decided by the author on 2026-11-30: the generation records, for every repository, the coordinates of
+its dependencies and the licences their POM files declare (`<run>/dependencies/<id>.tsv`), so that what is published
+can be decided with the facts at hand. **(to fill: artifacts, share with a declared licence, licences found)**
 
 ## 9. Reproducibility
 
@@ -212,6 +402,9 @@ which has no measurable definition; edited copies of files, which exact fingerpr
 | `resources/issta2027-repositories.csv` (2,823 repositories) | `3023f5a28131e94867dfc459f921ea2f32b0d63c7f6c7b137ff090ea7b859be3` |
 | `resources/issta2027-maven-repositories.csv` (1,572 Maven repositories) | `8f2a1e564869a1a44b502742c303d2de6c438c7b19907083923ad102729dcd66` |
 | `resources/repositories-after-cutoff.csv` (the author's search) | `cd2579544be8f082093df6a30cd586708e126cf5fab17ff4b71796e7195f8506` |
+| `tools/maven-settings.xml` (copy first, from 2026-12-03) | `053e8fb755b75e8b66d678ca4d15b6aab4a16a2825f56ad058fc1a1d31aa77d7` |
+| `tools/maven-settings.xml` (the copy as the only source, 2026-12-01 to 2026-12-02) | `4997afb4a564d647a6a73d7ee25ef181b7f6fee63397702a7890ca0e85701afe` |
+| `tmp/gen/issta2027/m2-before-copy.tsv` (the local Maven repository before the copy; not in git) | `21293d427613660b9025c4bb00684ac65867b71cee05e1907a502eca00272f41` |
 
 `tools/gen/repo_list.py` writes the same list byte for byte from the export. Seeds of the selection and of the order
 of the run: **(to fill)**.

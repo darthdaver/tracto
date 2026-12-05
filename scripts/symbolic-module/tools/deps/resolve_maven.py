@@ -4,6 +4,13 @@
 Usage:
   resolve_maven.py <repo> [--cache DIR] [--copy] [--refresh]
 
+Every Maven call passes `-s tools/maven-settings.xml` (the copy of Maven Central first, Central for the files it lacks; $TRACTO_MAVEN_SETTINGS
+replaces the path, empty: no `-s`, Maven Central itself) and `-U` (an artifact marked missing in ~/.m2 is asked again).
+$TRACTO_MAVEN_LOCAL_REPO (set and not empty; a relative path from the current folder) is the local Maven repository of
+every call (`-Dmaven.repo.local=<absolute path>`, right after the settings); unset: Maven's own, ~/.m2/repository.
+The calls of the sources and javadoc jars log each jar the dependency plugin could not resolve, with the error
+(DEPENDENCY_PLUGIN_DEBUG; its stack trace cut to the exception): a sources jar refused by Central is a network failure.
+
 What it does:
   1. The effective POM of every module of the repository (`help:effective-pom` at its root): it needs no dependency
      resolution, so it works when a module depends on a sibling module that is not built (which makes
@@ -29,6 +36,19 @@ What it does:
      The folders and jars are symbolic links to the cache (`--copy`: copies), where each artifact is unpacked once.
 
 The result of the resolution is cached by the hash of the POM files of the repository (`--refresh` resolves again).
+A resolution that may be incomplete for a reason that passes is never cached: the report has `networkErrors` (the first
+20 lines of maven.log that show a network failure, see network_lines) or `mavenTimeouts` (the Maven calls that hit
+MAVEN_CALL_SECONDS) not empty/zero. A cached resolution reports `networkErrors` [] and `mavenTimeouts` 0. `centralNetworkErrors` are the
+first 20 Central lines (see central_lines) among all the network lines of the log: the network lines that name only a
+repository the project declares do not fail a complete resolution of the runner (tools/gen/generate.py).
+A cached resolution has `resolver` (RESOLUTION_VERSION): one written by an older resolver (no field: 1) whose status is
+not `ok` is resolved again and written over, since it may have been wrong.
+The POMs the resolver writes give each repository an id of its own: when the modules declare one id for several URLs,
+the first URL keeps it and the later ones are named `<id>-2`, `<id>-3`, ... (Maven refuses a POM whose repository ids
+repeat, and the resolution would find every dependency missing).
+A POM of the resolver that Maven refuses (`The project tracto.deps:... has N error` in maven.log, after the resolver's
+Maven calls began) makes the resolution `failed` with the error `REFUSED_POM: <the problem Maven reported>`, never
+`partial`: it is a fault of the resolver, not of the project, and a failed resolution is not cached.
 The cache: `--cache`, else $TRACTO_DEPS_CACHE, else ~/.cache/tracto-deps. Maven: `mvn` on the PATH, with JAVA_HOME.
 The module: `--tracto-jar`, else $TRACTO_JAR, else target/tracto-jar-with-dependencies.jar of the module.
 """
@@ -50,6 +70,11 @@ HELP_PLUGIN = 'org.apache.maven.plugins:maven-help-plugin:3.5.1'
 LIBS = 'processed_libs'
 POM_NS = 'http://maven.apache.org/POM/4.0.0'
 REPORT_VERSION = 1
+# The version of the resolver that wrote a cached resolution: increased when a resolution that is not `ok` may be
+# different now (an older one that is `partial` or `failed` is resolved again)
+RESOLUTION_VERSION = 2
+# The error of a resolution when Maven refused a POM written by the resolver
+REFUSED_POM = 'Maven refused a POM of the resolver'
 # The version of the stubs in the cache: increased when the stub generator changes what it writes
 STUBS_VERSION = 1
 MODULE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -143,7 +168,15 @@ def synthetic_pom(artifact_id, dependencies, repositories, modules=()):
             ET.SubElement(modules_node, 'module').text = module
     if repositories:
         repositories_node = ET.SubElement(project, 'repositories')
+        # Maven refuses a POM whose repositories share an id: the first URL of an id keeps it
+        taken, ids = set(), set(repositories.values())
         for url, repository_id in sorted(repositories.items()):
+            if repository_id in taken:
+                number = 2
+                while f'{repository_id}-{number}' in ids or f'{repository_id}-{number}' in taken:
+                    number += 1
+                repository_id = f'{repository_id}-{number}'
+            taken.add(repository_id)
             repository = ET.SubElement(repositories_node, 'repository')
             ET.SubElement(repository, 'id').text = repository_id
             ET.SubElement(repository, 'url').text = url
@@ -163,6 +196,21 @@ def synthetic_pom(artifact_id, dependencies, repositories, modules=()):
     return ET.tostring(project, encoding='unicode')
 
 
+def refused_pom(log_text):
+    """The problem Maven reported for a POM of the resolver (groupId tracto.deps), None when it read them all."""
+    lines = log_text.splitlines()
+    for index, line in enumerate(lines):
+        if 'The project tracto.deps:' not in line:
+            continue
+        for following in lines[index + 1:]:
+            problem = following.strip()
+            if problem.startswith('[ERROR]'):
+                problem = problem[len('[ERROR]'):].strip()
+            if problem:
+                return problem
+    return None
+
+
 # --------------------------------------------------------------------------------------------------------- Maven
 
 # A slow or unreachable repository must not stall the generation: network timeouts of the Maven resolver (ms), and a
@@ -173,31 +221,143 @@ MAVEN_NETWORK_OPTIONS = ['-Daether.connector.connectTimeout=20000', '-Daether.co
                          '-Daether.syncContext.named.factory=file-lock', '-Daether.syncContext.named.nameMapper=file-gav']
 MAVEN_CALL_SECONDS = int(os.environ.get('TRACTO_DEPS_MAVEN_SECONDS', 1200))
 
+# The Maven settings of the tools (-s): the copy of Maven Central first, Central for the files it lacks (the reasons in the
+# file). $TRACTO_MAVEN_SETTINGS replaces the path; empty: no settings file, Maven Central itself.
+MAVEN_SETTINGS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'maven-settings.xml')
 
-def maven(arguments, cwd, log_path):
-    command = ['mvn', '-B', '-ntp', *MAVEN_NETWORK_OPTIONS, *arguments]
+
+def settings_args():
+    """The `-s` option of every Maven call: [] when $TRACTO_MAVEN_SETTINGS is empty, else the absolute path."""
+    path = os.environ.get('TRACTO_MAVEN_SETTINGS', MAVEN_SETTINGS)
+    return ['-s', os.path.abspath(path)] if path else []
+
+
+def local_repository():
+    """The local Maven repository: the absolute path of $TRACTO_MAVEN_LOCAL_REPO when set and not empty (a relative one
+    from the current folder), else ~/.m2/repository. Read at each call."""
+    path = os.environ.get('TRACTO_MAVEN_LOCAL_REPO', '')
+    return os.path.abspath(path) if path else os.path.expanduser('~/.m2/repository')
+
+
+def local_repository_args():
+    """`-Dmaven.repo.local` of every Maven call: [] when $TRACTO_MAVEN_LOCAL_REPO is unset or empty."""
+    path = os.environ.get('TRACTO_MAVEN_LOCAL_REPO', '')
+    return [f'-Dmaven.repo.local={os.path.abspath(path)}'] if path else []
+
+
+def settings_record():
+    """The settings file of the Maven calls and its sha256 (manifest, runs.json), None without one."""
+    args = settings_args()
+    if not args:
+        return None
+    digest = hashlib.sha256()
+    try:
+        with open(args[1], 'rb') as f:
+            for block in iter(lambda: f.read(1 << 20), b''):
+                digest.update(block)
+    except OSError:
+        return {'path': args[1], 'sha256': None}
+    return {'path': args[1], 'sha256': digest.hexdigest()}
+
+
+def check_settings():
+    """Exits with a clear error when the settings file of the Maven calls does not exist."""
+    args = settings_args()
+    if args and not os.path.isfile(args[1]):
+        sys.exit(f'the Maven settings file does not exist: {args[1]} (TRACTO_MAVEN_SETTINGS empty: no settings file)')
+
+
+# A Maven output with one of these lines (case ignored) shows a network failure, maybe for a while only: Maven Central's
+# limit (429; on a plugin's metadata the build then says "Plugin not found") and a server that does not answer.
+NETWORK_PATTERNS = ('could not transfer artifact', 'could not transfer metadata', 'too many requests', 'connection reset',
+                    'connect timed out', 'read timed out', 'unknownhostexception')
+NETWORK_STATUS = re.compile(r'status code: (?:429|502|503|504)')
+
+
+def network_lines(text):
+    """The lines of a Maven output that show a network failure, in order, stripped. A not-found is none: Maven asks the
+    copy of Central first and Central for what the copy lacks, so "Could not find artifact" means both were asked."""
+    found = []
+    for line in text.splitlines():
+        low = line.lower()
+        if any(p in low for p in NETWORK_PATTERNS) or NETWORK_STATUS.search(low):
+            found.append(line.strip())
+    return found
+
+
+CENTRAL_IDS = ('central', 'google-central')
+CENTRAL_HOSTS = ('repo.maven.apache.org', 'repo1.maven.org', 'storage-download.googleapis.com')
+REPOSITORY_OF_LINE = re.compile(r'from/to (\S+) \(')
+
+
+def central_lines(lines):
+    """Those of the network lines (see network_lines) that are Central lines, in order: they name the repository id
+    `central` or `google-central`, or a host of Maven Central or of Google's copy of it, or no repository at all (no
+    `from/to <id> (` and no URL: `Connection reset`, `UnknownHostException`), so they may stand for a jar that failed for
+    a reason that passes. The others name a repository the project declares (it may be down for good)."""
+    found = []
+    for line in lines:
+        repository = REPOSITORY_OF_LINE.search(line)
+        if (repository and repository.group(1) in CENTRAL_IDS) or any(h in line for h in CENTRAL_HOSTS) or \
+                not (repository or re.search(r'https?://', line)):
+            found.append(line)
+    return found
+
+
+TIMEOUT_LINE = 'TIMEOUT: Maven stopped after '  # written to maven.log by a Maven call that hit MAVEN_CALL_SECONDS
+
+# The dependency plugin (3.8.1, AbstractDependencyFilterMojo.resolve) logs a jar of a classifier (sources, javadoc) it
+# could not resolve at debug only, network failure or not: without this option a sources jar refused by Central (the
+# copy 404, Central 429) left no line in maven.log, and the artifact got stubs in a resolution cached as complete.
+DEPENDENCY_PLUGIN_DEBUG = '-Dorg.slf4j.simpleLogger.log.org.apache.maven.plugins.dependency=debug'
+# Maven prints a stack trace (~11 KB) with each such jar. Its first line is kept: the exception, whose message names
+# the repository and ends with the message of the cause. The frames and the `Caused by:` lines are left out: they
+# repeat that message, and a bare cause (`Caused by: java.net.SocketException: Connection reset`) would count as a
+# Central line even when only a repository the project declares failed.
+TRACE_DETAIL = re.compile(rb'\s+at \S|\s+\.\.\. \d+ more\s*$|\s*Caused by: ')
+
+
+def maven(arguments, cwd, log_path, traces=True):
+    """Runs Maven with its output appended to the log; `traces` False: its stack traces cut (TRACE_DETAIL)."""
+    command = ['mvn', '-B', '-ntp', *settings_args(), *local_repository_args(), '-U', *MAVEN_NETWORK_OPTIONS,
+               *arguments]
     with open(log_path, 'a') as log:
         log.write('$ ' + ' '.join(command) + '\n')
         log.flush()
+        start = os.fstat(log.fileno()).st_size
         try:
             status = subprocess.run(command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                     timeout=MAVEN_CALL_SECONDS).returncode
         except subprocess.TimeoutExpired:
-            log.write(f'TIMEOUT: Maven stopped after {MAVEN_CALL_SECONDS} s\n')
+            # On a line of its own: the last line of Maven may not end with a newline
+            log.write(f'\n{TIMEOUT_LINE}{MAVEN_CALL_SECONDS} s\n')
             status = 124
+    if not traces:
+        cut_traces(log_path, start)
     return status
+
+
+def cut_traces(log_path, start):
+    """Leaves out of the log, from the byte `start` on, the lines of stack traces that TRACE_DETAIL matches."""
+    with open(log_path, 'r+b') as log:
+        log.seek(start)
+        kept = [line for line in log if not TRACE_DETAIL.match(line)]
+        log.seek(start)
+        log.truncate()
+        log.writelines(kept)
 
 
 def copy_dependencies(pom_dir, output, log_path, classifier=None, include_artifacts=None, fail_at_end=False):
     arguments = [f'{DEPENDENCY_PLUGIN}:copy-dependencies', '-DincludeScope=test', '-Dmdep.useRepositoryLayout=true',
                  '-Dmdep.copyPom=false', f'-DoutputDirectory={output}']
     if classifier:
-        arguments.append(f'-Dclassifier={classifier}')
+        # A jar of the classifier not resolved: its error in maven.log, for network_lines
+        arguments += [f'-Dclassifier={classifier}', DEPENDENCY_PLUGIN_DEBUG]
     if include_artifacts is not None:
         arguments.append('-DincludeArtifactIds=' + ','.join(sorted(include_artifacts)))
     if fail_at_end:
         arguments.append('-fae')
-    return maven(arguments, pom_dir, log_path)
+    return maven(arguments, pom_dir, log_path, traces=not classifier)
 
 
 def artifacts_in_layout(root):
@@ -485,7 +645,8 @@ def run(repo, cache, copy=False, refresh=False, tracto_jar=DEFAULT_TRACTO_JAR):
     cache = os.path.abspath(cache)
     start = time.time()
     report = {'version': REPORT_VERSION, 'repo': repo, 'status': 'failed', 'artifacts': [], 'failed': [],
-              'unresolvable': [], 'error': None}
+              'unresolvable': [], 'error': None, 'networkErrors': [],
+              'centralNetworkErrors': [], 'mavenTimeouts': 0}
     libs = os.path.join(repo, LIBS)
     if os.path.lexists(libs):
         shutil.rmtree(libs)
@@ -503,12 +664,24 @@ def run(repo, cache, copy=False, refresh=False, tracto_jar=DEFAULT_TRACTO_JAR):
             resolution = json.load(cached)
         if not all(os.path.exists(a['jar']) for a in resolution['artifacts']):
             resolution = None
+        elif resolution.get('status') != 'ok' and resolution.get('resolver', 1) < RESOLUTION_VERSION:
+            resolution = None
     if resolution is None:
         resolution = resolve_repository(repo, cache, log_path, tracto_jar)
-        if resolution['status'] != 'failed':
+        try:
+            with open(log_path, encoding='utf-8', errors='replace') as f:
+                text = f.read()
+            lines = network_lines(text)
+            report['networkErrors'] = lines[:20]
+            report['centralNetworkErrors'] = central_lines(lines)[:20]
+            report['mavenTimeouts'] = sum(1 for line in text.splitlines() if line.startswith(TIMEOUT_LINE))
+        except OSError:
+            pass
+        # A resolution that met a network failure or a time limit may miss dependencies for that reason only: never cached
+        if resolution['status'] != 'failed' and not report['networkErrors'] and not report['mavenTimeouts']:
             os.makedirs(os.path.dirname(resolution_path), exist_ok=True)
             with open(resolution_path, 'w') as out:
-                json.dump(resolution, out, indent=1)
+                json.dump(dict(resolution, resolver=RESOLUTION_VERSION), out, indent=1)
         report['cached'] = False
     else:
         report['cached'] = True
@@ -561,7 +734,15 @@ def resolve_repository(repo, cache, log_path, tracto_jar):
         if not dependencies:
             resolution['status'], resolution['mode'] = 'ok', 'none'
             return resolution
+        log_start = os.path.getsize(log_path) if os.path.exists(log_path) else 0
         binaries, sources, javadocs, mode, failed = resolve(dependencies, repositories, work, log_path)
+        # A POM of the resolver that Maven refused resolved nothing: that is not a set of missing dependencies
+        with open(log_path, 'rb') as log:
+            log.seek(log_start)
+            problem = refused_pom(log.read().decode('utf-8', errors='replace'))
+        if problem:
+            resolution.update(status='failed', mode=mode, error=f'{REFUSED_POM}: {problem}')
+            return resolution
         resolution['mode'] = mode
         resolution['failed'] = [f"{d['groupId']}:{d['artifactId']}:{d['version']}" for d in failed]
         for coordinates, path in sorted(binaries.items()):
