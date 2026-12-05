@@ -62,15 +62,7 @@ public final class OracleCycleCursor {
         // The oracle position becomes the placeholder of OracleInsertion: a statement or the value of a local
         String source = oracle ? OracleInsertion.parseable(reply.replace(CYCLE_ASSERTION, OracleInsertion.MASK)) : reply;
         var method = StaticJavaParser.parseMethodDeclaration(source);
-        var canonical = lines(method.toString());
-        int mask = input.indexOf(CYCLE_MASK);
-        String before = input.substring(0, mask).stripTrailing();
-        String after = input.substring(mask + CYCLE_MASK.length()).stripLeading();
-        if (!canonical.startsWith(before) || !canonical.endsWith(after)
-                || canonical.length() < before.length() + after.length()) {
-            throw new IllegalArgumentException("Keep the existing method and edit only at the mask");
-        }
-        String addition = canonical.substring(before.length(), canonical.length() - after.length()).strip();
+        String addition = addedAtMask(input, lines(method.toString()));
         BlockStmt body = method.getBody().orElseThrow(() -> new IllegalArgumentException("Expected a method body"));
         if (oracle && !addition.equals(OracleInsertion.position(body).toString())) {
             throw new IllegalArgumentException("Request an assertion at the mask in a separate reply");
@@ -78,6 +70,17 @@ public final class OracleCycleCursor {
         boolean attachedElse = ELSE.matcher(addition).find();
         if (!oracle) checkAddition(addition, attachedElse, singleLine);
         return new Edit(body, oracle, attachedElse);
+    }
+
+    private static String addedAtMask(String input, String canonical) {
+        int mask = input.indexOf(CYCLE_MASK);
+        String before = input.substring(0, mask).stripTrailing();
+        String after = input.substring(mask + CYCLE_MASK.length()).stripLeading();
+        if (!canonical.startsWith(before) || !canonical.endsWith(after)
+                || canonical.length() < before.length() + after.length()) {
+            throw new IllegalArgumentException("Keep the existing method and edit only at the mask");
+        }
+        return canonical.substring(before.length(), canonical.length() - after.length()).strip();
     }
 
     /**
