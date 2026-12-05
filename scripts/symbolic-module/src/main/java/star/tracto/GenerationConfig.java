@@ -40,11 +40,11 @@ record GenerationConfig(String mode, String repository, String dataset, String o
 
         String oraclePort = "prefix".equals(mode) ? null : port(tractoPort, "tractoPort");
         var args = new ArrayList<>(List.of(repoPath, datasetPath, outputPath, contextPath,
-                port(prefixPort, "prefixPort"), prompt, positive(maxSteps, PrefixClient.DEFAULT_MAX_STEPS, "maxSteps"),
+                port(prefixPort, "prefixPort"), prompt, positive(maxSteps, PrefixConstants.DEFAULT_MAX_STEPS, "maxSteps"),
                 prefixFlag));
         if (replay != null) args.add(resolve(base, replay, "replay"));
         PrefixClient.run(args.toArray(String[]::new), oraclePort,
-                Integer.valueOf(positive(maxOracles, PrefixClient.DEFAULT_MAX_ORACLES, "maxOracles")),
+                Integer.valueOf(positive(maxOracles, PrefixConstants.DEFAULT_MAX_ORACLES, "maxOracles")),
                 javaVersion == null ? "auto" : javaVersion);
     }
 

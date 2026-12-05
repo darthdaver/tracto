@@ -1,5 +1,130 @@
 package star.tracto.preprocessing;
 
+import static star.tracto.PrefixConstants.ACCEPTED;
+import static star.tracto.PrefixConstants.ASSERT_CLASS;
+import static star.tracto.PrefixConstants.ASSERT_THAT;
+import static star.tracto.PrefixConstants.BANG;
+import static star.tracto.PrefixConstants.BLOCK_REQUEST_FILE;
+import static star.tracto.PrefixConstants.BLOCK_RESPONSE_FILE;
+import static star.tracto.PrefixConstants.BRACKET_COLON;
+import static star.tracto.PrefixConstants.CANDIDATE_IDENTIFIER;
+import static star.tracto.PrefixConstants.CHOICE_FIELD;
+import static star.tracto.PrefixConstants.CLOSE_BLOCK_LINE;
+import static star.tracto.PrefixConstants.CLOSE_BLOCK_SPACE;
+import static star.tracto.PrefixConstants.CONTINUATION_FIELD;
+import static star.tracto.PrefixConstants.DASH;
+import static star.tracto.PrefixConstants.DECLARATION_NAME_PROBE;
+import static star.tracto.PrefixConstants.DECLARATION_PROBE_SUFFIX;
+import static star.tracto.PrefixConstants.DIAGNOSTICS_FIELD;
+import static star.tracto.PrefixConstants.DIAGNOSTIC_SEPARATOR;
+import static star.tracto.PrefixConstants.DOT;
+import static star.tracto.PrefixConstants.EMPTY_ARGUMENTS;
+import static star.tracto.PrefixConstants.EMPTY_BLOCK;
+import static star.tracto.PrefixConstants.EMPTY_CALL_STATEMENT;
+import static star.tracto.PrefixConstants.EMPTY_STRING;
+import static star.tracto.PrefixConstants.EQUALS_SIGN;
+import static star.tracto.PrefixConstants.ERROR;
+import static star.tracto.PrefixConstants.FINAL_BODY_DIRECTORY;
+import static star.tracto.PrefixConstants.FOCAL_SOURCE_FIELD;
+import static star.tracto.PrefixConstants.GENERATED_RECEIVER;
+import static star.tracto.PrefixConstants.IDENTIFIER_TOKEN;
+import static star.tracto.PrefixConstants.INVALID_EMISSION_PREFIX;
+import static star.tracto.PrefixConstants.JAVAC_CLASSPATH;
+import static star.tracto.PrefixConstants.JAVAC_NO_IMPLICIT;
+import static star.tracto.PrefixConstants.JAVAC_NO_PROCESSING;
+import static star.tracto.PrefixConstants.JAVAC_OUTPUT;
+import static star.tracto.PrefixConstants.JAVAC_SOURCEPATH;
+import static star.tracto.PrefixConstants.JAVA_ASSERT;
+import static star.tracto.PrefixConstants.JAVA_EXPORTS;
+import static star.tracto.PrefixConstants.JAVA_EXTENSION;
+import static star.tracto.PrefixConstants.JAVA_FALSE;
+import static star.tracto.PrefixConstants.JAVA_MODULE;
+import static star.tracto.PrefixConstants.JAVA_NULL;
+import static star.tracto.PrefixConstants.JAVA_OPEN;
+import static star.tracto.PrefixConstants.JAVA_OPENS;
+import static star.tracto.PrefixConstants.JAVA_PERMITS;
+import static star.tracto.PrefixConstants.JAVA_PROVIDES;
+import static star.tracto.PrefixConstants.JAVA_RECORD;
+import static star.tracto.PrefixConstants.JAVA_REQUIRES;
+import static star.tracto.PrefixConstants.JAVA_SEALED;
+import static star.tracto.PrefixConstants.JAVA_TO;
+import static star.tracto.PrefixConstants.JAVA_TRANSITIVE;
+import static star.tracto.PrefixConstants.JAVA_TRUE;
+import static star.tracto.PrefixConstants.JAVA_USES;
+import static star.tracto.PrefixConstants.JAVA_VAR;
+import static star.tracto.PrefixConstants.JAVA_WITH;
+import static star.tracto.PrefixConstants.JAVA_YIELD;
+import static star.tracto.PrefixConstants.LEADING_PATH_SEPARATOR_PATTERN;
+import static star.tracto.PrefixConstants.LESS_THAN;
+import static star.tracto.PrefixConstants.LIMIT;
+import static star.tracto.PrefixConstants.METHOD_BODY_START;
+import static star.tracto.PrefixConstants.NEWLINE;
+import static star.tracto.PrefixConstants.NEW_EXPRESSION;
+import static star.tracto.PrefixConstants.NEW_RECEIVER_ASSIGNMENT;
+import static star.tracto.PrefixConstants.OK;
+import static star.tracto.PrefixConstants.OPEN_BLOCK_LINE;
+import static star.tracto.PrefixConstants.OPEN_BLOCK_SPACE;
+import static star.tracto.PrefixConstants.PACKAGE_SEPARATOR_PATTERN;
+import static star.tracto.PrefixConstants.PARTIAL_BODY_DIRECTORY;
+import static star.tracto.PrefixConstants.PLUS;
+import static star.tracto.PrefixConstants.PREFIX_ASSERTION_TRIMMED;
+import static star.tracto.PrefixConstants.PREFIX_BLOCK_COMPILED;
+import static star.tracto.PrefixConstants.PREFIX_BLOCK_REPAIRED;
+import static star.tracto.PrefixConstants.PREFIX_COMPILED;
+import static star.tracto.PrefixConstants.PREFIX_CYCLE_FINISHED;
+import static star.tracto.PrefixConstants.PREFIX_EMPTY_BODY;
+import static star.tracto.PrefixConstants.PREFIX_END;
+import static star.tracto.PrefixConstants.PREFIX_FIELD;
+import static star.tracto.PrefixConstants.PREFIX_FINAL_COMPILED;
+import static star.tracto.PrefixConstants.PREFIX_INVALID_CHOICE;
+import static star.tracto.PrefixConstants.PREFIX_INVALID_CONTINUATION;
+import static star.tracto.PrefixConstants.PREFIX_MASK;
+import static star.tracto.PrefixConstants.PREFIX_MISSING_FOCAL_CALL;
+import static star.tracto.PrefixConstants.PREFIX_NO_CANDIDATES;
+import static star.tracto.PrefixConstants.PREFIX_NO_STATEMENTS;
+import static star.tracto.PrefixConstants.PREFIX_REPEATED_CHOICE;
+import static star.tracto.PrefixConstants.PREFIX_STEP_LIMIT;
+import static star.tracto.PrefixConstants.PREFIX_TRACE_PROPERTY;
+import static star.tracto.PrefixConstants.PREFIX_UNKNOWN_CHOICE;
+import static star.tracto.PrefixConstants.PREVIOUS_BODY_FIELD;
+import static star.tracto.PrefixConstants.PROBE_BINARY;
+import static star.tracto.PrefixConstants.PROBE_CHAR;
+import static star.tracto.PrefixConstants.PROBE_DECIMAL;
+import static star.tracto.PrefixConstants.PROBE_FLOAT;
+import static star.tracto.PrefixConstants.PROBE_HEX;
+import static star.tracto.PrefixConstants.PROBE_HEX_FLOAT;
+import static star.tracto.PrefixConstants.PROBE_STRING;
+import static star.tracto.PrefixConstants.PROBE_TEXT_BLOCK;
+import static star.tracto.PrefixConstants.REASON_FIELD;
+import static star.tracto.PrefixConstants.RECEIVER_REPAIR_FILE;
+import static star.tracto.PrefixConstants.REJECTED;
+import static star.tracto.PrefixConstants.REJECTED_CATEGORY;
+import static star.tracto.PrefixConstants.REPAIR_REQUEST_FILE;
+import static star.tracto.PrefixConstants.REPAIR_RESPONSE_FILE;
+import static star.tracto.PrefixConstants.RESULT_FILE;
+import static star.tracto.PrefixConstants.RIGHT_BRACE;
+import static star.tracto.PrefixConstants.SPACE;
+import static star.tracto.PrefixConstants.STATIC_CONTEXT_DIAGNOSTIC;
+import static star.tracto.PrefixConstants.STATUS_FIELD;
+import static star.tracto.PrefixConstants.STEPS_FILE;
+import static star.tracto.PrefixConstants.SYMBOLIC_ERROR;
+import static star.tracto.PrefixConstants.TEST_FIELD;
+import static star.tracto.PrefixConstants.TILDE;
+import static star.tracto.PrefixConstants.TOKEN_BINARY_LITERAL;
+import static star.tracto.PrefixConstants.TOKEN_CHAR_LITERAL;
+import static star.tracto.PrefixConstants.TOKEN_DECIMAL_LITERAL;
+import static star.tracto.PrefixConstants.TOKEN_FLOAT_LITERAL;
+import static star.tracto.PrefixConstants.TOKEN_HEX_FLOAT_LITERAL;
+import static star.tracto.PrefixConstants.TOKEN_HEX_LITERAL;
+import static star.tracto.PrefixConstants.TOKEN_OCT_LITERAL;
+import static star.tracto.PrefixConstants.TOKEN_STEPS_DIRECTORY;
+import static star.tracto.PrefixConstants.TOKEN_STEP_FILE;
+import static star.tracto.PrefixConstants.TOKEN_STEP_FILE_FORMAT;
+import static star.tracto.PrefixConstants.TOKEN_STRING_LITERAL;
+import static star.tracto.PrefixConstants.TOKEN_TEXT_BLOCK;
+import static star.tracto.PrefixConstants.VALIDATION_CLASSES_DIRECTORY;
+import static star.tracto.PrefixConstants.VALIDATION_SOURCE_DIRECTORY;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
@@ -23,151 +148,9 @@ import java.util.*;
 /** Target prefix del Tracto originale: stessi collector, datapoint, trasporto ed E-WASH. */
 public final class PrefixInference {
 
-    private static final String PREFIX_BLOCK_REQUEST_LOG = "[TRACTO 3/5 - Generazione] Chiedo tutto il codice del test in una volta (tentativo %d)%n";
-    private static final String PREFIX_BLOCK_RESPONSE_LOG = "[TRACTO 3/5 - Generazione] Ho ricevuto %d caratteri di codice. Risposta salvata in %s%n";
-    private static final String PREFIX_BLOCK_VALIDATION_LOG = "[TRACTO 4/5 - Controllo] Verifico che il codice compili e chiami la classe da verificare, senza eseguire il test";
-    private static final String PREFIX_TRACE_PROPERTY = "tracto.prefix.trace";
-    private static final String PREFIX_TRACE_TEST = "[PREFIX 3/5] Metodo inviato al generatore%n%s%n";
-    private static final String PREFIX_TRACE_RAW_BLOCK = "[PREFIX 3/5] Corpo ricevuto prima dei tagli%n%s%n";
-    private static final String PREFIX_TRACE_FINAL_BLOCK = "[TRACTO 4/5 - Controllo] Questo è il codice che provo a compilare%n%s%n";
-    private static final String PREFIX_TRACE_COMPILE = "[TRACTO 4/5 - Controllo] Risultato della compilazione (OK significa riuscita): %s%n";
-    private static final String PREFIX_TRACE_FOCAL = "[TRACTO 4/5 - Controllo] Il codice chiama la classe %s? %s%n";
-    private static final String PREFIX_INCREMENTAL_START_LOG = "[TRACTO 3/5 - Generazione] Svuoto il test originale. Costruisco il nuovo codice un elemento alla volta, senza aggiungere asserzioni";
-    private static final String PREFIX_INCREMENTAL_VALIDATED_LOG = "[TRACTO 4/5 - Controllo] Generazione conclusa: il codice compila e chiama la classe da verificare. I test non sono stati eseguiti";
-    private static final String PREFIX_CANDIDATES_LOG = "[TRACTO - Passo %d] Preparo le scelte ammesse: %d nomi del progetto, %d parole o simboli Java, %d tipi di valori da scrivere%n";
-    private static final String PREFIX_CHOICE_LOG = "[TRACTO - Scelta] Il generatore ha risposto: %s. Ora controllo se posso accettarlo%n";
-    private static final String PREFIX_STATEMENT_CHECK_LOG = "[TRACTO - Controllo] Il codice forma istruzioni complete. Provo a compilarlo";
-    private static final String PREFIX_END_AVAILABLE_LOG = "[TRACTO - Controllo] Il codice compila e usa la classe da verificare: ora il generatore può scegliere END_PREFIX per terminare";
-    public static final String TEST_FIELD = "test";
-    private static final String OK = "OK";
-    private static final String EMPTY_STRING = "";
-    private static final String DASH = "-";
-    private static final String SPACE = " ";
-    private static final String TOKEN_STEP_FILE = "token-step.json";
-    private static final String DIAGNOSTICS_FIELD = "diagnostics";
-    private static final String REPAIR_REQUEST_FILE = "repair-request.json";
-    private static final String BLOCK_REQUEST_FILE = "block-request.json";
-    private static final String LESS_THAN = "<";
-    private static final String OPEN_BLOCK_SPACE = "{ ";
-    private static final String PREFIX_MASK = "/*<MASK_PLACEHOLDER>*/";
-    private static final String PREFIX_END = "END_PREFIX";
-    private static final String TOKEN_DECIMAL_LITERAL = "DECIMAL_LITERAL";
-    private static final String TOKEN_HEX_LITERAL = "HEX_LITERAL";
-    private static final String TOKEN_OCT_LITERAL = "OCT_LITERAL";
-    private static final String TOKEN_BINARY_LITERAL = "BINARY_LITERAL";
-    private static final String TOKEN_FLOAT_LITERAL = "FLOAT_LITERAL";
-    private static final String TOKEN_HEX_FLOAT_LITERAL = "HEX_FLOAT_LITERAL";
-    private static final String TOKEN_CHAR_LITERAL = "CHAR_LITERAL";
-    private static final String TOKEN_STRING_LITERAL = "STRING_LITERAL";
-    private static final String TOKEN_TEXT_BLOCK = "TEXT_BLOCK";
-    private static final String LEADING_PATH_SEPARATOR_PATTERN = "^[\\\\/]";
-    private static final String EMPTY_BLOCK = "{}";
-    private static final String METHOD_BODY_START = " {\n";
-    private static final String CLOSE_BLOCK_LINE = "\n}";
-    private static final String FOCAL_SOURCE_FIELD = "focalSource";
-    private static final String ERROR = "ERROR";
-    private static final String BLOCK_RESPONSE_FILE = "block-response.txt";
-    private static final String REPAIR_RESPONSE_FILE = "repair-response.txt";
-    private static final String PREFIX_EMPTY_BODY = "Corpo vuoto.";
-    private static final String CONTINUATION_FIELD = "continuation";
-    private static final String PREFIX_CYCLE_FINISHED = "Nessun nuovo segmento: il ciclo prefix/oracolo è concluso.";
-    private static final String FINAL_BODY_DIRECTORY = "final";
-    private static final String PARTIAL_BODY_DIRECTORY = "partial";
-    private static final String PREFIX_FINAL_COMPILED = "Il test completo (prefix e oracoli) compila e chiama la classe sotto test.";
-    private static final String OPEN_BLOCK_LINE = "{\n";
-    private static final String ASSERT_THAT = "assertThat";
-    private static final String NEWLINE = "\n";
-    private static final String PREFIX_ASSERTION_TRIMMED = "Tracto prefix: estratto il corpo prima dell'asserzione.";
-    private static final String PREFIX_NO_STATEMENTS = "Nessuna istruzione prima dell'asserzione.";
-    private static final String STATIC_CONTEXT_DIAGNOSTIC = "cannot be referenced from a static context";
-    private static final String RECEIVER_REPAIR_FILE = "receiver-repair.txt";
-    private static final String PREVIOUS_BODY_FIELD = "previousBody";
-    private static final String PREFIX_REPAIR_ATTEMPT = "[TRACTO - Correzione] Invio al generatore gli errori di compilazione e chiedo di correggere il codice una volta.";
-    private static final String PREFIX_MISSING_FOCAL_CALL = "Manca una chiamata risolta alla classe sotto test.";
-    private static final String JAVA_EXTENSION = ".java";
-    private static final String PREFIX_BLOCK_REPAIRED = "Blocco compilato dopo correzione AST del ricevente.";
-    private static final String PREFIX_BLOCK_COMPILED = "Blocco compilato, con chiamata risolta alla classe sotto test.";
-    private static final String RESULT_FILE = "result.json";
-    private static final String NEW_EXPRESSION = "new ";
-    private static final String EMPTY_ARGUMENTS = "()";
-    private static final String GENERATED_RECEIVER = "tractoReceiver";
-    private static final String NEW_RECEIVER_ASSIGNMENT = " = new ";
-    private static final String EMPTY_CALL_STATEMENT = "();";
-    private static final String PACKAGE_SEPARATOR_PATTERN = "\\.";
-    private static final String CLOSE_BLOCK_SPACE = " }";
-    private static final String LIMIT = "LIMIT";
-    private static final String PREFIX_STEP_LIMIT = "Limite di passi raggiunto.";
-    private static final String IDENTIFIER_TOKEN = "IDENTIFIER";
-    private static final String RIGHT_BRACE = "}";
-    private static final String JAVA_VAR = "var";
-    private static final String JAVA_TRUE = "true";
-    private static final String JAVA_FALSE = "false";
-    private static final String JAVA_NULL = "null";
-    private static final String PLUS = "+";
-    private static final String BANG = "!";
-    private static final String TILDE = "~";
-    private static final String PREFIX_NO_CANDIDATES = "Non trovo una continuazione valida per il codice costruito finora.";
-    private static final String TOKEN_STEPS_DIRECTORY = "token-steps";
-    private static final String TOKEN_STEP_FILE_FORMAT = "step-%03d.json";
-    private static final String INVALID_EMISSION_PREFIX = "Emissione non valida per ";
-    private static final String REJECTED_CATEGORY = "REJECTED_CATEGORY";
-    private static final String STEPS_FILE = "steps.json";
-    private static final String PREFIX_DISCARDED_CATEGORY = "[TRACTO - Riprovo] Il valore prodotto non è valido. Escludo per questo punto il tipo [";
-    private static final String BRACKET_COLON = "]: ";
-    private static final String PREFIX_COMPILED = "Il codice compila e chiama la classe da verificare. Test non eseguito.";
-    private static final String PREFIX_INVALID_CHOICE = "Scelta non valida.";
-    private static final String PREFIX_UNKNOWN_CHOICE = "La risposta non fa parte delle scelte ammesse in questo punto.";
-    private static final String PREFIX_INVALID_CONTINUATION = "Aggiungendo questa risposta, il codice non può proseguire con una sintassi Java valida.";
-    private static final String REJECTED = "REJECTED";
-    private static final String PREFIX_DISCARDED_TOKEN = "[TRACTO - Riprovo] Non aggiungo al codice la risposta [";
-    private static final String EQUALS_SIGN = "=";
-    private static final String SYMBOLIC_ERROR = "SYMBOLIC_ERROR";
-    private static final String ACCEPTED = "ACCEPTED";
-    private static final String PREFIX_LOG = "[TRACTO - Accettato] Codice costruito finora: ";
-    private static final String PREFIX_REPEATED_CHOICE = "Ripetizione rilevata dal controllo originale di Tracto.";
-    private static final String PREFIX_FIELD = "prefix";
-    private static final String CHOICE_FIELD = "choice";
-    private static final String STATUS_FIELD = "status";
-    private static final String REASON_FIELD = "reason";
-    private static final String CANDIDATE_IDENTIFIER = "__tractoCandidate";
-    private static final String PROBE_DECIMAL = "0";
-    private static final String PROBE_HEX = "0x1";
-    private static final String PROBE_BINARY = "0b1";
-    private static final String PROBE_FLOAT = "1.0";
-    private static final String PROBE_HEX_FLOAT = "0x1.0p1";
-    private static final String PROBE_CHAR = "'a'";
-    private static final String PROBE_STRING = "\"x\"";
-    private static final String PROBE_TEXT_BLOCK = "\"\"\"\ntext\n\"\"\"";
-    private static final String DECLARATION_PROBE_SUFFIX = " __tractoName; }";
-    private static final String DECLARATION_NAME_PROBE = "__tractoName";
-    private static final String JAVA_MODULE = "module";
-    private static final String JAVA_OPEN = "open";
-    private static final String JAVA_REQUIRES = "requires";
-    private static final String JAVA_EXPORTS = "exports";
-    private static final String JAVA_OPENS = "opens";
-    private static final String JAVA_TO = "to";
-    private static final String JAVA_USES = "uses";
-    private static final String JAVA_PROVIDES = "provides";
-    private static final String JAVA_WITH = "with";
-    private static final String JAVA_TRANSITIVE = "transitive";
-    private static final String JAVA_YIELD = "yield";
-    private static final String JAVA_RECORD = "record";
-    private static final String JAVA_SEALED = "sealed";
-    private static final String JAVA_PERMITS = "permits";
-    private static final String JAVA_ASSERT = "assert";
-    private static final String ASSERT_CLASS = "Assert";
-    private static final String DOT = ".";
-    private static final String VALIDATION_SOURCE_DIRECTORY = "validation-src";
-    private static final String VALIDATION_CLASSES_DIRECTORY = "validation-classes";
-    private static final String JAVAC_NO_PROCESSING = "-proc:none";
-    private static final String JAVAC_NO_IMPLICIT = "-implicit:none";
-    private static final String JAVAC_CLASSPATH = "-classpath";
-    private static final String JAVAC_SOURCEPATH = "-sourcepath";
-    private static final String JAVAC_OUTPUT = "-d";
-    private static final String DIAGNOSTIC_SEPARATOR = "; ";
 
-    public static final String MASK = PREFIX_MASK;
-    public static final String END = PREFIX_END;
+    public static final String MASK = star.tracto.PrefixConstants.MASK;
+    public static final String END = star.tracto.PrefixConstants.END;
     private static final Set<String> LITERALS = Set.of(TOKEN_DECIMAL_LITERAL, TOKEN_HEX_LITERAL, TOKEN_OCT_LITERAL, TOKEN_BINARY_LITERAL,
             TOKEN_FLOAT_LITERAL, TOKEN_HEX_FLOAT_LITERAL, TOKEN_CHAR_LITERAL, TOKEN_STRING_LITERAL, TOKEN_TEXT_BLOCK);
     @FunctionalInterface public interface Neural {
@@ -231,7 +214,7 @@ public final class PrefixInference {
         mapper.writeValue(output.resolve(BLOCK_REQUEST_FILE).toFile(), request);
         boolean trace = Boolean.getBoolean(PREFIX_TRACE_PROPERTY);
         if (trace) {
-            System.out.printf(PREFIX_TRACE_TEST, request.get(TEST_FIELD));
+            System.out.printf("[PREFIX 3/5] Metodo inviato al generatore%n%s%n", request.get(TEST_FIELD));
         }
         String body = EMPTY_STRING;
         String status = ERROR;
@@ -241,13 +224,13 @@ public final class PrefixInference {
         try {
             Map<String, String> currentRequest = request;
             for (int attempt = 0; attempt <= (repair ? 1 : 0); attempt++) {
-                System.out.printf(PREFIX_BLOCK_REQUEST_LOG, attempt + 1);
+                System.out.printf("[TRACTO 3/5 - Generazione] Chiedo tutto il codice del test in una volta (tentativo %d)%n", attempt + 1);
                 body = Objects.requireNonNull(neural.generate(currentRequest)).strip();
                 Path responseFile = output.resolve(attempt == 0 ? BLOCK_RESPONSE_FILE : REPAIR_RESPONSE_FILE);
                 Files.writeString(responseFile, body);
-                System.out.printf(PREFIX_BLOCK_RESPONSE_LOG, body.length(), responseFile.getFileName());
+                System.out.printf("[TRACTO 3/5 - Generazione] Ho ricevuto %d caratteri di codice. Risposta salvata in %s%n", body.length(), responseFile.getFileName());
                 if (trace) {
-                    System.out.printf(PREFIX_TRACE_RAW_BLOCK, body);
+                    System.out.printf("[PREFIX 3/5] Corpo ricevuto prima dei tagli%n%s%n", body);
                 }
                 body = beforeMethodClose(body);
                 if (body.isEmpty() && continuation) {
@@ -278,17 +261,17 @@ public final class PrefixInference {
                     break;
                 }
                 if (body.isBlank()) throw new IllegalArgumentException(PREFIX_NO_STATEMENTS);
-                System.out.println(PREFIX_BLOCK_VALIDATION_LOG);
+                System.out.println("[TRACTO 4/5 - Controllo] Verifico che il codice compili e chiami la classe da verificare, senza eseguire il test");
                 // A segment is validated together with the body generated before it.
                 String fullBody = joinBodies(initialBody, body);
                 if (trace) {
-                    System.out.printf(PREFIX_TRACE_FINAL_BLOCK, fullBody);
+                    System.out.printf("[TRACTO 4/5 - Controllo] Questo è il codice che provo a compilare%n%s%n", fullBody);
                 }
                 message = compile(unit, method, fullBody, output, classpath,
                         packageRoot(test.focalFile(), data.focalClass().packageIdentifier()),
                         packageRoot(test.testFile(), data.testClass().packageIdentifier()));
                 if (trace) {
-                    System.out.printf(PREFIX_TRACE_COMPILE, message.isEmpty() ? OK : message);
+                    System.out.printf("[TRACTO 4/5 - Controllo] Risultato della compilazione (OK significa riuscita): %s%n", message.isEmpty() ? OK : message);
                 }
                 if (repairReceiver && message.contains(STATIC_CONTEXT_DIAGNOSTIC)) {
                     var corrected = tryReceiverRepair(parsed, initialBody, test, data, output, classpath);
@@ -303,7 +286,7 @@ public final class PrefixInference {
                 if (message.isEmpty()) {
                     boolean focalCall = invokesFocal(method, fullBody, data.focalClass());
                     if (trace) {
-                        System.out.printf(PREFIX_TRACE_FOCAL, data.focalClass().identifier(), focalCall ? "sì" : "no");
+                        System.out.printf("[TRACTO 4/5 - Controllo] Il codice chiama la classe %s? %s%n", data.focalClass().identifier(), focalCall ? "sì" : "no");
                     }
                     if (!focalCall) {
                         message = PREFIX_MISSING_FOCAL_CALL;
@@ -483,7 +466,7 @@ public final class PrefixInference {
         retry.put(PREVIOUS_BODY_FIELD, body);
         retry.put(DIAGNOSTICS_FIELD, diagnostic);
         mapper.writeValue(output.resolve(REPAIR_REQUEST_FILE).toFile(), retry);
-        System.out.println(PREFIX_REPAIR_ATTEMPT);
+        System.out.println("[TRACTO - Correzione] Invio al generatore gli errori di compilazione e chiedo di correggere il codice una volta.");
         return retry;
     }
 
@@ -583,7 +566,7 @@ public final class PrefixInference {
         Callable masked = TestUtils.processCallable(type, method, List.of());
         TestClazz maskedTestClass = withMaskedTest(data.testClass(), masked);
         TokensUtilsTestPrefix.PrefixSession session = new TokensUtilsTestPrefix.PrefixSession(test.testFile(), test.focalFile(), unit, method);
-        System.out.println(PREFIX_INCREMENTAL_START_LOG);
+        System.out.println("[TRACTO 3/5 - Generazione] Svuoto il test originale. Costruisco il nuovo codice un elemento alla volta, senza aggiungere asserzioni");
         List<String> tokens = new ArrayList<>();
         Map<String, Set<String>> excluded = new HashMap<>();
         List<Map<String, Object>> events = new ArrayList<>();
@@ -603,7 +586,7 @@ public final class PrefixInference {
                 boolean focal = complete && invokesFocal(method, prefix, data.focalClass());
                 if (focal && compile(unit, method, prefix, output, classpath, session).isEmpty()) {
                     java.add(END);
-                    if (!rejected.contains(END)) System.out.println(PREFIX_END_AVAILABLE_LOG);
+                    if (!rejected.contains(END)) System.out.println("[TRACTO - Controllo] Il codice compila e usa la classe da verificare: ora il generatore può scegliere END_PREFIX per terminare");
                 }
                 java.removeAll(rejected);
                 if (project.isEmpty() && java.isEmpty() && generic.isEmpty()) throw new IllegalStateException(PREFIX_NO_CANDIDATES);
@@ -614,9 +597,9 @@ public final class PrefixInference {
                 saveTokenStep(mapper, output, decision, payload);
                 String choice;
                 try {
-                    System.out.printf(PREFIX_CANDIDATES_LOG, decision + 1, project.size(), java.size(), generic.size());
+                    System.out.printf("[TRACTO - Passo %d] Preparo le scelte ammesse: %d nomi del progetto, %d parole o simboli Java, %d tipi di valori da scrivere%n", decision + 1, project.size(), java.size(), generic.size());
                     choice = neural.next(payload);
-                    System.out.printf(PREFIX_CHOICE_LOG, choice);
+                    System.out.printf("[TRACTO - Scelta] Il generatore ha risposto: %s. Ora controllo se posso accettarlo%n", choice);
                 } catch (star.tracto.data.exceptions.TokenNotFoundException error) {
                     // Rifiuta la categoria che non ha emesso un valore valido, poi lascia
                     // al modello una nuova scelta sullo stesso prefix. Nessun token inventato.
@@ -625,12 +608,12 @@ public final class PrefixInference {
                     rejected.add(category);
                     events.add(event(prefix, category, REJECTED_CATEGORY, detail));
                     mapper.writerWithDefaultPrettyPrinter().writeValue(output.resolve(STEPS_FILE).toFile(), events);
-                    System.out.println(PREFIX_DISCARDED_CATEGORY + category + BRACKET_COLON + detail);
+                    System.out.println("[TRACTO - Riprovo] Il valore prodotto non è valido. Escludo per questo punto il tipo [" + category + BRACKET_COLON + detail);
                     if (rejected.stream().filter(s -> LITERALS.contains(s) || s.equals(IDENTIFIER_TOKEN)).count() >= 3) throw error;
                     continue;
                 }
                 if (END.equals(choice) && java.contains(END)) {
-                    System.out.println(PREFIX_INCREMENTAL_VALIDATED_LOG);
+                    System.out.println("[TRACTO 4/5 - Controllo] Generazione conclusa: il codice compila e chiama la classe da verificare. I test non sono stati eseguiti");
                     status = OK;
                     message = PREFIX_COMPILED;
                     break;
@@ -639,13 +622,13 @@ public final class PrefixInference {
                 String reason = validateChoice(choice, proposed, candidates, rejected, declarationName);
                 boolean statementComplete = reason.isEmpty() && complete(proposed);
                 if (statementComplete) {
-                    System.out.println(PREFIX_STATEMENT_CHECK_LOG);
+                    System.out.println("[TRACTO - Controllo] Il codice forma istruzioni complete. Provo a compilarlo");
                     reason = compile(unit, method, proposed, output, classpath, session);
                 }
                 if (!reason.isEmpty()) {
                     if (choice != null) rejected.add(choice);
                     events.add(event(prefix, choice, REJECTED, reason));
-                    System.out.println(PREFIX_DISCARDED_TOKEN + choice + BRACKET_COLON + reason);
+                    System.out.println("[TRACTO - Riprovo] Non aggiungo al codice la risposta [" + choice + BRACKET_COLON + reason);
                 } else {
                     String previous = tokens.isEmpty() ? EMPTY_STRING : tokens.get(tokens.size() - 1);
                     try {
@@ -658,7 +641,7 @@ public final class PrefixInference {
                     tokens.add(choice);
                     prefix = proposed;
                     events.add(event(prefix, choice, ACCEPTED, EMPTY_STRING));
-                    System.out.println(PREFIX_LOG + prefix);
+                    System.out.println("[TRACTO - Accettato] Codice costruito finora: " + prefix);
                     if (TokensUtilsTestPrefix.detectPatternRepetition(tokens, 2, 10, 3))
                         throw new IllegalStateException(PREFIX_REPEATED_CHOICE);
                 }

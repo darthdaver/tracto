@@ -1,5 +1,10 @@
 package star.tracto.preprocessing;
 
+import static star.tracto.PrefixConstants.CURSOR;
+import static star.tracto.PrefixConstants.CYCLE_ASSERTION;
+import static star.tracto.PrefixConstants.CYCLE_MASK;
+import static star.tracto.PrefixConstants.ELSE;
+
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.MethodDeclaration;
@@ -20,10 +25,8 @@ import java.util.regex.Pattern;
 
 /** Walks the statement boundaries of a test in source order. */
 public final class OracleCycleCursor {
-    public static final String MASK = "<mask>";
-    public static final String ASSERTION = "<assertion>";
-    private static final String CURSOR = "__tractoPrefixCursor__();";
-    private static final Pattern ELSE = Pattern.compile("^else\\b");
+    public static final String MASK = star.tracto.PrefixConstants.CYCLE_MASK;
+    public static final String ASSERTION = star.tracto.PrefixConstants.CYCLE_ASSERTION;
 
     private OracleCycleCursor() {}
 
@@ -32,7 +35,7 @@ public final class OracleCycleCursor {
         if (copy.toString().contains(CURSOR)) throw new IllegalArgumentException("Reserved cursor marker in test");
         var slot = slots(copy.getBody().orElseThrow()).get(index);
         slot.block().getStatements().add(slot.position(), StaticJavaParser.parseStatement(CURSOR));
-        return lines(copy.toString().replace(CURSOR, MASK));
+        return lines(copy.toString().replace(CURSOR, CYCLE_MASK));
     }
 
     /**
@@ -50,19 +53,19 @@ public final class OracleCycleCursor {
     public static Edit read(String input, String reply, boolean singleLine) {
         input = lines(input);
         reply = lines(reply);
-        if (reply.contains(MASK) || reply.contains(OracleInsertion.MASK) || reply.contains(CURSOR)) {
+        if (reply.contains(CYCLE_MASK) || reply.contains(OracleInsertion.MASK) || reply.contains(CURSOR)) {
             throw new IllegalArgumentException("Return the full method with the mask filled or removed");
         }
-        int assertions = reply.split(Pattern.quote(ASSERTION), -1).length - 1;
+        int assertions = reply.split(Pattern.quote(CYCLE_ASSERTION), -1).length - 1;
         if (assertions > 1) throw new IllegalArgumentException("Request only one assertion at a time");
         boolean oracle = assertions == 1;
         // The oracle position becomes the placeholder of OracleInsertion: a statement or the value of a local
-        String source = oracle ? OracleInsertion.parseable(reply.replace(ASSERTION, OracleInsertion.MASK)) : reply;
+        String source = oracle ? OracleInsertion.parseable(reply.replace(CYCLE_ASSERTION, OracleInsertion.MASK)) : reply;
         var method = StaticJavaParser.parseMethodDeclaration(source);
         var canonical = lines(method.toString());
-        int mask = input.indexOf(MASK);
+        int mask = input.indexOf(CYCLE_MASK);
         String before = input.substring(0, mask).stripTrailing();
-        String after = input.substring(mask + MASK.length()).stripLeading();
+        String after = input.substring(mask + CYCLE_MASK.length()).stripLeading();
         if (!canonical.startsWith(before) || !canonical.endsWith(after)
                 || canonical.length() < before.length() + after.length()) {
             throw new IllegalArgumentException("Keep the existing method and edit only at the mask");

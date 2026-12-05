@@ -1,5 +1,31 @@
 package star.tracto;
 
+import static star.tracto.PrefixConstants.BLOCK_REQUEST_FILE;
+import static star.tracto.PrefixConstants.BLOCK_RESPONSE_FILE;
+import static star.tracto.PrefixConstants.CYCLE_BLOCK_MODE;
+import static star.tracto.PrefixConstants.CYCLE_DIAGNOSTIC;
+import static star.tracto.PrefixConstants.CYCLE_LINE_MODE;
+import static star.tracto.PrefixConstants.CYCLE_MODE;
+import static star.tracto.PrefixConstants.CYCLE_REJECTED;
+import static star.tracto.PrefixConstants.CYCLE_SEGMENT_PREFIX;
+import static star.tracto.PrefixConstants.DEFAULT_JAVA_VERSION;
+import static star.tracto.PrefixConstants.DEFAULT_MAX_ORACLES;
+import static star.tracto.PrefixConstants.DEFAULT_MAX_STEPS;
+import static star.tracto.PrefixConstants.ERROR;
+import static star.tracto.PrefixConstants.LIMIT;
+import static star.tracto.PrefixConstants.LOCAL_SERVER;
+import static star.tracto.PrefixConstants.NEXT_TOKEN_ENDPOINT;
+import static star.tracto.PrefixConstants.OK;
+import static star.tracto.PrefixConstants.ORACLE_TOKEN_DIRECTORY;
+import static star.tracto.PrefixConstants.PREFIX_BLOCK_ENDPOINT;
+import static star.tracto.PrefixConstants.PREFIX_REPAIR_DIRECTORY;
+import static star.tracto.PrefixConstants.PREFIX_TRACE_PROPERTY;
+import static star.tracto.PrefixConstants.PREFIX_VALIDATION_DIRECTORY;
+import static star.tracto.PrefixConstants.REPAIR_REQUEST_FILE;
+import static star.tracto.PrefixConstants.STOP;
+import static star.tracto.PrefixConstants.TEST_FIELD;
+import static star.tracto.PrefixConstants.TOKEN_STEP_FILE;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.javaparser.ParseProblemException;
 import com.github.javaparser.StaticJavaParser;
@@ -23,31 +49,7 @@ import java.util.*;
 /** Entry point for test-prefix generation. */
 public final class PrefixClient {
 
-    private static final String OK = "OK";
-    private static final String LIMIT = "LIMIT";
-    private static final String ERROR = "ERROR";
-    static final int DEFAULT_MAX_ORACLES = 4;
-    static final int DEFAULT_MAX_STEPS = 128;
     /** The JDK sources used by the prefix modes when no Java version is configured. */
-    private static final String DEFAULT_JAVA_VERSION = "21";
-    private static final String CYCLE_MODE = "oracleCycleMode";
-    private static final String CYCLE_LINE_MODE = "line";
-    private static final String CYCLE_BLOCK_MODE = "block";
-    private static final String CYCLE_SEGMENT_PREFIX = "segment-";
-    private static final String PREFIX_REPAIR_DIRECTORY = "prefix-repair";
-    private static final String PREFIX_VALIDATION_DIRECTORY = "prefix-validation";
-    private static final String CYCLE_REJECTED = "oracleCycleRejected";
-    private static final String CYCLE_DIAGNOSTIC = "oracleCycleDiagnostic";
-    private static final String STOP = "STOP";
-    private static final String BLOCK_REQUEST_FILE = "block-request.json";
-    private static final String BLOCK_RESPONSE_FILE = "block-response.txt";
-    private static final String REPAIR_REQUEST_FILE = "repair-request.json";
-    private static final String ORACLE_TOKEN_DIRECTORY = "oracle-next-token";
-    private static final String TOKEN_STEP_FILE = "token-step.json";
-    private static final String PREFIX_BLOCK_ENDPOINT = "/api/prefix_block";
-    private static final String NEXT_TOKEN_ENDPOINT = "/api/next_token";
-    private static final String LOCAL_SERVER = "http://127.0.0.1:";
-    private static final String TRACE_PROPERTY = "tracto.prefix.trace";
 
     /** Coordinates generation, saves the report, and validates the outcome. */
     public static void main(String[] args) throws Exception {
@@ -256,7 +258,7 @@ public final class PrefixClient {
         try {
             PrefixInference.clearCyclePublications(options.output(), caseOutput);
             var request = PrefixInference.oracleCycleTemplate(options.repo(), testClass, testCase);
-            var method = StaticJavaParser.parseMethodDeclaration(request.get(PrefixInference.TEST_FIELD));
+            var method = StaticJavaParser.parseMethodDeclaration(request.get(TEST_FIELD));
             boolean singleLine = options.mode() == PrefixGenerationMode.PREFIX_ORACLE_CYCLE_LINES;
             request.put(CYCLE_MODE, singleLine ? CYCLE_LINE_MODE : CYCLE_BLOCK_MODE);
             var cycle = new CycleContext(testClass, testCase, testName, originalName, options,
@@ -289,7 +291,7 @@ public final class PrefixClient {
                                           int cursor, Map<String, String> template, Path output) throws Exception {
         var request = new LinkedHashMap<>(template);
         String input = OracleCycleCursor.masked(method, cursor);
-        request.put(PrefixInference.TEST_FIELD, input);
+        request.put(TEST_FIELD, input);
         BlockStmt current = method.getBody().orElseThrow();
 
         String proposal = null;
@@ -502,7 +504,7 @@ public final class PrefixClient {
         // Replay replaces the initial response; a retry uses the server.
         boolean retry = request.containsKey("diagnostics");
         if (options.replay() != null && !retry) {
-            if (Boolean.getBoolean(TRACE_PROPERTY)) {
+            if (Boolean.getBoolean(PREFIX_TRACE_PROPERTY)) {
                 System.out.println("using saved model response");
             }
             return options.replay().next();
@@ -520,7 +522,7 @@ public final class PrefixClient {
 
     /** Sends JSON to the Python server and returns the generated Java body. */
     private static String requestBlock(String port, Map<String, String> request, ObjectMapper mapper) throws Exception {
-        if (Boolean.getBoolean(TRACE_PROPERTY)) {
+        if (Boolean.getBoolean(PREFIX_TRACE_PROPERTY)) {
             System.out.printf("POST %s port=%s%n", PREFIX_BLOCK_ENDPOINT, port);
         }
         return PrefixServerClient.postBody(LOCAL_SERVER + Integer.parseInt(port) + PREFIX_BLOCK_ENDPOINT,

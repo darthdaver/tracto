@@ -1,5 +1,13 @@
 package star.tracto.preprocessing.utils;
 
+import static star.tracto.PrefixConstants.ACCEPTED;
+import static star.tracto.PrefixConstants.DOT;
+import static star.tracto.PrefixConstants.ERROR;
+import static star.tracto.PrefixConstants.INFERENCE;
+import static star.tracto.PrefixConstants.OK;
+import static star.tracto.PrefixConstants.TEST_FIELD;
+import static star.tracto.PrefixConstants.THROW_EXCEPTION_LABEL;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.javaparser.ast.*;
 import com.github.javaparser.ast.body.*;
@@ -43,12 +51,6 @@ import java.util.stream.Collectors;
 
 public class TokensUtilsTestPrefix {
 
-    private static final String INFERENCE = "inference";
-    private static final String TEST = "test";
-    private static final String OK = "OK";
-    private static final String ERROR = "ERROR";
-    private static final String ACCEPTED = "ACCEPTED";
-    private static final String DOT = ".";
 
 
     /* The logger for the class. */
@@ -64,7 +66,6 @@ public class TokensUtilsTestPrefix {
     private static final String streamClassReference = "java.util.stream.Stream";
     private static final String streamTypeParameter = "T";
     private static boolean streamFlag = false;
-    private static final String THROW_EXCEPTION_LABEL = "THROW EXCEPTION";
     private static Set<String> unsolvableTokens = new HashSet<>();
     private static boolean unsolvableWarn = false;
 

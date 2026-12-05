@@ -1,5 +1,33 @@
 package star.tracto;
 
+import static star.tracto.PrefixConstants.BLOCK_FLAG;
+import static star.tracto.PrefixConstants.CLASSPATH_PROPERTY;
+import static star.tracto.PrefixConstants.DEFAULT_PREFIX_MODEL;
+import static star.tracto.PrefixConstants.DEFAULT_PREFIX_PROJECT;
+import static star.tracto.PrefixConstants.EMPTY_STRING;
+import static star.tracto.PrefixConstants.ERROR;
+import static star.tracto.PrefixConstants.IDE_DONE_FILE;
+import static star.tracto.PrefixConstants.IDE_DONE_MARKER;
+import static star.tracto.PrefixConstants.IDE_LAUNCH_FILE;
+import static star.tracto.PrefixConstants.IDE_MANIFEST_FLAG;
+import static star.tracto.PrefixConstants.LOCAL_OUTPUT_DIRECTORY;
+import static star.tracto.PrefixConstants.MAIN_METHOD;
+import static star.tracto.PrefixConstants.MODEL_FLAG;
+import static star.tracto.PrefixConstants.PREFIX_BLOCK_REPLAY_PATH;
+import static star.tracto.PrefixConstants.PREFIX_IDE_SESSION_PREFIX;
+import static star.tracto.PrefixConstants.PREFIX_MODEL_PROPERTY;
+import static star.tracto.PrefixConstants.PREFIX_PREPARATION_FAILED;
+import static star.tracto.PrefixConstants.PREFIX_PREPARATION_TIMEOUT;
+import static star.tracto.PrefixConstants.PREFIX_PROCESS_LOG_FILE;
+import static star.tracto.PrefixConstants.PREFIX_REPLAY_PATH;
+import static star.tracto.PrefixConstants.PREFIX_REPLAY_PROPERTY;
+import static star.tracto.PrefixConstants.PREFIX_ROOT_NOT_FOUND;
+import static star.tracto.PrefixConstants.PREFIX_RUNNER_PATH;
+import static star.tracto.PrefixConstants.PROJECT_FLAG;
+import static star.tracto.PrefixConstants.REPLAY_FLAG;
+import static star.tracto.PrefixConstants.TRACTO_ROOT_MARKER;
+import static star.tracto.PrefixConstants.WINDOWS_PYTHON_PATH;
+
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -13,36 +41,6 @@ import java.util.concurrent.TimeUnit;
 /** Play/Debug IntelliJ: PrefixClient originale gira nella stessa JVM del debugger. */
 public final class RunPrefix {
 
-    private static final String PREFIX_PROCESS_LOG_FILE = "processo.txt";
-    private static final String PREFIX_PROCESS_LOG_LOCATION = "[PREFIX] Log del processo in %s%n";
-    private static final String PREFIX_IDE_PREPARING_LOG = "[TRACTO 1/5 - Preparazione] Preparo i test da completare e gli strumenti Java";
-    private static final String PREFIX_IDE_READY_LOG = "[TRACTO 1/5 - Preparazione] I test sono pronti. Avvio la generazione";
-    private static final String CLASSPATH_PROPERTY = "tracto.prefix.classpath";
-    private static final String BLOCK_FLAG = "--block";
-    private static final String EMPTY_STRING = "";
-    private static final String TRACTO_ROOT_MARKER = "Avvia-Tracto.cmd";
-    private static final String PREFIX_ROOT_NOT_FOUND = "Aprire il progetto Tracto.";
-    private static final String LOCAL_OUTPUT_DIRECTORY = "local-output";
-    private static final String PREFIX_IDE_SESSION_PREFIX = "prefix-ide-original-";
-    private static final String IDE_LAUNCH_FILE = "launch.txt";
-    private static final String WINDOWS_PYTHON_PATH = ".venv/Scripts/python.exe";
-    private static final String PREFIX_RUNNER_PATH = "scripts/prefix/run_original.py";
-    private static final String IDE_MANIFEST_FLAG = "--ide-manifest";
-    private static final String PROJECT_FLAG = "--project";
-    private static final String DEFAULT_PREFIX_PROJECT = "simple";
-    private static final String MODEL_FLAG = "--model";
-    private static final String PREFIX_MODEL_PROPERTY = "tracto.prefix.model";
-    private static final String DEFAULT_PREFIX_MODEL = "base";
-    private static final String PREFIX_REPLAY_PROPERTY = "tracto.prefix.replay";
-    private static final String REPLAY_FLAG = "--replay";
-    private static final String PREFIX_REPLAY_PATH = "scripts/prefix/original-replay.json";
-    private static final String PREFIX_BLOCK_REPLAY_PATH = "scripts/prefix/block-replay.json";
-    private static final String PREFIX_PREPARATION_FAILED = "Preparazione originale fallita: leggere i log.";
-    private static final String PREFIX_PREPARATION_TIMEOUT = "Preparazione oltre sei minuti.";
-    private static final String MAIN_METHOD = "main";
-    private static final String IDE_DONE_FILE = "launch.done";
-    private static final String IDE_DONE_MARKER = "done";
-    private static final String ERROR = "ERROR";
 
     /** Prepara la sessione IntelliJ e avvia PrefixClient nella JVM del debugger. */
     public static void main(String[] args) throws Exception {
@@ -55,7 +53,7 @@ public final class RunPrefix {
             System.setOut(mirrorOutput(console, log));
             System.setErr(mirrorOutput(errors, log));
             try {
-                System.out.printf(PREFIX_PROCESS_LOG_LOCATION, logPath);
+                System.out.printf("[PREFIX] Log del processo in %s%n", logPath);
                 runSession(root, session, args);
             } catch (Exception error) {
                 error.printStackTrace(System.err);
@@ -72,7 +70,7 @@ public final class RunPrefix {
     /** Avvia il preparatore e poi il client nella stessa JVM. */
     private static void runSession(Path root, Path session, String[] args) throws Exception {
         Path manifest = session.resolve(IDE_LAUNCH_FILE);
-        System.out.println(PREFIX_IDE_PREPARING_LOG);
+        System.out.println("[TRACTO 1/5 - Preparazione] Preparo i test da completare e gli strumenti Java");
         Process helper = startPreparation(root, manifest, args);
         Thread helperOutput = forwardPreparationOutput(helper, System.out);
         Thread cleanup = new Thread(helper::destroy);
@@ -81,7 +79,7 @@ public final class RunPrefix {
         String previousClasspath = System.getProperty(CLASSPATH_PROPERTY);
         try {
             waitForManifest(manifest, helper);
-            System.out.println(PREFIX_IDE_READY_LOG);
+            System.out.println("[TRACTO 1/5 - Preparazione] I test sono pronti. Avvio la generazione");
             runInference(Files.readAllLines(manifest));
         } finally {
             Thread.currentThread().setContextClassLoader(previous);

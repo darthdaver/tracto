@@ -1,5 +1,12 @@
 package star.tracto.lsp.antlr4;
 
+import static star.tracto.PrefixConstants.ERROR;
+import static star.tracto.PrefixConstants.LESS_THAN;
+import static star.tracto.PrefixConstants.MAX_CONFIGURATIONS;
+import static star.tracto.PrefixConstants.OPEN_BLOCK_SPACE;
+import static star.tracto.PrefixConstants.PREFIX_SYNTAX_LIMIT;
+import static star.tracto.PrefixConstants.SPACE_LESS_THAN;
+
 import org.antlr.v4.runtime.*;
 import org.antlr.v4.runtime.atn.*;
 import star.tracto.lsp.antlr4.antlr4Class.JavaLexer;
@@ -15,14 +22,8 @@ import java.util.*;
  */
 public final class PrefixSyntax {
 
-    private static final String LESS_THAN = "<";
-    private static final String SPACE_LESS_THAN = " <";
-    private static final String OPEN_BLOCK_SPACE = "{ ";
-    private static final String PREFIX_SYNTAX_LIMIT = "Analisi sintattica troppo complessa; nessun token accettato.";
-    private static final String ERROR = "ERROR";
 
     private static final ATN ATN = JavaParser._ATN;
-    private static final int MAX_CONFIGURATIONS = 100_000;
     private record Return(int state, int precedence) {}
     private record Configuration(int state, List<Return> returns, int precedence) {}
     private record Analysis(Set<Configuration> configurations) {}
