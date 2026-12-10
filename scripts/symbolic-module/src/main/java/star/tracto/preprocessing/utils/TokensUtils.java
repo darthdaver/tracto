@@ -1421,7 +1421,7 @@ public class TokensUtils {
                 List<Path> classPaths = entry.getValue();
                 for (final Path classPath : classPaths) {
                     try {
-                        CompilationUnit cu = JavaParserUtils.getCompilationUnit(classPath);
+                        CompilationUnit cu = JavaParserUtils.sharedCompilationUnit(classPath);
                         List<TypeDeclaration> matchedTypeDeclarations = JavaParserUtils.getTypeDeclarationsFromCompilationUnitAndName(cu, className);
                         for (TypeDeclaration typeDeclaration : matchedTypeDeclarations) {
                             currentClasses.add(TestUtils.processTypeDeclarationForContextualInfo(typeDeclaration));
@@ -1445,7 +1445,7 @@ public class TokensUtils {
             List<Path> classPaths = entry.getValue();
             for (final Path classPath: classPaths) {
                 try {
-                    CompilationUnit cu = JavaParserUtils.getCompilationUnit(classPath);
+                    CompilationUnit cu = JavaParserUtils.sharedCompilationUnit(classPath);
                     List<TypeDeclaration> matchedTypeDeclarations = JavaParserUtils.getTypeDeclarationsFromCompilationUnitAndName(cu, className);
                     for (TypeDeclaration typeDeclaration: matchedTypeDeclarations) {
                         returnClasses.add(TestUtils.processTypeDeclarationForContextualInfo(typeDeclaration));

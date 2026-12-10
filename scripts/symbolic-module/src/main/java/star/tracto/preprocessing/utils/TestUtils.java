@@ -2224,6 +2224,11 @@ public class TestUtils {
         return focalClazzBuilder.build();
     }
 
+    /** The record of a class given as context to a token step, kept on its declaration while the parsed files are shared. */
+    private static final DataKey<Clazz> CONTEXT_CLASS_RECORD = new DataKey<>() { };
+    /** The record of a called method or constructor, kept on its declaration while the parsed files are shared. */
+    private static final DataKey<Callable> CALLED_CALLABLE_RECORD = new DataKey<>() { };
+
     /**
      * Process class for test orales contextual info in the form of {@link TypeDeclaration} and generate the corresponding
      * {@link Clazz} object.
@@ -2232,6 +2237,12 @@ public class TestUtils {
      * @return the {@link TestClazz} object generated from the type declaration
      */
     public static Clazz processTypeDeclarationForContextualInfo(TypeDeclaration typeDeclaration) {
+        // While the parsed files are shared (the tokens stage: the trees are not modified), the record of a
+        // declaration is built once and kept on its node: every token step gets the same record
+        boolean shared = JavaParserUtils.parsedFilesShared();
+        if (shared && typeDeclaration.containsData(CONTEXT_CLASS_RECORD)) {
+            return (Clazz) typeDeclaration.getData(CONTEXT_CLASS_RECORD);
+        }
         ClazzBuilder focalClazzBuilder = new ClazzBuilder();
         // Set test class identifier (name)
         focalClazzBuilder.setIdentifier(typeDeclaration.getNameAsString());
@@ -2254,7 +2265,11 @@ public class TestUtils {
         focalClazzBuilder.setConstructors(constructors.stream().map(m -> processCallable(typeDeclaration, m, null, true)).collect(Collectors.toList()));
         List<MethodDeclaration> methods = typeDeclaration.getMethods();
         focalClazzBuilder.setMethods(methods.stream().map(m -> processCallable(typeDeclaration, m, null, true)).collect(Collectors.toList()));
-        return focalClazzBuilder.build();
+        Clazz clazz = focalClazzBuilder.build();
+        if (shared) {
+            typeDeclaration.setData(CONTEXT_CLASS_RECORD, clazz);
+        }
+        return clazz;
     }
 
     /**
@@ -2693,6 +2708,11 @@ public class TestUtils {
         Optional<Node> declarationNode = methodUsage.getDeclaration().toAst();
         if (declarationNode.isPresent() && declarationNode.get() instanceof MethodDeclaration) {
             MethodDeclaration callableDeclaration = (MethodDeclaration) declarationNode.get();
+            // Built once for a declaration while the parsed files are shared (see processTypeDeclarationForContextualInfo)
+            boolean shared = JavaParserUtils.parsedFilesShared();
+            if (shared && callableDeclaration.containsData(CALLED_CALLABLE_RECORD)) {
+                return callableDeclaration.getData(CALLED_CALLABLE_RECORD);
+            }
             // Set the attributes of the method
             callableBuilder.setIdentifier(callableDeclaration.getNameAsString());
             callableBuilder.setAnnotations(JavaParserUtils.getAnnotationsAsStrings(callableDeclaration.getAnnotations()));
@@ -2710,7 +2730,11 @@ public class TestUtils {
             // Process the parameters of the method
             callableBuilder.setParameters(new ArrayList<>());
             // Build the method and return it
-            return callableBuilder.build();
+            Callable callable = callableBuilder.build();
+            if (shared) {
+                callableDeclaration.setData(CALLED_CALLABLE_RECORD, callable);
+            }
+            return callable;
         } else {
             // Set the attributes of the method
             callableBuilder.setIdentifier(methodUsage.getName());
@@ -2744,6 +2768,11 @@ public class TestUtils {
         Optional<Node> declarationNode = resolvedConstructorDeclaration.toAst();
         if (declarationNode.isPresent() && declarationNode.get() instanceof ConstructorDeclaration) {
             ConstructorDeclaration callableDeclaration = (ConstructorDeclaration) declarationNode.get();
+            // Built once for a declaration while the parsed files are shared (see processTypeDeclarationForContextualInfo)
+            boolean shared = JavaParserUtils.parsedFilesShared();
+            if (shared && callableDeclaration.containsData(CALLED_CALLABLE_RECORD)) {
+                return callableDeclaration.getData(CALLED_CALLABLE_RECORD);
+            }
             // Set the attributes of the method
             callableBuilder.setIdentifier(callableDeclaration.getNameAsString());
             callableBuilder.setAnnotations(JavaParserUtils.getAnnotationsAsStrings(callableDeclaration.getAnnotations()));
@@ -2759,7 +2788,11 @@ public class TestUtils {
             // Process the parameters of the method
             callableBuilder.setParameters(new ArrayList<>());
             // Build the method and return it
-            return callableBuilder.build();
+            Callable callable = callableBuilder.build();
+            if (shared) {
+                callableDeclaration.setData(CALLED_CALLABLE_RECORD, callable);
+            }
+            return callable;
         } else {
             // Set the attributes of the method
             callableBuilder.setIdentifier(resolvedConstructorDeclaration.getName());
