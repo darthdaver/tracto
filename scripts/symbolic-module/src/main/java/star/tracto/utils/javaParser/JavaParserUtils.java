@@ -765,39 +765,41 @@ public class JavaParserUtils {
         // Walk the repository root path and find potential projects roots
         // Filter the paths contain the common patterns identifying Java projects
         // Collect the paths to the source code and the test code of the Java projects found
+        // Only folders: a regular file with one of these names (a script named "test", a wrapper named "java") is not
+        // a source root, and the symbol solver refuses it ("SrcDir does not exist or is not a directory")
         try {
             potentialProjectsRoots = Files.walk(rootPath)
                     .filter(Files::isDirectory)
                     .map(path -> {
-                        if(Files.exists(path.resolve("src/main/java"))) {
+                        if(Files.isDirectory(path.resolve("src/main/java"))) {
                             return path.resolve("src/main/java");
-                        } else if (Files.exists(path.resolve("src/java/main"))) {
+                        } else if (Files.isDirectory(path.resolve("src/java/main"))) {
                             return path.resolve("src/java/main");
-                        } else if (Files.exists(path.resolve("src/java"))) {
+                        } else if (Files.isDirectory(path.resolve("src/java"))) {
                             return path.resolve("src/java");
-                        } else if (Files.exists(path.resolve("src/source"))) {
+                        } else if (Files.isDirectory(path.resolve("src/source"))) {
                             return path.resolve("src/source");
-                        } else if (Files.exists(path.resolve("src"))) {
+                        } else if (Files.isDirectory(path.resolve("src"))) {
                             return path.resolve("src");
-                        } else if (Files.exists(path.resolve("code"))) {
+                        } else if (Files.isDirectory(path.resolve("code"))) {
                             return path.resolve("code");
-                        } else if (Files.exists(path.resolve("source"))) {
+                        } else if (Files.isDirectory(path.resolve("source"))) {
                             return path.resolve("source");
-                        } else if (Files.exists(path.resolve("java"))) {
+                        } else if (Files.isDirectory(path.resolve("java"))) {
                             return path.resolve("java");
-                        } else if (Files.exists(path.resolve("src/test/java"))) {
+                        } else if (Files.isDirectory(path.resolve("src/test/java"))) {
                             return path.resolve("src/test/java");
-                        } else if (Files.exists(path.resolve("src/tests/java"))) {
+                        } else if (Files.isDirectory(path.resolve("src/tests/java"))) {
                             return path.resolve("src/tests/java");
-                        } else if (Files.exists(path.resolve("src/java/test"))) {
+                        } else if (Files.isDirectory(path.resolve("src/java/test"))) {
                             return path.resolve("src/java/test");
-                        } else if (Files.exists(path.resolve("src/test"))) {
+                        } else if (Files.isDirectory(path.resolve("src/test"))) {
                             return path.resolve("src/test");
-                        } else if (Files.exists(path.resolve("test/java"))) {
+                        } else if (Files.isDirectory(path.resolve("test/java"))) {
                             return path.resolve("test/java");
-                        } else if (Files.exists(path.resolve("test"))) {
+                        } else if (Files.isDirectory(path.resolve("test"))) {
                             return path.resolve("test");
-                        } else if (Files.exists(path.resolve("unittest"))) {
+                        } else if (Files.isDirectory(path.resolve("unittest"))) {
                             return path.resolve("unittest");
                         }
                         return null;
