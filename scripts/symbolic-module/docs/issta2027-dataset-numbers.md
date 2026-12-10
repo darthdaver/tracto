@@ -458,11 +458,12 @@ its symbol resolution depends on the identity hash codes of objects, which order
 default of the JVM these codes follow the sequence of the objects hashed, so the result is stable for one jar in
 one memory situation and moves with any change of the code or of the garbage collections. Shown by the options of
 the JVM: `-XX:hashCode=0` gives the bytes of the run; with `-XX:hashCode=2` (the same code for every object) the
-jar of the run and the two last jars give the same bytes, and on six projects both stages take the same time and
-five give the bytes of the default (the sixth is stargate). Rare (1 project of 30, 3 datapoints of 7,402, the
+jar of the run and the two last jars give the same bytes, and on the 30 projects both stages take the same time or
+less (0.84 to 1.04 of the time with the default, per project) and 29 give the bytes of the run (the 30th is
+stargate, with the result the three jars agree on). Rare (1 project of 30, 3 datapoints of 7,402, the
 called methods of the test and the messages of the resolution errors), but the datasets are byte-reproducible only
 with the same jar and the same memory situation **(to decide with the author: generate with the constant identity
-hash, after a check on the whole corpus and on the largest projects)**. The statistics files are not
+hash, after a check on the largest projects)**. The statistics files are not
 byte-reproducible in any case (an identity hash in a message, the folder of the clone in `test-stats-<id>.json`).
 
 ### Third-party content in the datasets
