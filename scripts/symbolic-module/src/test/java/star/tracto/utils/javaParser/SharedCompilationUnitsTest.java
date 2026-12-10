@@ -4,10 +4,13 @@ import com.github.javaparser.ast.CompilationUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import star.tracto.utils.JavaUtils;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -69,6 +72,22 @@ class SharedCompilationUnitsTest {
         CompilationUnit after = JavaParserUtils.sharedCompilationUnit(file);
         assertNotSame(before, after);
         assertEquals(1, after.getPrimaryType().orElseThrow().getFields().size());
+    }
+
+    @Test
+    void theFilesOfAPackageAreParsedOnceWhileTheParsedFilesAreShared() throws IOException {
+        Path sourceRoot = repoRoot.resolve("src/main/java");
+        // The lookup also searches the sources of the JDK of the module (its lib folder: the working directory)
+        JavaUtils.setJavaLibPath(Path.of("").toAbsolutePath(), Optional.of(21));
+        JavaParserUtils.shareParsedFiles(true);
+        assertEquals(List.of(file), JavaParserUtils.retrieveFilePathsFromPackageName("com.acme", sourceRoot));
+        // The file no longer declares a type: a shared tree is not read again from its file
+        Files.writeString(file, "package com.acme;\n");
+
+        assertEquals(List.of(file), JavaParserUtils.retrieveFilePathsFromPackageName("com.acme", sourceRoot));
+
+        JavaParserUtils.shareParsedFiles(false);
+        assertEquals(List.of(), JavaParserUtils.retrieveFilePathsFromPackageName("com.acme", sourceRoot));
     }
 
     @Test

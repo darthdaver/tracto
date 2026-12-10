@@ -2782,7 +2782,7 @@ public class JavaParserUtils {
                     }
                     for (Path filePath : packageFiles) {
                         try {
-                            CompilationUnit javaFileCu = JavaParserUtils.getCompilationUnit(filePath);
+                            CompilationUnit javaFileCu = JavaParserUtils.sharedCompilationUnit(filePath);
                             if (!javaFileCu.getTypes().isEmpty()) {
                                 filePaths.add(filePath);
                             }
