@@ -42,6 +42,12 @@ class TargetScopeTest {
         return new Split(testCase, StaticJavaParser.parse(prefixUnit.toString()).getType(0).getMethods().get(0));
     }
 
+    /** A split test case and the split test prefix the splitter generates for it, each from its own source. */
+    private static Split split(String testCaseMethod, String prefixMethod) {
+        return new Split(StaticJavaParser.parse("class FooTest {\n" + testCaseMethod + "\n}").getType(0).getMethods().get(0),
+                StaticJavaParser.parse("class FooTest {\n" + prefixMethod + "\n}").getType(0).getMethods().get(0));
+    }
+
     private static List<String> namesInScope(String method) {
         Split split = split(method);
         Node position = TargetScope.targetPosition(split.testCase(), split.prefix()).orElseThrow();
@@ -189,6 +195,54 @@ class TargetScopeTest {
 
         assertInstanceOf(SwitchEntry.class, position);
         assertEquals(List.of("other", "one", "param:kind"), names(TargetScope.declarationsInScope(position)));
+    }
+
+    @Test
+    void targetThatIsTheBodyOfAnArrowSwitchEntryIsLocatedInItsEntry() {
+        // An arrow entry needs a body: the splitter leaves an empty block where the target was
+        Split split = split("""
+                void test(int kind) {
+                    int before = 0;
+                    switch (kind) {
+                        case 1 -> before++;
+                        default -> assertEquals(0, before);
+                    }
+                }
+                """, """
+                void test(int kind) {
+                    int before = 0;
+                    switch (kind) {
+                        case 1 -> before++;
+                        default -> {
+                        }
+                    }
+                }
+                """);
+        Node position = TargetScope.targetPosition(split.testCase(), split.prefix()).orElseThrow();
+
+        assertInstanceOf(SwitchEntry.class, position);
+        assertEquals(List.of("before", "param:kind"), names(TargetScope.declarationsInScope(position)));
+    }
+
+    @Test
+    void noPositionWhenTheArrowSwitchEntryOfThePrefixKeepsStatementsInItsBlock() {
+        Split split = split("""
+                void test(int kind) {
+                    switch (kind) {
+                        default -> assertEquals(0, kind);
+                    }
+                }
+                """, """
+                void test(int kind) {
+                    switch (kind) {
+                        default -> {
+                            kind++;
+                        }
+                    }
+                }
+                """);
+
+        assertTrue(TargetScope.targetPosition(split.testCase(), split.prefix()).isEmpty());
     }
 
     @Test

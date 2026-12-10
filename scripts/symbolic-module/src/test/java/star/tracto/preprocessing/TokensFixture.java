@@ -55,11 +55,33 @@ final class TokensFixture {
 
     /** Runs both stages as {@link #generate()}, with the module (its {@code lib} folder) in another folder. */
     void generate(Path modulePath) throws IOException {
+        generateOracles(modulePath);
+        generateTokens(modulePath);
+    }
+
+    /** Runs the oracles stage only, as {@link #generate()} does. */
+    void generateOracles() throws IOException {
+        generateOracles(Path.of("").toAbsolutePath());
+    }
+
+    /** Runs the tokens stage only, as {@link #generate()} does, on the output of {@link #generateOracles()}. */
+    void generateTokens() throws IOException {
+        generateTokens(Path.of("").toAbsolutePath());
+    }
+
+    private void generateOracles(Path modulePath) throws IOException {
+        OraclesDataset.generate(repoRoot, Optional.empty(), COMMITTED_CONFIG, outputPath, PROJECT, classpath(modulePath));
+    }
+
+    private void generateTokens(Path modulePath) throws IOException {
+        TokensDataset.generate(repoRoot, outputPath, "training", PROJECT, classpath(modulePath));
+    }
+
+    private static String classpath(Path modulePath) {
         JavaUtils.setJavaLibPath(modulePath, Optional.of(JAVA_VERSION));
         String classpath = JavaUtils.initializeJavaClassPath();
         assertFalse(classpath.isEmpty(), "no JDK sources in lib/java" + JAVA_VERSION);
-        OraclesDataset.generate(repoRoot, Optional.empty(), COMMITTED_CONFIG, outputPath, PROJECT, classpath);
-        TokensDataset.generate(repoRoot, outputPath, "training", PROJECT, classpath);
+        return classpath;
     }
 
     /** The messages of the targets missing from the candidates, by test prefix (only the prefixes with messages). */

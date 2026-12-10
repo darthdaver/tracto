@@ -4,6 +4,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import star.tracto.utils.javaParser.JavaParserUtils;
+
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -112,6 +114,16 @@ class TokensDatasetTest {
         // Every oracle produces its tokens datapoint
         assertEquals(List.of("testForEach_split_0", "testLambdaBlock_split_0", "testLoopBody_split_0", "testOutOfScope_split_0",
                 "testParameter_split_0"), fixture.tokensDatapoints().keySet().stream().sorted().toList());
+    }
+
+    @Test
+    void onlyTheTokensStageSharesTheParsedFiles() throws IOException {
+        // The oracles stage writes source files (the normalized and split test classes) between its lookups
+        fixture.generateOracles();
+        assertFalse(JavaParserUtils.parsedFilesShared());
+
+        fixture.generateTokens();
+        assertTrue(JavaParserUtils.parsedFilesShared());
     }
 
     @Test
