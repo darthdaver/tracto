@@ -12,7 +12,7 @@ Subcommands:
       codeLines), whether a `pom.xml` exists at the root at that commit (one request to raw.githubusercontent.com, no
       clone). Resumable (the answers are kept in <out>.jsonl; the requests that failed are asked again). Writes the
       Maven repositories (id, name, commit, codeLines), the smallest first.
-  run <run-dir> --jar JAR [--config JSON] [--repos CSV] [-j/--jobs N] [--xmx 12g] [--oracles-timeout S]
+  run <run-dir> --jar JAR [--config JSON] [--repos CSV] [-j/--jobs N] [--xmx 12g] [--jvm-option OPTION]... [--oracles-timeout S]
       [--tokens-timeout S] [--min-free-disk-gb G] [--retry-failed | --retry-timeouts] [--only id,...] [--limit N]
       [--keep-repos] [--deps-cache DIR] [--accept-incomplete-deps] [--force]
       Generates the oracles and the tokens datasets of the repositories of --repos, in its order: give it the file
@@ -37,7 +37,9 @@ Subcommands:
         3. resolves its dependencies (tools/deps/resolve_maven.py; a failure is logged, the generation goes on without
            them, as in the A/B runs, except a network failure: below) and writes <run-dir>/dependencies/<id>.tsv: their coordinates and the licences
            their POMs declare;
-        4. runs the oracles stage, then the tokens stage when it produced datapoints; each stage has a heap limit and a
+        4. runs the oracles stage, then the tokens stage when it produced datapoints (the JVM of both with the heap
+           limit and the options given with --jvm-option, once per option and with `=` as they start with a dash:
+           `--jvm-option=-XX:hashCode=2`; `jvmOptions` in the status); each stage has a heap limit and a
            timeout (the whole process tree is killed; the limit counts the time the machine is awake, not the time it
            sleeps). The outputs go to <run-dir>/output (the layout of the bash
            scripts: output/raw-tokens-dataset-training/<id>/..., and the tokens statistics directly in their folder,
@@ -718,7 +720,7 @@ class Runner:
         if os.environ.get('TRACTO_MAVEN_LOCAL_REPO'):
             os.makedirs(self.m2, exist_ok=True)
         self.config = os.path.abspath(args.config)
-        self.jvm = [f'-Xmx{args.xmx}']
+        self.jvm = [f'-Xmx{args.xmx}', *args.jvm_option]
         self.reservation = heap_bytes(args.xmx) + int(OVERHEAD_GIB * GIB)
         self.limit = memory_limit()
         self.stopping = False
@@ -767,7 +769,7 @@ class Runner:
 
     def base_result(self, repo):
         return {'id': repo['id'], 'name': repo['name'], 'commit': repo['commit'], 'codeLines': repo.get('codeLines'),
-                'jar': self.jar, 'xmx': self.args.xmx}
+                'jar': self.jar, 'xmx': self.args.xmx, 'jvmOptions': list(self.args.jvm_option)}
 
     def retry_record(self, previous):
         """The retry pass of the timeouts keeps the status it replaces (None otherwise)."""
@@ -1248,6 +1250,7 @@ def build_parser():
     r.add_argument('--repos', default=os.path.join(MODULE, 'tmp', 'gen', 'maven-repos.csv'))
     r.add_argument('-j', '--jobs', type=int, default=9)
     r.add_argument('--xmx', default='12g')
+    r.add_argument('--jvm-option', action='append', default=[], metavar='OPTION')
     r.add_argument('--oracles-timeout', type=int, default=2 * 3600)
     r.add_argument('--tokens-timeout', type=int, default=12 * 3600)
     r.add_argument('--min-free-disk-gb', type=int, default=50)

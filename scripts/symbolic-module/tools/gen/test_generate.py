@@ -33,7 +33,7 @@ def read_csv(path):
 def args(run_dir, **overrides):
     values = dict(run_dir=run_dir, jar='tracto.jar', config='config.json', jobs=2, xmx='1g', oracles_timeout=60,
                   tokens_timeout=60, min_free_disk_gb=0, deps_cache=None, retry_failed=False, retry_timeouts=False, keep_repos=False,
-                  repos=None, force=False, accept_incomplete_deps=False)
+                  repos=None, force=False, accept_incomplete_deps=False, jvm_option=[])
     values.update(overrides)
     return types.SimpleNamespace(**values)
 
@@ -475,6 +475,39 @@ class RunnerTest(TempDirTest):
         self.assertEqual(['1'], [r['id'] for r in runner.to_run(REPOS)])
         self.assertEqual((60, 60), runner.limits())
 
+    def test_the_stages_run_with_the_extra_jvm_options(self):
+        # For instance the constant identity hash: the symbol resolution of JavaParser depends on the identity hash
+        # codes of objects, so two jars can give another list of called methods for a datapoint (December 2026)
+        commands = {}
+
+        def stage(job, name, command, timeout, result):
+            commands[name] = command
+            if name == 'oracles':
+                path = os.path.join(self.dir, 'output', 'statistics-oracles-dataset-training', '1')
+                os.makedirs(path)
+                g.write_json(os.path.join(path, 'statistics-1.json'), {'oracleDatapoints': 3})
+                return {'timeout': False, 'exit': 0}, 'Oracles datapoints generated'
+            return {'timeout': True, 'exit': 0}, ''
+
+        def clone(name, commit, path, log_path, job):
+            os.makedirs(path)
+            open(os.path.join(path, 'pom.xml'), 'w').close()
+            return True
+        options = ['-XX:+UnlockExperimentalVMOptions', '-XX:hashCode=2']
+        runner = g.Runner(args(self.dir, jvm_option=options))
+        with mock.patch.object(g, 'clone', clone), mock.patch.object(g, 'run_process', lambda *a, **k: {'exit': 0, 'timeout': False}), \
+                mock.patch.object(g, 'has_junit_tests', lambda p: True), mock.patch.object(runner, 'stage', stage):
+            result = runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
+        for name in ('oracles', 'tokens'):
+            command = commands[name]
+            self.assertEqual(['-Xmx1g', *options, '-jar'], command[1:command.index('-jar') + 1], name)
+        self.assertEqual(options, result['jvmOptions'])
+
+    def test_without_extra_jvm_options_the_stages_run_with_the_heap_only(self):
+        runner = g.Runner(args(self.dir))
+        self.assertEqual(['-Xmx1g'], runner.jvm)
+        self.assertEqual([], runner.base_result({'id': '1', 'name': 'o/r', 'commit': 'c'})['jvmOptions'])
+
     def test_retry_timeouts_doubles_the_limits(self):
         limits = []
 
@@ -554,6 +587,13 @@ class RunnerTest(TempDirTest):
         # Without the option, no retry key
         other = FakeRunner(args(self.dir)).process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
         self.assertNotIn('retry', other)
+
+    def test_the_jvm_options_of_the_command_line(self):
+        # An option of the JVM starts with a dash: it is given with `=`, once per option
+        a = g.build_parser().parse_args(['run', self.dir, '--jar', 'x.jar', '--jvm-option=-XX:+UnlockExperimentalVMOptions',
+                                         '--jvm-option=-XX:hashCode=2'])
+        self.assertEqual(['-XX:+UnlockExperimentalVMOptions', '-XX:hashCode=2'], a.jvm_option)
+        self.assertEqual([], g.build_parser().parse_args(['run', self.dir, '--jar', 'x.jar']).jvm_option)
 
     def test_retry_options_are_exclusive(self):
         argv = ['generate.py', 'run', self.dir, '--jar', 'x.jar', '--retry-failed', '--retry-timeouts']
