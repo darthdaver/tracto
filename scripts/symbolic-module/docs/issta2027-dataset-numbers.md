@@ -435,12 +435,12 @@ again with the changed jar on a fresh copy and compared with the run byte by byt
 
 **Time of the tokens stage.** A profile (Java Flight Recorder, ffmpeg-cli-wrapper) showed 85% of the stage inside
 one function that parses a source file from disk at every call: the files of the package and of the imports were
-parsed again for every oracle and every token, to list the types they declare. Three changes (`df30ab16`,
-`f1ca4843`, `d8b44f61`): a file read for such a lookup is parsed once in the tokens stage (which writes no source
-file; the oracles stage, which writes the normalized and split test classes, is unchanged), and the records of the
-contextual information are built once per declaration. On the 30 projects: tokens stage 8,281 s in the run, 1,846 s
-after the changes (4.5 times faster; 1.9 to 9.3 per project; 0.25 s per oracle), 29 projects with the bytes of the
-run for both datasets (the 30th in the next paragraph).
+parsed again for every oracle and every token, to list the types they declare. Four changes (`df30ab16`,
+`f1ca4843`, `d8b44f61`, `a343bd66`): a file read for such a lookup is parsed once in the tokens stage (which writes
+no source file; the oracles stage, which writes the normalized and split test classes, is unchanged), and the
+records of the contextual information are built once per declaration. On the 30 projects: tokens stage 8,281 s in
+the run, 1,609 s after the changes (5.1 times faster; 1.8 to 11.9 per project; 0.22 s per oracle), 29 projects with
+the bytes of the run for both datasets (the 30th in the paragraph on the reproducibility of the symbol resolution).
 
 **Long concatenations.** The time the grammar takes to collect the candidate tokens after a partial oracle doubles
 with every operand of a chain of `+` anywhere in it (a JSON document written as a concatenation of string
