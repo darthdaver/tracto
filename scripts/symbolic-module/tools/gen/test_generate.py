@@ -501,6 +501,48 @@ class RunnerTest(TempDirTest):
         self.assertEqual(('timeout', 'tokens'), (result['status'], result['reason']))
         self.assertEqual([14400, 86400], result['retry']['limits'])
 
+    def test_a_clone_without_network_waits_and_clones_again(self):
+        # In the large run of December 2026, 159 repositories failed with `clone` while the laptop slept or had just
+        # woken up (Could not resolve host): no network is not a failure of the repository
+        attempts = []
+
+        def clone(name, commit, path, log_path, job):
+            attempts.append(os.path.exists(path))  # what the attempt before left is removed
+            os.makedirs(path)
+            open(os.path.join(path, 'pom.xml'), 'w').close()
+            return len(attempts) == 3
+        network = iter([False, False])
+        runner = g.Runner(args(self.dir))
+        with mock.patch.object(g, 'clone', clone), mock.patch.object(g, 'network_up', lambda: next(network)), \
+                mock.patch.object(g.time, 'sleep', lambda seconds: None), mock.patch.object(g, 'has_junit_tests', lambda p: False):
+            result = runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
+        self.assertEqual([False, False, False], attempts)
+        self.assertEqual(('skipped', 'no JUnit test'), (result['status'], result['reason']))
+        self.assertEqual(2, result['cloneAttemptsWithoutNetwork'])
+
+    def test_a_clone_that_fails_with_the_network_up_fails_the_repository(self):
+        def clone(name, commit, path, log_path, job):
+            os.makedirs(path)
+            return False
+        runner = g.Runner(args(self.dir))
+        with mock.patch.object(g, 'clone', clone), mock.patch.object(g, 'network_up', lambda: True):
+            result = runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
+        self.assertEqual(('failed', 'clone'), (result['status'], result['reason']))
+        self.assertNotIn('cloneAttemptsWithoutNetwork', result)
+
+    def test_a_stop_file_ends_the_wait_for_the_network(self):
+        def clone(name, commit, path, log_path, job):
+            os.makedirs(path)
+            return False
+        runner = g.Runner(args(self.dir))
+        open(os.path.join(self.dir, 'STOP'), 'w').close()
+        with mock.patch.object(g, 'clone', clone), mock.patch.object(g, 'network_up', lambda: False), \
+                mock.patch.object(g.time, 'sleep', lambda seconds: None):
+            result = runner.process(g.Job({'id': '1', 'name': 'o/r', 'commit': 'c'}, runner))
+        # The repository keeps no status: it runs at the next start
+        self.assertIsNone(result)
+        self.assertIsNone(self.status('1'))
+
     def test_retry_keeps_the_previous_status(self):
         previous = {'id': '1', 'status': 'timeout', 'reason': 'oracles', 'seconds': 7200.0}
         FakeRunner.outcomes = {}

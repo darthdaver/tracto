@@ -30,7 +30,9 @@ Subcommands:
            <run-dir>/fingerprints/<id>.tsv before anything writes into the clone: path, sha256 of the code without
            comments and whitespace (read as UTF-8, a leading BOM dropped, CR line terminators turned into LF), lines of
            every Java file; a symlink is recorded (sha256 `symlink`), not followed; .git and the `target` folders next
-           to a pom.xml are left out;
+           to a pom.xml are left out; a clone that fails while github.com does not answer (the machine asleep or
+           just awake) is not a failure: the runner waits and clones again (`cloneAttemptsWithoutNetwork` in the
+           status), until a STOP file or a signal;
         2. skips it when no test file under a `src/test` folder imports JUnit (`org.junit`): nothing to generate;
         3. resolves its dependencies (tools/deps/resolve_maven.py; a failure is logged, the generation goes on without
            them, as in the A/B runs, except a network failure: below) and writes <run-dir>/dependencies/<id>.tsv: their coordinates and the licences
@@ -111,6 +113,7 @@ import platform
 import re
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -143,6 +146,7 @@ FINAL = ('done', 'skipped')
 ADMIT_PCT, PRESSURE_PCT, OVERHEAD_GIB = 80.0, 90.0, 2.0
 MEMORY_KILLS_BEFORE_FAILURE = 2
 CLONE_SECONDS, DEPS_SECONDS = 1800, 3600
+NETWORK_WAIT_SECONDS = 60  # between two clones of a repository while the network is down
 CUTOFF = '2026-03-02T00:00:00Z'
 SEEDS = {'walk': 20261127, 'order': 20261128}
 SEART_CSV = os.path.join(REPO_ROOT, 'resources', 'seart-github-repos-updated.csv')
@@ -572,6 +576,15 @@ def clone(repo, commit, path, log_path, job=None):
     return head == commit
 
 
+def network_up(host='github.com', port=443, timeout=10):
+    """Whether the host of the clones answers: its name resolves and it accepts a connection (nothing is sent)."""
+    try:
+        socket.create_connection((host, port), timeout=timeout).close()
+        return True
+    except OSError:
+        return False
+
+
 def is_flat_output(name, repo_id):
     """A file of the repository written directly in a kind folder: the module writes the tokens statistics as
     statistics-tokens-dataset-training/oracles-datapoints-<id>-<n>.json (TokensDataset.java), `.zst` once compressed."""
@@ -834,10 +847,24 @@ class Runner:
 
     def generate(self, job, path, result):
         repo_id = job.repo['id']
-        if not clone(job.repo['name'], job.repo['commit'], path, os.path.join(self.logs, repo_id, 'clone.log'), job):
+        without_network = 0
+        while not clone(job.repo['name'], job.repo['commit'], path, os.path.join(self.logs, repo_id, 'clone.log'), job):
             if self.stopping or job.memory_kill:
                 raise Stopped()
-            return {'status': 'failed', 'reason': 'clone'}
+            if network_up():
+                return {'status': 'failed', 'reason': 'clone'}
+            # No network (the machine asleep or just awake, a cable): not a failure of the repository (159 `clone`
+            # failures of the large run). Wait and clone again; a STOP file ends the wait, the repository keeps no
+            # status and runs at the next start
+            without_network += 1
+            result['cloneAttemptsWithoutNetwork'] = without_network
+            if without_network == 1:
+                log(f'{repo_id}: no network, waiting to clone')
+            shutil.rmtree(path, ignore_errors=True)
+            for _ in range(NETWORK_WAIT_SECONDS // 5):
+                if self.stopping or job.memory_kill or os.path.exists(os.path.join(self.run_dir, 'STOP')):
+                    raise Stopped()
+                time.sleep(5)
         # Before anything writes into the clone: the evidence of the leakage check
         fingerprints = java_fingerprints(path)
         result['javaFiles'] = len(fingerprints)
