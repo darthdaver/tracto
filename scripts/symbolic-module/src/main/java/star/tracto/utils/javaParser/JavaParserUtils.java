@@ -51,7 +51,9 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.lang.ref.SoftReference;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -196,6 +198,8 @@ public class JavaParserUtils {
         }
         repoTypeSolver = typeSolver;
         sourceRoots = List.copyOf(roots);
+        // The files parsed with the previous parser are forgotten, and no file is shared until the stage asks for it
+        shareParsedFiles(false);
         symbolSolver = new JavaSymbolSolver(typeSolver);
         parserConfiguration.setSymbolResolver(symbolSolver);
         javaParser = new JavaParser(parserConfiguration);
@@ -245,6 +249,52 @@ public class JavaParserUtils {
             throw new IllegalStateException("JavaParser must be set with a repository root path, before calling this method.");
         }
         return javaParser.parse(path).getResult().orElseThrow();
+    }
+
+    /**
+     * The parsed files shared by the lookups that only read them, by absolute path, while {@link #shareParsedFiles}
+     * is on. Soft references: the collector drops them before the heap is full, and the file is parsed again.
+     */
+    private static final Map<Path, SoftReference<CompilationUnit>> sharedCompilationUnits = new ConcurrentHashMap<>();
+    private static boolean parsedFilesShared = false;
+
+    /**
+     * Turns the sharing of the parsed files on or off ({@link #sharedCompilationUnit}), and forgets the files parsed
+     * so far. Only for a stage that writes no source file of the repository (the tokens stage): a shared tree is not
+     * read again from its file. A new parser ({@link #setRepoJavaParser}) turns the sharing off.
+     *
+     * @param share whether the files parsed by {@link #sharedCompilationUnit} are kept and given again
+     */
+    public static void shareParsedFiles(boolean share) {
+        parsedFilesShared = share;
+        sharedCompilationUnits.clear();
+    }
+
+    public static boolean parsedFilesShared() {
+        return parsedFilesShared;
+    }
+
+    /**
+     * Gets the compilation unit of a file for a lookup that only READS it (the types it declares, its imports): while
+     * the parsed files are shared, the file is parsed once and the same tree is given to every caller, which must not
+     * modify it. Otherwise, and for the code that modifies the tree, {@link #getCompilationUnit(Path)} parses the file
+     * at every call.
+     *
+     * @param path a Java file
+     * @return its compilation unit, possibly shared with other callers
+     */
+    public static CompilationUnit sharedCompilationUnit(Path path) throws IOException {
+        if (!parsedFilesShared) {
+            return getCompilationUnit(path);
+        }
+        Path key = path.toAbsolutePath().normalize();
+        SoftReference<CompilationUnit> reference = sharedCompilationUnits.get(key);
+        CompilationUnit cu = reference == null ? null : reference.get();
+        if (cu == null) {
+            cu = getCompilationUnit(path);
+            sharedCompilationUnits.put(key, new SoftReference<>(cu));
+        }
+        return cu;
     }
 
     /**
@@ -1908,7 +1958,7 @@ public class JavaParserUtils {
             }
             packageFiles.forEach(filePath -> {
                         try {
-                            CompilationUnit javaFileCu = JavaParserUtils.getCompilationUnit(filePath);
+                            CompilationUnit javaFileCu = JavaParserUtils.sharedCompilationUnit(filePath);
                             for (TypeDeclaration typeDeclaration : javaFileCu.getTypes()) {
                                 // Skip the type declaration if it does not satisfy the modifiers rules or in
                                 if(!checkModifiersRules(modifiersRules, typeDeclaration.getModifiers())) {
@@ -2061,7 +2111,7 @@ public class JavaParserUtils {
 
             for (Path relatedTypeDeclPath : relatedTypeDeclarationPaths) {
                 try {
-                    CompilationUnit importedCu = getCompilationUnit(relatedTypeDeclPath);
+                    CompilationUnit importedCu = sharedCompilationUnit(relatedTypeDeclPath);
                     for (TypeDeclaration typeDecl : importedCu.getTypes()) {
                         // Skip the type declaration if it does not satisfy the modifiers rules or in
                         if (!checkModifiersRules(modifiersRules, typeDecl.getModifiers())) {
@@ -2152,7 +2202,7 @@ public class JavaParserUtils {
     private static void addMemberTypes(HashMap<String, List<Path>> existingClasses, Path file, String topLevelSimpleName,
                                        List<String> nesting, Optional<String> memberName, boolean staticImport) {
         try {
-            CompilationUnit importedCu = getCompilationUnit(file);
+            CompilationUnit importedCu = sharedCompilationUnit(file);
             Optional<TypeDeclaration<?>> enclosing = importedCu.getTypes().stream()
                     .filter(t -> t.getNameAsString().equals(topLevelSimpleName))
                     .findFirst()
@@ -2612,7 +2662,7 @@ public class JavaParserUtils {
             Path classFilePath = candidatePrefixPath.resolve(fqnPath);
             if (Files.exists(classFilePath)) {
                 try {
-                    CompilationUnit cu = JavaParserUtils.getCompilationUnit(classFilePath);
+                    CompilationUnit cu = JavaParserUtils.sharedCompilationUnit(classFilePath);
                     if (cu.getPrimaryType().isPresent()) {
                         return Optional.of(classFilePath);
                     } else {

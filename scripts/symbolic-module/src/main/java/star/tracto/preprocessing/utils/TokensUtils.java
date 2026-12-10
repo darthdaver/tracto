@@ -3355,7 +3355,7 @@ public class TokensUtils {
             List<String> errorMessages
     ) {
         try {
-            CompilationUnit cu = JavaParserUtils.getCompilationUnit(cuFilePath);
+            CompilationUnit cu = JavaParserUtils.sharedCompilationUnit(cuFilePath);
             NodeList<TypeDeclaration<?>> typeDeclarations = cu.getTypes();
             for (TypeDeclaration typeDeclaration : typeDeclarations) {
                 if (!typeDeclarationPathIdentifiers.containsKey(typeDeclaration.getNameAsString())) {

@@ -47,6 +47,9 @@ public class TokensDataset {
         FilesUtils.createDirectories(outputStatisticsPath);
         // Setup the repository root path for JavaParser
         JavaParserUtils.setRepoJavaParser(repoRootPath, classpath);
+        // The stage writes no source file: the files parsed to list their types are parsed once, not at every oracle
+        // and every token
+        JavaParserUtils.shareParsedFiles(true);
         // ObjectMapper for JSON processing
         ObjectMapper objectMapper = new ObjectMapper();
         // Define the filename pattern to match: oracles-datapoints-*.json
