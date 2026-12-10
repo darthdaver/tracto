@@ -414,7 +414,7 @@ Not done, by reason, with the cause found afterwards:
 | oracles exit status 1 | 7 | 5: a regular file named `test`, `src` or `java` taken for a source folder (fixed, `145d026d`); 2: unbounded recursion in the symbol solver of JavaParser (membrane/api-gateway, vespa-engine/vespa) | 2 open |
 | `memory pressure` | 6 | stopped by the memory guard of the runner (4 stages of 12 GB on 64 GB) | to retry |
 | tokens exit status 1 | 3 | an assertion that is the body of an arrow switch entry (`case X -> assertEquals(1, x);`): the splitter left the entry without a body and the class of the split test prefixes could not be parsed again | fixed (`ebba6518`); experiment projects incus-spawn, mateclaw, floci-gcp |
-| oracles `OutOfMemoryError` | 2 | firebase-admin-java (reproduced in 80 s): the ~110 tests of `SyncPointTest` call one data-driven helper; inlining it makes the normalized class 79,651 lines (1,115 before) with 70 assertions per test, and the split class, one copy of the test per assertion, cannot be parsed again in 12 GiB. apache/druid: not looked at yet | open: a limit on the size of a split test class, or a larger heap (the author's decision) |
+| oracles `OutOfMemoryError` | 2 | firebase-admin-java (reproduced in 80 s): the ~110 tests of `SyncPointTest` call one data-driven helper; inlining it makes the normalized class 79,651 lines (1,115 before) with 70 assertions per test, and the split class, one copy of the test per assertion (about 3 million lines), cannot be parsed again in 12 GiB, nor in 40 GiB (tried: 44 GB of memory, then the same error). apache/druid: not looked at yet | open: a limit on the size of a split test class (the author's decision; below) |
 
 Among the done: 27 fine-tuning repositories (4,062 datapoints) and jzy3d-api were generated **without their
 dependencies** (the incident above: the run used the code before the fix), to generate again with the fixed resolver;
@@ -451,6 +451,24 @@ the jar of the run had written). Its tokens dataset is 22 GB of JSON, 17 GB of i
 information stored in full at every step is the cost (`docs/contextual-information.md` proposes to store each
 symbol once).
 
+**Size of the split test classes.** Over the 158,471 test cases of the 355 kept clones that were split, the split
+test cases of one test total 12 to 14 lines at the median, 454 to 525 at the 99th percentile, 76,167 at most among
+the done repositories; the largest split class that the run processed has 121,611 lines (nom-tam-fits,
+`ColumnTableTest`). `SyncPointTest` would have about 3 million: its size comes from the number of tests of the
+class times the square of their assertions, not from one test. A limit on the lines of a split test class around
+500,000 leaves every class of the 391 done repositories and excludes `SyncPointTest` (about 7,700 oracles, mostly
+the same assertions of the helper) **(to decide with the author: the limit, and whether the whole class or only the
+tests beyond it are left out; recorded in the error report in both cases)**.
+
+**The experiment projects that were not done, generated again as a check** (copies of their kept clones, the code
+of 2026-12-10, the heap of the run; not the datasets, which wait for the second pass): the five with a tokens
+`OutOfMemoryError` end (paladincloud/ce 1,654 oracles in 56 minutes, opsin 839 in 6.5, dat3m 1,977 in 5.8, basex
+2,088 in 8, primefaces 6,560 in 29), the three with an arrow switch entry end (incus-spawn 9,652 oracles in 60
+minutes, mateclaw 6,642 in 51, floci-gcp 5,976 in 88), sparql.anything ends (79 oracles). Left: firebase-admin-java
+(the limit above), anserini (stopped by the memory guard before it started: a retry), equinor/neqsim (timeout;
+40,833 oracles, not generated again yet). Their JSON is large (opsin: 20 GB for 839 oracles; primefaces 57 GB): a
+reader must stream it.
+
 **Reproducibility of the symbol resolution.** For stargate/data-api the run and a rerun with the jar of the run
 differ by one called method of one datapoint (`testPrefix.invokedMethods`), and the last jar by three. The cause is
 in JavaParser: for some generic calls (AssertJ's `assertThat(x).as(…).isNull()`, `satisfies(e -> …)`) the result of
@@ -460,10 +478,12 @@ one memory situation and moves with any change of the code or of the garbage col
 the JVM: `-XX:hashCode=0` gives the bytes of the run; with `-XX:hashCode=2` (the same code for every object) the
 jar of the run and the two last jars give the same bytes, and on the 30 projects both stages take the same time or
 less (0.84 to 1.04 of the time with the default, per project) and 29 give the bytes of the run (the 30th is
-stargate, with the result the three jars agree on). Rare (1 project of 30, 3 datapoints of 7,402, the
-called methods of the test and the messages of the resolution errors), but the datasets are byte-reproducible only
-with the same jar and the same memory situation **(to decide with the author: generate with the constant identity
-hash, after a check on the largest projects)**. The statistics files are not
+stargate, with the result the three jars agree on). A second case, with a later jar: wangguanquan/eec, one called method less in one
+datapoint; with `-XX:hashCode=2` the jar of the run and the two later jars give the bytes of the run. Rare (2
+projects of the 37 generated again with a later jar, 4 datapoints of 16,415, the called methods of the test and the
+messages of the resolution errors), but the datasets are byte-reproducible only with the same jar and the same memory situation, and every
+new jar can move a few of them **(to decide with the author: generate with the constant identity hash; the runner
+takes it with `--jvm-option`)**. The statistics files are not
 byte-reproducible in any case (an identity hash in a message, the folder of the clone in `test-stats-<id>.json`).
 
 ### Third-party content in the datasets
