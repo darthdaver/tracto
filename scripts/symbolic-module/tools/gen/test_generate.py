@@ -22,6 +22,7 @@ sys.dont_write_bytecode = True
 import generate as g  # noqa: E402
 
 INFO_HEADER = ['id', 'name', 'codeLines', 'lastCommitSHA']
+clock = {'asleep': False}
 
 
 def read_csv(path):
@@ -100,6 +101,26 @@ class ProcessTest(TempDirTest):
             os.kill(child, 0)
         with open(log_path) as f:
             self.assertIn('$ sh -c', f.read())
+
+    def test_the_time_limit_counts_the_time_awake(self):
+        # The machine asleep (a laptop with its lid closed): the wall clock jumps, the monotonic clock does not. In the
+        # large run of December 2026 five repositories lost 9 to 20 hours of their limit this way
+        real = time.time
+        with mock.patch.object(g.time, 'time', lambda: real() + (10 * 3600 if clock['asleep'] else 0)) as _:
+            clock['asleep'] = False
+            started = threading.Timer(0.2, lambda: clock.__setitem__('asleep', True))
+            started.start()
+            result = g.run_process(['sh', '-c', 'sleep 1.5'], os.path.join(self.dir, 'log.txt'), self.dir, 30)
+            started.cancel()
+        self.assertFalse(result['timeout'])
+        self.assertEqual(result['exit'], 0)
+        # The time asleep is recorded: the wall time minus the time awake
+        self.assertAlmostEqual(result['asleep_s'], 10 * 3600, delta=5)
+        self.assertGreater(result['wall_s'], 10 * 3600)
+
+    def test_a_process_that_never_slept_records_no_time_asleep(self):
+        result = g.run_process(['sh', '-c', 'sleep 0.6'], os.path.join(self.dir, 'log.txt'), self.dir, 30)
+        self.assertLess(result['asleep_s'], 0.5)
 
     def test_what_a_finished_process_leaves_behind_is_killed(self):
         # A daemon started by the stage (a Maven or Gradle daemon) does not outlive it

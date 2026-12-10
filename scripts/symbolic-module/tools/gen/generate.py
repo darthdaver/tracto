@@ -36,14 +36,15 @@ Subcommands:
            them, as in the A/B runs, except a network failure: below) and writes <run-dir>/dependencies/<id>.tsv: their coordinates and the licences
            their POMs declare;
         4. runs the oracles stage, then the tokens stage when it produced datapoints; each stage has a heap limit and a
-           timeout (the whole process tree is killed). The outputs go to <run-dir>/output (the layout of the bash
+           timeout (the whole process tree is killed; the limit counts the time the machine is awake, not the time it
+           sleeps). The outputs go to <run-dir>/output (the layout of the bash
            scripts: output/raw-tokens-dataset-training/<id>/..., and the tokens statistics directly in their folder,
            output/statistics-tokens-dataset-training/oracles-datapoints-<id>-<n>.json);
         5. when done, compresses every JSON output to `.json.zst` (zstd -3, checked with `zstd -t`, the JSON removed;
            read one with `zstd -dc <file>.json.zst`); a file that fails stays uncompressed and the repository fails
            (`compression failed`, the file in `failedPath`, the error in `error`);
-        6. writes <run-dir>/status/<id>.json, last: done, skipped, failed or timeout, the reason, the time, CPU and
-           peak memory of each stage, the datapoints, the dependencies, the source of the Java version, the manifest of
+        6. writes <run-dir>/status/<id>.json, last: done, skipped, failed or timeout, the reason, the time (`wall_s`,
+           and `asleep_s`: the part of it the machine was asleep), CPU and peak memory of each stage, the datapoints, the dependencies, the source of the Java version, the manifest of
            the start (`manifest`) and the time it ended (`finishedAt`, UTC). The outputs of a repository that is not
            done are removed; the clone of a done or skipped one is deleted (--keep-repos keeps it).
       Maven settings: every Maven call (the resolver of the dependencies) passes `-s tools/maven-settings.xml`, which
@@ -245,10 +246,13 @@ class Stopped(Exception):
 
 def run_process(command, log_path, cwd, timeout, job=None, env=None):
     """Runs a command in its own process group with its output in a log file: exit status, wall and CPU time, peak
-    memory, and whether it timed out (then the whole group is killed)."""
+    memory, and whether it timed out (then the whole group is killed). The time limit counts the time the machine is
+    awake (the monotonic clock stands still while it sleeps: a laptop with its lid closed took 9 to 20 hours of their
+    limit from five repositories of the large run); the time asleep is recorded (wall time minus time awake)."""
     if job is not None and job.cancelled():
         raise Stopped()
     start = time.time()
+    awake_start = time.monotonic()
     with open(log_path, 'a') as log_file:
         log_file.write('$ ' + ' '.join(command) + '\n')
         log_file.flush()
@@ -257,12 +261,12 @@ def run_process(command, log_path, cwd, timeout, job=None, env=None):
     if job is not None:
         job.process = process
     timed_out = False
-    deadline = start + timeout
+    deadline = awake_start + timeout
     while True:
         pid, status, usage = os.wait4(process.pid, os.WNOHANG)
         if pid:
             break
-        if time.time() > deadline:
+        if time.monotonic() > deadline:
             timed_out = True
             kill_group(process.pid)
             _, status, usage = os.wait4(process.pid, 0)
@@ -271,10 +275,12 @@ def run_process(command, log_path, cwd, timeout, job=None, env=None):
     kill_group(process.pid)  # what the process left behind (daemons of Maven, ...)
     if job is not None:
         job.process = None
+    wall = time.time() - start
     return {
         'exit': os.waitstatus_to_exitcode(status),
         'timeout': timed_out,
-        'wall_s': round(time.time() - start, 1),
+        'wall_s': round(wall, 1),
+        'asleep_s': round(max(0.0, wall - (time.monotonic() - awake_start)), 1),
         'cpu_s': round(usage.ru_utime + usage.ru_stime, 1),
         'max_rss_mb': round(usage.ru_maxrss / ((1 << 20) if sys.platform == 'darwin' else (1 << 10))),
     }
