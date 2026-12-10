@@ -3061,7 +3061,8 @@ public class TokensUtils {
             String className = qualifiedName.substring(qualifiedName.lastIndexOf('.') + 1);
             for (Path classPath : castClass.getValue()) {
                 try {
-                    CompilationUnit cu = JavaParserUtils.getCompilationUnit(classPath);
+                    // Read only (the types of the cast are resolved): the shared tree of the file
+                    CompilationUnit cu = JavaParserUtils.sharedCompilationUnit(classPath);
                     for (TypeDeclaration typeDeclaration : JavaParserUtils.getTypeDeclarationsFromCompilationUnitAndName(cu, className)) {
                         if (qualifiedName.equals(typeDeclaration.getFullyQualifiedName().orElse(typeDeclaration.getNameAsString()))) {
                             ResolvedType castType = new ReferenceTypeImpl(typeDeclaration.resolve());
@@ -3196,8 +3197,8 @@ public class TokensUtils {
             List<Path> classPaths = returnClassReference.getValue();
             for (final Path classPath: classPaths) {
                 try {
-                    // Get the compilation unit of the matched class
-                    CompilationUnit cu = JavaParserUtils.getCompilationUnit(classPath);
+                    // Get the compilation unit of the matched class (read only: the shared tree of the file)
+                    CompilationUnit cu = JavaParserUtils.sharedCompilationUnit(classPath);
                     // Get the package declaration of the matched class and the test class
                     Optional<PackageDeclaration> matchedPackageDeclaration = cu.getPackageDeclaration();
                     Optional<PackageDeclaration> testPackageDeclaration = testCu.getPackageDeclaration();
