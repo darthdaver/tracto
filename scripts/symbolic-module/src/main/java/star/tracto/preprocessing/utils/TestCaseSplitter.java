@@ -299,11 +299,17 @@ final class TestCaseSplitter {
 
     /**
      * Removes a split point, already the last statement of its block after the truncation. A split point that cannot
-     * be removed (an empty block that is the body of a compound statement) is kept as it is.
+     * be removed (an empty block that is the body of a compound statement) is kept as it is. A split point that is the
+     * body of an arrow switch entry ({@code case X -> assertEquals(1, x);}) is replaced by an empty block: an arrow
+     * entry without a body is not valid Java, and the class of the split test prefixes could not be parsed again
+     * (its file held only {@code ???}, which stopped the tokens stage of the whole repository).
      */
     private static void removeSplitPoint(Statement splitPoint) {
         Node parent = splitPoint.getParentNode().orElse(null);
-        if (parent instanceof BlockStmt || parent instanceof SwitchEntry) {
+        if (parent instanceof SwitchEntry entry && entry.getType() != SwitchEntry.Type.STATEMENT_GROUP) {
+            entry.setStatements(new NodeList<>(new BlockStmt()));
+            entry.setType(SwitchEntry.Type.BLOCK);
+        } else if (parent instanceof BlockStmt || parent instanceof SwitchEntry) {
             splitPoint.remove();
         }
     }

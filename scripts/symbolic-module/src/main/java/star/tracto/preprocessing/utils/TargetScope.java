@@ -19,6 +19,7 @@ import java.util.Optional;
  *
  * <p>The split test prefix ({@code ...STARSplitTestPrefix.java}) is the split test case ({@code ...STARSplitTest.java})
  * without its target, which was the last statement of its block (the splitter removes everything that follows it).
+ * In place of a target that was the body of an arrow switch entry, the prefix has an empty block.
  * The prefix alone does not tell where the target was: a target at the end of a loop body and a target right after the
  * loop leave the same prefix. The target is therefore located in the split test case (as the oracles stage does: the
  * last assertion), and its block is mapped to the prefix by its index among the statements of the method in pre-order:
@@ -70,14 +71,20 @@ final class TargetScope {
         List<Statement> prefixStatements = prefix.getBody().get().findAll(Statement.class);
         int targetIndex = indexOf(splitStatements, target.get());
         int targetSize = target.get().findAll(Statement.class).size();
+        // A target that was the body of an arrow switch entry (case X -> assertEquals(1, x);): the splitter leaves an
+        // empty block in its place (an arrow entry needs a body)
+        boolean arrowEntryBody = container instanceof SwitchEntry switchEntry && switchEntry.getType() != SwitchEntry.Type.STATEMENT_GROUP;
         // The prefix has the statements of the split test case except the target (and the statements within it)
-        if (targetIndex < 0 || prefixStatements.size() != splitStatements.size() - targetSize) {
+        if (targetIndex < 0 || prefixStatements.size() != splitStatements.size() - targetSize + (arrowEntryBody ? 1 : 0)) {
             return Optional.empty();
         }
         for (int i = 0; i < targetIndex; i++) {
             if (splitStatements.get(i).getClass() != prefixStatements.get(i).getClass()) {
                 return Optional.empty();
             }
+        }
+        if (arrowEntryBody && !(prefixStatements.get(targetIndex) instanceof BlockStmt emptyBlock && emptyBlock.isEmpty())) {
+            return Optional.empty();
         }
         if (container instanceof BlockStmt block) {
             return Optional.of(prefixStatements.get(indexOf(splitStatements, block)));

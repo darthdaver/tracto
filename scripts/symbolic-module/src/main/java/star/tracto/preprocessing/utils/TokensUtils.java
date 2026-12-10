@@ -338,8 +338,14 @@ public class TokensUtils {
                 testClazzDatapointsBuilder.setDatapoints(new ArrayList<>());
                 return new Pair<>(testClazzDatapointsBuilder.build(), clazzDatapointsErrors);
             }
-            TypeDeclaration testPrefixClass = tcCu.getPrimaryType().get();
-            TypeDeclaration focalClass = fcCu.getPrimaryType().get();
+            // A file without its primary type (for example the print of a class that could not be parsed, "???") gives
+            // no test prefix: its test class is skipped with this message (TokensDataset), not the whole repository
+            TypeDeclaration testPrefixClass = tcCu.getPrimaryType().orElseThrow(() -> new IllegalStateException(
+                    "No primary type in the test prefix class " + testPrefixClassPath + ": the " + datapoints.size()
+                            + " oracles of its test class are skipped"));
+            TypeDeclaration focalClass = fcCu.getPrimaryType().orElseThrow(() -> new IllegalStateException(
+                    "No primary type in the focal class " + focalClassPath + ": the " + datapoints.size()
+                            + " oracles of its test class are skipped"));
             // Get the test prefixes from the test class (test cases and auxiliary methods defined in the test class)
             List<MethodDeclaration> testPrefixes = testPrefixClass.getMethods();
 

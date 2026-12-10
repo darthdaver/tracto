@@ -777,6 +777,34 @@ class TestUtilsSplitTest {
     }
 
     @Test
+    void assertionThatIsTheBodyOfAnArrowSwitchEntryLeavesAnEmptyBlockInItsSplitTestPrefix() throws IOException {
+        Pair<Path, Path> result = split(FixtureRepo.CONFIG, """
+                @Test
+                public void testArrow() {
+                    int x = 1;
+                    switch (x) {
+                        case 1 -> assertEquals(1, x);
+                        default -> fail("unexpected");
+                    }
+                    assertNotNull("done");
+                }
+                """);
+
+        assertEquals(Map.of(
+                "testArrow_split_0", block("int x = 1; switch (x) { case 1 -> assertEquals(1, x); }"),
+                "testArrow_split_1", block("int x = 1; switch (x) { case 1 -> assertEquals(1, x); default -> fail(\"unexpected\"); }"),
+                "testArrow_split_2", block("int x = 1; switch (x) { case 1 -> assertEquals(1, x); default -> fail(\"unexpected\"); } assertNotNull(\"done\");")
+        ), methodBodies(result.getValue0()));
+        // An arrow entry without a body is not valid Java (the class of the split test prefixes could not be parsed
+        // again, large run of December 2026): the entry is kept, with an empty block where the split point was
+        assertEquals(Map.of(
+                "testArrow_split_0", block("int x = 1; switch (x) { case 1 -> { } }"),
+                "testArrow_split_1", block("int x = 1; switch (x) { case 1 -> assertEquals(1, x); default -> { } }"),
+                "testArrow_split_2", block("int x = 1; switch (x) { case 1 -> assertEquals(1, x); default -> fail(\"unexpected\"); }")
+        ), methodBodies(result.getValue1()));
+    }
+
+    @Test
     void assertionWithinTheBlockOfALambdaAssignedToAVariableIsASplitPoint() throws IOException {
         Pair<Path, Path> result = split(FixtureRepo.CONFIG, """
                 @Test
