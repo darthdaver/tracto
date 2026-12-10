@@ -419,7 +419,7 @@ Not done, by reason, with the cause found afterwards:
 Among the done: 27 fine-tuning repositories (4,062 datapoints) and jzy3d-api were generated **without their
 dependencies** (the incident above: the run used the code before the fix), to generate again with the fixed resolver;
 17 oracles in 5 repositories were dropped by the 600-second limit of the candidate collection (13 of them in
-mockserver, which timed out), a limit that depends on the speed of the machine and is to be replaced by a rule.
+mockserver, which timed out), a limit that depends on the speed of the machine (below: the long concatenations).
 
 **The machine.** The run was on a laptop. With its lid closed on battery it sleeps whatever `caffeinate` asks, and
 wakes for seconds every 15 minutes: 34.3 hours before the stop (2026-12-05 10:25–11:34 and 12:50–23:10; 2026-12-07
@@ -441,6 +441,17 @@ file; the oracles stage, which writes the normalized and split test classes, is 
 contextual information are built once per declaration. On the 30 projects: tokens stage 8,281 s in the run, 1,846 s
 after the changes (4.5 times faster; 1.9 to 9.3 per project; 0.25 s per oracle), 29 projects with the bytes of the
 run for both datasets (the 30th in the next paragraph).
+
+**Long concatenations.** The time the grammar takes to collect the candidate tokens after a partial oracle doubles
+with every operand of a chain of `+` anywhere in it (a JSON document written as a concatenation of string
+literals): 5 s per token step after 20 operators, 84 s after 23, the limit of 600 s after 27, where the oracle was
+dropped. 76 of the 270,529 targets of the done repositories have more than 10 operators, 23 more than 20, 3 more
+than 26 (the three dropped among the done). The candidates do not depend on the length of the chain, so a chain
+longer than 8 operands is now cut to its last 8 before the grammar is asked (`634184e7`), instead of a rule that
+drops such oracles. Checked on the 30 projects and on eight finished projects with long chains: every datapoint of
+the run is unchanged, and the three dropped oracles are generated (73, 33 and 32 operators; pom-manipulation-ext,
+jsqlparser, mojito). Tokens stage of pom-manipulation-ext: 11.7 hours in the run, 199 s now; mojito 9.4 hours,
+1.8 hours now.
 
 **Heap.** The `OutOfMemoryError` of paladincloud/ce was reproduced with the jar of the run (at its 26th oracle, 9
 minutes): the heap of 12 GiB held 7.5 million records of methods and 10 GB of text. For every token step the stage
