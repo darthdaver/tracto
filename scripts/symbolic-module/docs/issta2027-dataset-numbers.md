@@ -414,7 +414,7 @@ Not done, by reason, with the cause found afterwards:
 | oracles exit status 1 | 7 | 5: a regular file named `test`, `src` or `java` taken for a source folder (fixed, `145d026d`); 2: unbounded recursion in the symbol solver of JavaParser (membrane/api-gateway, vespa-engine/vespa) | 2 open |
 | `memory pressure` | 6 | stopped by the memory guard of the runner (4 stages of 12 GB on 64 GB) | to retry |
 | tokens exit status 1 | 3 | an assertion that is the body of an arrow switch entry (`case X -> assertEquals(1, x);`): the splitter left the entry without a body and the class of the split test prefixes could not be parsed again | fixed (`ebba6518`); experiment projects incus-spawn, mateclaw, floci-gcp |
-| oracles `OutOfMemoryError` | 2 | not investigated yet | open |
+| oracles `OutOfMemoryError` | 2 | firebase-admin-java (reproduced in 80 s): the ~110 tests of `SyncPointTest` call one data-driven helper; inlining it makes the normalized class 79,651 lines (1,115 before) with 70 assertions per test, and the split class, one copy of the test per assertion, cannot be parsed again in 12 GiB. apache/druid: not looked at yet | open: a limit on the size of a split test class, or a larger heap (the author's decision) |
 
 Among the done: 27 fine-tuning repositories (4,062 datapoints) and jzy3d-api were generated **without their
 dependencies** (the incident above: the run used the code before the fix), to generate again with the fixed resolver;
