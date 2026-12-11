@@ -1,0 +1,409 @@
+package star.tracto.preprocessing;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import star.tracto.data.records.OraclesDatasetConfig;
+import star.tracto.utils.FilesUtils;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * End-to-end tests of the selection of the oracles stage: the census, the seeded ranks and the split of the selected
+ * assertions only, on a small repository.
+ */
+class OraclesDatasetSelectionTest {
+
+    private static final Path COMMITTED_SELECTION_CONFIG = Path.of("src/main/resources/dataset/oracles-dataset_config-selection.json");
+    private static final Path COMMITTED_CONFIG = Path.of("src/main/resources/dataset/oracles-dataset_config.json");
+    private static final String PROJECT = "fixture";
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    @TempDir
+    Path tempDir;
+
+    /** A fixture repository with its own output folder. */
+    private record Run(Path repo, Path output) {
+        Path census() {
+            return output.resolve("oracles-census/fixture/census-fixture.jsonl");
+        }
+
+        Path statistics() {
+            return output.resolve("statistics-oracles-dataset-training/fixture/statistics-fixture.json");
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Tests
+    // ---------------------------------------------------------------------------------------------------------
+
+    @Test
+    void withoutASelectionThereIsNoCensusAndTheDatapointsAreThoseOfToday() throws IOException {
+        Run today = run("today", COMMITTED_CONFIG, Optional.empty());
+        Run everything = run("everything", config("everything", 1000), Optional.empty());
+
+        assertFalse(Files.exists(today.output().resolve("oracles-census")), "No census without a selection");
+        JsonNode statistics = readJson(today.statistics());
+        for (String key : List.of("selection", "assertionsListed", "assertionsEligible", "groups", "assertionsSelected",
+                "testCasesNotListed", "newTestsNotListed", "classesNotListed", "selectedWithoutDatapoint")) {
+            assertFalse(statistics.has(key), "Key " + key + " only with a selection");
+        }
+        assertFalse(datapointNames(today).isEmpty());
+        // With every assertion selected the datapoints are those of today
+        assertEquals(datapointNames(today), datapointNames(everything));
+    }
+
+    @Test
+    void onlyTheRanksUpToTheLimitBecomeDatapoints() throws IOException {
+        Run run = run("run", COMMITTED_SELECTION_CONFIG, Optional.empty());
+
+        List<JsonNode> rows = readCensus(run);
+        Set<String> selectedNames = selectedNames(rows);
+        // The group of the twelve assertEquals(<number>, calc.add(...)): exactly ten of its rows are selected
+        String group = rows.stream().filter(row -> row.get("target").asText().matches("assertEquals\\(\\d+, calc\\.add\\(.*"))
+                .map(row -> row.get("group").asText()).findFirst().orElseThrow();
+        long selectedInGroup = rows.stream()
+                .filter(row -> row.get("group").asText().equals(group) && row.get("selected").asBoolean()).count();
+        assertEquals(10, selectedInGroup);
+        assertTrue(rows.size() > selectedNames.size(), "The census has every assertion, the selection fewer");
+        assertEquals(selectedNames, datapointNames(run));
+        assertEquals(readJson(run.statistics()).get("oracleDatapoints").asInt(), selectedNames.size());
+    }
+
+    @Test
+    void aSelectedDatapointIsTheDatapointOfAFullRun() throws IOException {
+        Run full = run("full", COMMITTED_CONFIG, Optional.empty());
+        Run selecting = run("selecting", COMMITTED_SELECTION_CONFIG, Optional.empty());
+
+        Map<String, JsonNode> fullDatapoints = datapoints(full);
+        Map<String, JsonNode> selectedDatapoints = datapoints(selecting);
+        Set<String> selectedNames = selectedNames(readCensus(selecting));
+        assertFalse(selectedNames.isEmpty());
+        for (String name : selectedNames) {
+            assertTrue(fullDatapoints.containsKey(name), "The full run has " + name);
+            assertEquals(fullDatapoints.get(name).toString(), selectedDatapoints.get(name).toString(), name);
+        }
+    }
+
+    @Test
+    void theCensusTargetIsTheTargetOfItsDatapoint() throws IOException {
+        Run run = run("run", config("all", 1000), Optional.empty());
+
+        Map<String, String> targetsOfRows = new LinkedHashMap<>();
+        for (JsonNode row : readCensus(run)) {
+            targetsOfRows.put(name(row), row.get("target").asText());
+        }
+        Map<String, JsonNode> datapoints = datapoints(run);
+        assertFalse(datapoints.isEmpty());
+        for (Map.Entry<String, JsonNode> datapoint : datapoints.entrySet()) {
+            assertEquals(targetsOfRows.get(datapoint.getKey()), datapoint.getValue().get("target").asText(), datapoint.getKey());
+        }
+        // The shapes of the fixture are all there
+        for (String test : List.of("testLoop", "testThrows", "testSwitch", "testLambda")) {
+            assertTrue(datapoints.keySet().stream().anyMatch(name -> name.contains("#" + test + "_split_")), "Datapoint of " + test);
+        }
+    }
+
+    @Test
+    void withNewTestsEveryOracleOfThemIsGeneratedAndNoOther() throws IOException {
+        Path newTests = Files.writeString(tempDir.resolve("new-tests.txt"), "com.acme.CalcTest#testMany\ncom.acme.CalcTest#gone\n");
+        Run run = run("run", COMMITTED_SELECTION_CONFIG, Optional.of(newTests));
+
+        Set<String> names = datapointNames(run);
+        assertEquals(14, names.size());
+        assertTrue(names.stream().allMatch(name -> name.startsWith("com.acme.CalcTest#testMany_split_")), names.toString());
+        JsonNode statistics = readJson(run.statistics());
+        assertTrue(statistics.get("selection").get("maxRank").isNull());
+        assertEquals(1, statistics.get("newTestsNotListed").asInt());
+    }
+
+    @Test
+    void twoRunsGiveTheSameCensusBytes() throws IOException {
+        Run first = run("first", COMMITTED_SELECTION_CONFIG, Optional.empty());
+        Run second = run("second", COMMITTED_SELECTION_CONFIG, Optional.empty());
+
+        assertTrue(Files.size(first.census()) > 0);
+        assertEquals(-1, Files.mismatch(first.census(), second.census()));
+    }
+
+    @Test
+    void aClassWithoutSelectedRowIsNotSplit() throws IOException {
+        Path newTests = Files.writeString(tempDir.resolve("new-tests.txt"), "com.acme.CalcTest#testMany\n");
+        Run selecting = run("selecting", COMMITTED_SELECTION_CONFIG, Optional.of(newTests));
+        Run full = run("full", COMMITTED_CONFIG, Optional.empty());
+
+        assertTrue(splitFileNames(full).contains("OtherTestSTARSplitTest.java"), "The full split writes the class");
+        assertTrue(splitFileNames(selecting).contains("CalcTestSTARSplitTest.java"));
+        assertFalse(splitFileNames(selecting).contains("OtherTestSTARSplitTest.java"));
+    }
+
+    @Test
+    void theStatisticsCountTheSelection() throws IOException {
+        Run run = run("run", COMMITTED_SELECTION_CONFIG, Optional.empty());
+
+        List<JsonNode> rows = readCensus(run);
+        JsonNode statistics = readJson(run.statistics());
+        // Counted by hand in the fixture: 14 (testMany) + 1 (testLoop) + 1 (testThrows) + 2 (testSwitch: the
+        // assertEquals of the case and the fail() of the default) + 1 (testLambda) + 1 (OtherTest)
+        assertEquals(20, statistics.get("assertionsListed").asInt());
+        assertEquals(rows.size(), statistics.get("assertionsListed").asInt());
+        assertEquals(rows.stream().filter(row -> row.get("eligible").asBoolean()).count(), statistics.get("assertionsEligible").asInt());
+        assertEquals(rows.stream().filter(row -> row.get("eligible").asBoolean()).map(row -> row.get("group").asText()).distinct().count(),
+                statistics.get("groups").asInt());
+        assertEquals(rows.stream().filter(row -> row.get("selected").asBoolean()).count(), statistics.get("assertionsSelected").asInt());
+        assertEquals(0, statistics.get("testCasesNotListed").asInt());
+        assertEquals(0, statistics.get("newTestsNotListed").asInt());
+        assertEquals(0, statistics.get("classesNotListed").size());
+        assertEquals(20261211L, statistics.get("selection").get("seed").asLong());
+        assertEquals(10, statistics.get("selection").get("maxRank").asInt());
+        assertEquals("kinds-v1", statistics.get("selection").get("rules").asText());
+        assertEquals(0, statistics.get("selectedWithoutDatapoint").size());
+    }
+
+    @Test
+    void aSelectionNeedsTheSplitAndTheTargetOfAssertions() throws IOException {
+        for (String[] keys : new String[][]{{"statement", "assertion"}, {"assertion", "statement"}}) {
+            Path config = tempDir.resolve("config-" + keys[0] + "-" + keys[1] + ".json");
+            Files.writeString(config, configJson(keys[0], keys[1], true, 10));
+            Path repo = tempDir.resolve("repo-" + keys[0] + "-" + keys[1]);
+            Path output = tempDir.resolve("out-" + keys[0] + "-" + keys[1]);
+            writeFixture(repo);
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () ->
+                    OraclesDataset.generate(repo, Optional.empty(), config, output, PROJECT, noLibs().toString()));
+            assertTrue(e.getMessage().contains("\"split\"") && e.getMessage().contains("\"target\""), e.getMessage());
+        }
+    }
+
+    @Test
+    void theCommittedConfigurationHasTheSelectionOfTheSpecification() {
+        OraclesDatasetConfig config = FilesUtils.readJSON(COMMITTED_SELECTION_CONFIG, OraclesDatasetConfig.class);
+
+        assertNotNull(config.selection());
+        assertEquals(20261211L, config.selection().seed());
+        assertEquals(10, config.selection().maxRank());
+        assertEquals("kinds-v1", config.selection().rules());
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------------------------------------------
+
+    /** Writes a configuration with a selection of the given max rank; the name keeps the files apart. */
+    private Path config(String name, int maxRank) throws IOException {
+        Path file = tempDir.resolve("config-" + name + ".json");
+        Files.writeString(file, configJson("assertion", "assertion", true, maxRank));
+        return file;
+    }
+
+    private static String configJson(String split, String target, boolean selection, int maxRank) {
+        return "{\"split\":\"" + split + "\",\"try-catch-finally\":\"to-assert-throws\","
+                + "\"assertion-lambda-blocks\":\"move-to-prefix\",\"statement\":\"keep\",\"condition\":\"keep\","
+                + "\"assertion\":\"mask\",\"target\":\"" + target + "\",\"mask-placeholder\":\"<MASK_PLACEHOLDER>\","
+                + "\"no-assertion-target-placeholder\":\"<NO_ASSERTION>\",\"integrate-auxiliary-methods\":true,"
+                + "\"keep-statements-after-last-assertion\":false"
+                + (selection ? ",\"selection\":{\"seed\":20261211,\"max-rank\":" + maxRank + ",\"rules\":\"kinds-v1\"}" : "")
+                + "}";
+    }
+
+    private Path noLibs() throws IOException {
+        return Files.createDirectories(tempDir.resolve("no-libs"));
+    }
+
+    /** Runs the stage on a fresh copy of the fixture. */
+    private Run run(String name, Path config, Optional<Path> newTests) throws IOException {
+        Path repo = tempDir.resolve("repo-" + name);
+        Path output = tempDir.resolve("output-" + name);
+        writeFixture(repo);
+        OraclesDataset.generate(repo, Optional.empty(), config, output, PROJECT, noLibs().toString(), newTests);
+        return new Run(repo, output);
+    }
+
+    private static void writeFixture(Path repo) throws IOException {
+        write(repo, "src/main/java/com/acme/Calc.java", """
+                package com.acme;
+
+                public class Calc {
+                    private int total;
+
+                    public int add(int a, int b) {
+                        return a + b;
+                    }
+
+                    public boolean isZero() {
+                        return total == 0;
+                    }
+
+                    public int get() {
+                        return total;
+                    }
+
+                    public void explode() {
+                        throw new IllegalStateException("boom");
+                    }
+                }
+                """);
+        write(repo, "src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import java.util.List;
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest {
+                    @Test
+                    public void testMany() {
+                        Calc calc = new Calc();
+                        assertEquals(1, calc.add(0, 1));
+                        assertEquals(2, calc.add(0, 2));
+                        assertEquals(3, calc.add(0, 3));
+                        assertEquals(4, calc.add(0, 4));
+                        assertEquals(5, calc.add(0, 5));
+                        assertEquals(6, calc.add(0, 6));
+                        assertEquals(7, calc.add(0, 7));
+                        assertEquals(8, calc.add(0, 8));
+                        assertEquals(9, calc.add(0, 9));
+                        assertEquals(10, calc.add(0, 10));
+                        assertEquals(11, calc.add(0, 11));
+                        assertEquals(12, calc.add(0, 12));
+                        assertTrue(calc.isZero());
+                        assertTrue(calc.isZero());
+                    }
+
+                    @Test
+                    public void testLoop() {
+                        Calc calc = new Calc();
+                        for (int i = 0; i < 3; i++) {
+                            assertEquals(i, calc.add(i, 0));
+                        }
+                    }
+
+                    @Test
+                    public void testThrows() {
+                        Calc calc = new Calc();
+                        IllegalStateException e = assertThrows(IllegalStateException.class, () -> calc.explode());
+                    }
+
+                    @Test
+                    public void testSwitch() {
+                        Calc calc = new Calc();
+                        int k = 1;
+                        switch (k) {
+                            case 1 -> assertEquals(1, calc.get());
+                            default -> fail();
+                        }
+                    }
+
+                    @Test
+                    public void testLambda() {
+                        Calc calc = new Calc();
+                        List<Integer> values = List.of(1, 2);
+                        values.forEach(v -> {
+                            assertTrue(v > 0);
+                        });
+                    }
+                }
+                """);
+        write(repo, "src/main/java/com/acme/Other.java", """
+                package com.acme;
+
+                public class Other {
+                    public boolean ok() {
+                        return true;
+                    }
+                }
+                """);
+        write(repo, "src/test/java/com/acme/OtherTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class OtherTest {
+                    @Test
+                    public void testOk() {
+                        Other other = new Other();
+                        assertTrue(other.ok());
+                    }
+                }
+                """);
+    }
+
+    private static void write(Path repo, String relativePath, String source) throws IOException {
+        Path file = repo.resolve(relativePath);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, source);
+    }
+
+    private static JsonNode readJson(Path file) throws IOException {
+        assertTrue(Files.exists(file), "Expected file " + file);
+        return MAPPER.readTree(file.toFile());
+    }
+
+    private static List<JsonNode> readCensus(Run run) throws IOException {
+        assertTrue(Files.exists(run.census()), "Expected the census " + run.census());
+        List<JsonNode> rows = new ArrayList<>();
+        for (String line : Files.readAllLines(run.census())) {
+            rows.add(MAPPER.readTree(line));
+        }
+        return rows;
+    }
+
+    private static String name(JsonNode row) {
+        return row.get("class").asText() + "#" + row.get("test").asText() + "_split_" + row.get("index").asInt();
+    }
+
+    private static Set<String> selectedNames(List<JsonNode> rows) {
+        Set<String> names = new TreeSet<>();
+        rows.stream().filter(row -> row.get("selected").asBoolean()).forEach(row -> names.add(name(row)));
+        return names;
+    }
+
+    /** The datapoints of the dataset by name, {@code <class>#<test>_split_<index>}. */
+    private static Map<String, JsonNode> datapoints(Run run) throws IOException {
+        Map<String, JsonNode> datapoints = new LinkedHashMap<>();
+        Path dataset = run.output().resolve("raw-oracles-dataset-training/fixture");
+        List<Path> files;
+        try (Stream<Path> list = Files.list(dataset)) {
+            files = list.sorted().collect(Collectors.toList());
+        }
+        for (Path file : files) {
+            for (JsonNode testClass : readJson(file)) {
+                JsonNode clazz = testClass.get("testClass");
+                String pkg = clazz.get("packageIdentifier").asText();
+                String simple = clazz.get("identifier").asText().replace("STARSplitTest", "");
+                String qualified = pkg.isEmpty() ? simple : pkg + "." + simple;
+                for (JsonNode datapoint : testClass.get("datapoints")) {
+                    datapoints.put(qualified + "#" + datapoint.get("testPrefix").get("identifier").asText(), datapoint);
+                }
+            }
+        }
+        return datapoints;
+    }
+
+    private static Set<String> datapointNames(Run run) throws IOException {
+        return new TreeSet<>(new LinkedHashSet<>(datapoints(run).keySet()));
+    }
+
+    /** The names of the split test class files generated in the repository. */
+    private static Set<String> splitFileNames(Run run) throws IOException {
+        try (Stream<Path> files = Files.walk(run.repo())) {
+            return files.map(file -> file.getFileName().toString()).filter(name -> name.endsWith("STARSplitTest.java"))
+                    .collect(Collectors.toSet());
+        }
+    }
+}

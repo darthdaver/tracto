@@ -22,6 +22,9 @@ import java.util.Optional;
 
 public class SymbolicModule {
 
+    /** The prefix of the argument that gives the file of the new test cases of the oracles stage. */
+    private static final String NEW_TESTS_ARGUMENT = "--new-tests=";
+
     public static void main(String[] args) {
         // Process arguments
         String datasetType = args[0];
@@ -45,8 +48,18 @@ public class SymbolicModule {
                 String classpath = JavaUtils.initializeJavaClassPath();
                 if (datasetType.equals("oracles")) {
                     Path configPath = Path.of(args[6]);
-                    Optional<Path> repoTrackPath = args.length > 7 ? Optional.of(Path.of(args[7])) : Optional.empty();
-                    OraclesDataset.generate(repoRootPath, repoTrackPath, configPath, outputPath, projectIdentifier, classpath);
+                    // After the configuration: the optional repository track and the optional --new-tests=<file>, in any
+                    // order; an argument that starts with --new-tests= is never the repository track
+                    Optional<Path> repoTrackPath = Optional.empty();
+                    Optional<Path> newTestsPath = Optional.empty();
+                    for (int i = 7; i < args.length; i++) {
+                        if (args[i].startsWith(NEW_TESTS_ARGUMENT)) {
+                            newTestsPath = Optional.of(Path.of(args[i].substring(NEW_TESTS_ARGUMENT.length())));
+                        } else if (repoTrackPath.isEmpty()) {
+                            repoTrackPath = Optional.of(Path.of(args[i]));
+                        }
+                    }
+                    OraclesDataset.generate(repoRootPath, repoTrackPath, configPath, outputPath, projectIdentifier, classpath, newTestsPath);
                 } else if (datasetType.equals("tokens")) {
                     String mode = args.length > 6 ? args[6] : "training";
                     TokensDataset.generate(repoRootPath, outputPath, mode, projectIdentifier, classpath);

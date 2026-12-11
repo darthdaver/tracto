@@ -1,0 +1,18 @@
+{
+  "split": "assertion",
+  "try-catch-finally": "to-assert-throws",
+  "assertion-lambda-blocks": "move-to-prefix",
+  "statement": "keep",
+  "condition": "keep",
+  "assertion": "mask",
+  "target": "assertion",
+  "mask-placeholder": "<MASK_PLACEHOLDER>",
+  "no-assertion-target-placeholder": "<NO_ASSERTION>",
+  "integrate-auxiliary-methods": true,
+  "keep-statements-after-last-assertion": false,
+  "selection": {
+    "seed": 20261211,
+    "max-rank": 10,
+    "rules": "kinds-v1"
+  }
+}

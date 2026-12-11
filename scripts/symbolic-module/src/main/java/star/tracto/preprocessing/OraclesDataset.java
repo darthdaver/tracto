@@ -5,12 +5,17 @@ import org.javatuples.Pair;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import star.tracto.SymbolicModule;
+import star.tracto.data.enums.SplitStrategyType;
+import star.tracto.data.enums.TargetStrategyType;
+import star.tracto.data.enums.NamingConvention;
 import star.tracto.data.records.OraclesDatasetConfig;
 import star.tracto.data.records.RepositoryTrack;
 import star.tracto.preprocessing.components.OracleDatapoint;
+import star.tracto.preprocessing.components.TestClazz;
 import star.tracto.preprocessing.components.TestClazzDatapoints;
 import star.tracto.preprocessing.components.TestStats;
 import star.tracto.preprocessing.utils.JavaFileCollector;
+import star.tracto.preprocessing.utils.OracleSelection;
 import star.tracto.preprocessing.utils.TestUtils;
 import star.tracto.utils.ChunkedJsonArrayWriter;
 import star.tracto.utils.FilesUtils;
@@ -59,6 +64,22 @@ public class OraclesDataset {
      * @throws IOException in case of errors when reading project files
      */
     public static void generate(Path repoRootPath, Optional<Path> repoTrackPath, Path configPath, Path outputPath, String projectIdentifier, String classpath) throws IOException {
+        generate(repoRootPath, repoTrackPath, configPath, outputPath, projectIdentifier, classpath, Optional.empty());
+    }
+
+    /**
+     * Generates the dataset like {@link #generate(Path, Optional, Path, Path, String, String)}, with the optional
+     * selection of the assertions. When the configuration has a {@code selection}, the assertions of the normalized test
+     * classes are listed in a census ({@code oracles-census/<id>/census-<id>.jsonl} in the output path), ranked with
+     * the seeded keys, and only the selected ones are split and become datapoints. Without the {@code selection} key
+     * the stage runs as always and {@code newTestsPath} is ignored.
+     *
+     * @param newTestsPath The optional file of the new test cases ({@code <class>#<method>} per line). With a selection,
+     *                     only the assertions of these test cases are eligible, and all of them are selected.
+     * @throws IllegalArgumentException if the configuration has a selection and its {@code split} or {@code target} is
+     *                                  not {@code assertion}
+     */
+    public static void generate(Path repoRootPath, Optional<Path> repoTrackPath, Path configPath, Path outputPath, String projectIdentifier, String classpath, Optional<Path> newTestsPath) throws IOException {
         // Update classpath with the libraries paths
         List<Path> librariesPaths = SymbolicModule.findLibrariesPaths(repoRootPath);
         for (Path libraryPath : librariesPaths) {
@@ -66,6 +87,11 @@ public class OraclesDataset {
         }
         // Load configuration file
         OraclesDatasetConfig oraclesDatasetConfig = FilesUtils.readJSON(configPath, OraclesDatasetConfig.class);
+        if (oraclesDatasetConfig.selection() != null
+                && (oraclesDatasetConfig.splitStrategy() != SplitStrategyType.ASSERTION
+                || oraclesDatasetConfig.targetStrategy() != TargetStrategyType.ASSERTION)) {
+            throw new IllegalArgumentException("A configuration with a \"selection\" requires \"split\": \"assertion\" and \"target\": \"assertion\" (the census lists assertions).");
+        }
         Optional<RepositoryTrack> repoTrack = repoTrackPath.isPresent() ? Optional.of(FilesUtils.readJSON(repoTrackPath.get(), RepositoryTrack.class)) : Optional.empty();
         // Define test mapping hash map
         HashMap<Path, Path> mappedTests = new HashMap<>();
@@ -172,6 +198,14 @@ public class OraclesDataset {
                 .filter(testStats -> testStats.discardReason() == null)
                 .forEach(testStats -> testStats.assertionLambdaBlocks().forEach((outcome, count) -> assertionLambdaBlocks.merge(outcome, count, Integer::sum)));
         statistics.put("assertionLambdaBlocks", assertionLambdaBlocks);
+        // With a selection: list the assertions of the normalized classes, rank them and write the census before the split
+        OracleSelection selection = null;
+        if (oraclesDatasetConfig.selection() != null) {
+            logger.info("Selection of the assertions...");
+            selection = OracleSelection.of(oraclesDatasetConfig, repoRootPath, normalizedTestFilePaths, newTestsPath, projectIdentifier);
+            selection.write(outputPath.resolve("oracles-census").resolve(projectIdentifier).resolve(String.format("census-%s.jsonl", projectIdentifier)));
+            statistics.putAll(selection.statistics());
+        }
         // Update java parser considering the new split files generated within the repository
         JavaParserUtils.setRepoJavaParser(repoRootPath, classpath);
         // Define the list to store the test pair of split test cases (generated from the original test cases) and the
@@ -183,12 +217,21 @@ public class OraclesDataset {
             Path originalTestClassPath = normalizedTestClassPair.getValue1();
             // if (normalizedTestClassPath.toString().contains("/TableauCutGeneratorTest")) {
             try {
+                // With a selection, only the selected assertions are split, and a class without one is not split
+                Map<Integer, Set<Integer>> selected = null;
+                if (selection != null) {
+                    selected = selection.selectedOf(normalizedTestClassPath);
+                    if (selected.isEmpty()) {
+                        continue;
+                    }
+                }
                 logger.info("Splitting test class: {}", normalizedTestClassPath.toString().replace(repoRootPath.toString(), ""));
                 Pair<Path,Path> result = TestUtils.splitTest(
                         oraclesDatasetConfig,
                         repoRootPath,
                         normalizedTestClassPath,
-                        Paths.get(outputPath.toString(), "test-split", projectIdentifier)
+                        Paths.get(outputPath.toString(), "test-split", projectIdentifier),
+                        selected
                 );
                 splittedTestFilePaths.add(new Pair<>(result, Optional.ofNullable(mappedTests.get(originalTestClassPath))));
             } catch (Exception e) {
@@ -201,6 +244,8 @@ public class OraclesDataset {
         // Convert statistics to JSON
         ObjectMapper objectMapper = new ObjectMapper();
         int oraclesDatapoints = 0;
+        // The names <class>#<test>_split_<index> of the datapoints generated (only with a selection)
+        Set<String> datapointNames = new HashSet<>();
         HashMap<String,HashMap<String, HashMap<String, List<String>>>> errorsStatistics = new HashMap<>();
         // The datapoints of each test class are written as soon as they are generated, in chunks of at most 50 MB,
         // instead of being kept in memory until the end (Step 23)
@@ -235,6 +280,15 @@ public class OraclesDataset {
                         splitTestClasstestClassesOracleDatapoints = processedSplitTestClassResult.getValue0();
                         HashMap<String, HashMap<String, List<String>>> splitTestClassErrorsStatistics = processedSplitTestClassResult.getValue1();
                         oraclesDatapoints += splitTestClasstestClassesOracleDatapoints.datapoints().size();
+                        if (selection != null) {
+                            // The class of a datapoint is the class of its split file without the split suffix
+                            TestClazz splitClass = splitTestClasstestClassesOracleDatapoints.testClass();
+                            String simpleName = splitClass.identifier().replace(NamingConvention.TEST_SPLIT_CLASS.getConventionName(), "");
+                            String clazz = splitClass.packageIdentifier() == null || splitClass.packageIdentifier().isEmpty() ? simpleName : splitClass.packageIdentifier() + "." + simpleName;
+                            for (OracleDatapoint datapoint : splitTestClasstestClassesOracleDatapoints.datapoints()) {
+                                datapointNames.add(clazz + "#" + datapoint.testPrefix().identifier());
+                            }
+                        }
                         errorsStatistics.put(splitTestClassPath.toString().replace(repoRootPath.toString(), ""), splitTestClassErrorsStatistics);
                     } catch (Exception e) {
                         logger.error("Error while processing split test class: {}", splitTestClassPath.toString().replace(repoRootPath.toString(), ""));
@@ -254,6 +308,10 @@ public class OraclesDataset {
         // Store statistics
         statistics.put("testClassesProcessed", oraclesDatasetWriter.written());
         statistics.put("oracleDatapoints", oraclesDatapoints);
+        if (selection != null) {
+            // The selected assertions that did not become a datapoint (the reason is in the errors statistics)
+            statistics.put("selectedWithoutDatapoint", selection.selectedWithoutDatapoint(datapointNames));
+        }
         String statisticsJSON = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(statistics);
         String errorsStatisticsJSON = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(errorsStatistics);
         String testStatsJSON = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(testStatsList);
