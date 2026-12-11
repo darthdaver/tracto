@@ -72,12 +72,13 @@ public class OraclesDataset {
      * selection of the assertions. When the configuration has a {@code selection}, the assertions of the normalized test
      * classes are listed in a census ({@code oracles-census/<id>/census-<id>.jsonl} in the output path), ranked with
      * the seeded keys, and only the selected ones are split and become datapoints. Without the {@code selection} key
-     * the stage runs as always and {@code newTestsPath} is ignored.
+     * the stage runs as always, and a {@code newTestsPath} is refused.
      *
      * @param newTestsPath The optional file of the new test cases ({@code <class>#<method>} per line). With a selection,
      *                     only the assertions of these test cases are eligible, and all of them are selected.
      * @throws IllegalArgumentException if the configuration has a selection and its {@code split} or {@code target} is
-     *                                  not {@code assertion}
+     *                                  not {@code assertion}, or if a file of new tests is given and the configuration
+     *                                  has no selection (checked before anything is written)
      */
     public static void generate(Path repoRootPath, Optional<Path> repoTrackPath, Path configPath, Path outputPath, String projectIdentifier, String classpath, Optional<Path> newTestsPath) throws IOException {
         // Update classpath with the libraries paths
@@ -91,6 +92,9 @@ public class OraclesDataset {
                 && (oraclesDatasetConfig.splitStrategy() != SplitStrategyType.ASSERTION
                 || oraclesDatasetConfig.targetStrategy() != TargetStrategyType.ASSERTION)) {
             throw new IllegalArgumentException("A configuration with a \"selection\" requires \"split\": \"assertion\" and \"target\": \"assertion\" (the census lists assertions).");
+        }
+        if (newTestsPath.isPresent() && oraclesDatasetConfig.selection() == null) {
+            throw new IllegalArgumentException("A file of new tests (" + newTestsPath.get() + ") needs a \"selection\" in the configuration of the oracles dataset: without it the file would be ignored and every oracle generated.");
         }
         Optional<RepositoryTrack> repoTrack = repoTrackPath.isPresent() ? Optional.of(FilesUtils.readJSON(repoTrackPath.get(), RepositoryTrack.class)) : Optional.empty();
         // Define test mapping hash map

@@ -190,6 +190,22 @@ class OraclesDatasetSelectionTest {
     }
 
     @Test
+    void aNewTestsFileWithoutASelectionIsRefused() throws IOException {
+        Path newTests = Files.writeString(tempDir.resolve("new-tests.txt"), "com.acme.CalcTest#testMany\n");
+        Path repo = tempDir.resolve("repo-refused");
+        Path output = tempDir.resolve("output-refused");
+        writeFixture(repo);
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () ->
+                OraclesDataset.generate(repo, Optional.empty(), COMMITTED_CONFIG, output, PROJECT, noLibs().toString(), Optional.of(newTests)));
+
+        assertTrue(e.getMessage().contains("selection"), e.getMessage());
+        assertTrue(e.getMessage().contains("new tests"), e.getMessage());
+        assertFalse(Files.exists(output.resolve("raw-oracles-dataset-training/fixture")), "No dataset written");
+        assertFalse(Files.exists(output.resolve("oracles-census")), "No census written");
+    }
+
+    @Test
     void theCommittedConfigurationHasTheSelectionOfTheSpecification() {
         OraclesDatasetConfig config = FilesUtils.readJSON(COMMITTED_SELECTION_CONFIG, OraclesDatasetConfig.class);
 
