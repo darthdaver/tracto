@@ -180,7 +180,7 @@ differ a little): 1,444 groups over the 270,529 oracles of the first pass; a pro
 rows of its **new test methods** are (the tests added after the cutoff: class and test of `walk/targets.csv`, given
 to the module as a file); the other rows stay in the census, without a rank.
 
-**The key.** Each eligible row gets a key: the SHA-256 of the seed, the project id, the class, the test (its name
+**The key.** Each eligible row gets a key: the SHA-256 of the seed, the project id, the file and the class of the row, the test (its name
 and its position in the class, which tells two tests with one name apart) and the index. A hash is used, not a random number generator, so that the key of a row depends only on that row: not on the
 order in which the classes are read, not on the other rows, not on the machine.
 
@@ -323,6 +323,40 @@ keep what a full run does today and say so in the plan.
 | 3 | JavaParser: corrected `FunctionalInterfaceLogic.getFunctionalMethod`, report upstream, the stargate cases traced, a two-hash check | steps proposed 2026-12-11 |
 | 4 | runner: no time limits (also the 600 s one of the module), the new outputs, the constant hash, power and network checks | to plan |
 | 5 | the run of the 1,558 repositories, its checks and the numbers document | after 1–4 |
+
+## Amendments during the execution (2026-12-11)
+
+Made by me after the whole-branch review of the code, for the author to check. Each one keeps a promise of this
+document that the first implementation did not fully keep.
+
+1. **A test case the split leaves whole.** The split does not split an `@Override` test case that returns a value
+   or has parameters; a full run builds ONE datapoint for it, for its last assertion, named after the test case
+   without `_split_N` (37 datapoints in 4 of the 351 projects of the first pass). The census lists that one
+   assertion as a row with the index −1, so that "exactly the assertions for which a full run would try to build a
+   datapoint" holds; it is ranked and selected like any other row.
+2. **Nothing outside the selection is written.** With a selection, a datapoint that is not of a selected row is not
+   written, and is named in the statistics (`datapointsNotSelected`).
+3. **The target is checked on every project.** When a selected datapoint is built, its target is compared with the
+   target of its row; a difference is named in the statistics (`targetMismatches`). The corpus is 29 projects of
+   1,558: this gives the evidence on all of them.
+4. **Names by file.** A class name can exist in two files of a project (22 of 351 projects in the first pass), so a
+   row is identified by its file, its test (name and position) and its index: the key also hashes the file, and
+   `selectedWithoutDatapoint` names `<file>#<test>_split_<index>` with counts, not a set of class names.
+5. **Reasons.** A class that fails as a whole in the split or in the datapoint step is named in the statistics with
+   the message of its failure (`classFailures`), so that a selected oracle without a datapoint has its reason in
+   the outputs, as "Where everything is saved" says.
+6. **Configuration.** The seed is required. A selection is refused with `keep-statements-after-last-assertion:
+   true`, with a `split` or a `target` other than `assertion`, and with a repository track (the inference mode); a
+   new-tests file is refused without a selection, and when given twice.
+7. **The variant** also hides the names of lambda parameters and of variables declared inside a lambda, the sign of
+   a number literal and the qualifier of the assertion (`Assert.`), as "its names hidden" says.
+8. **More statistics**: the number of new tests given, and the names of the test cases not listed.
+9. **The corpus of the checks** gets four more projects that contain the shapes the 29 do not: a test case left
+   whole (3265795, and one of 70079288 / 95043105) and two test cases with one name (3621, 69931485).
+
+Known limit, not changed: a new test is given to the module as class and method; if a class name exists in two
+files, the tests of both are eligible (measured on the 126 experiment and validation projects of the first pass: no
+old copy becomes eligible this way).
 
 ## Decisions and who made them
 
