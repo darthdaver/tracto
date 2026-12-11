@@ -1,6 +1,7 @@
 package star.tracto.preprocessing.utils;
 
 import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.comments.Comment;
 import com.github.javaparser.ast.expr.ArrayAccessExpr;
 import com.github.javaparser.ast.expr.ArrayCreationExpr;
 import com.github.javaparser.ast.expr.ArrayInitializerExpr;
@@ -85,6 +86,8 @@ public final class AssertionKinds {
      */
     static String variant(Statement assertion) {
         Statement copy = assertion.clone();
+        copy.getAllContainedComments().forEach(Comment::remove);
+        copy.removeComment();
         abstractChildren(copy);
         String text = copy.toString().replaceAll("\\s+", " ").trim();
         return text.endsWith(";") ? text.substring(0, text.length() - 1) : text;
@@ -151,8 +154,7 @@ public final class AssertionKinds {
             return switch (unary.getOperator()) {
                 case LOGICAL_COMPLEMENT -> "<not>";
                 case PLUS, MINUS -> isNumber(unary.getExpression()) ? "<number>" : "<arithmetic>";
-                case BITWISE_COMPLEMENT -> "<arithmetic>";
-                default -> "<other>";
+                default -> "<arithmetic>";
             };
         }
         if (expression instanceof CharLiteralExpr) {

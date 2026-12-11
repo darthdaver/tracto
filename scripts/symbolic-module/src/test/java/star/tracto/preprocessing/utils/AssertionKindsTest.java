@@ -1,8 +1,10 @@
 package star.tracto.preprocessing.utils;
 
 import com.github.javaparser.StaticJavaParser;
+import com.github.javaparser.ast.stmt.Statement;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -37,7 +39,15 @@ class AssertionKindsTest {
             "assertEquals(x = 1, y);|assertEquals(<other>, <name>)",
             "fail();|fail()",
             "assert x > 0 : \"m\";|assert <comparison> : <string>",
-            "assert ok;|assert <name>"
+            "assert ok;|assert <name>",
+            "assertEquals(-x, y);|assertEquals(<arithmetic>, <name>)",
+            "assertEquals(+x, y);|assertEquals(<arithmetic>, <name>)",
+            "assertEquals(~x, y);|assertEquals(<arithmetic>, <name>)",
+            "assertEquals(++x, y);|assertEquals(<arithmetic>, <name>)",
+            "assertEquals(x++, y);|assertEquals(<arithmetic>, <name>)",
+            "assertEquals(i++, y);|assertEquals(<arithmetic>, <name>)",
+            "assertEquals(--i, -1);|assertEquals(<arithmetic>, <number>)",
+            "assertEquals(x--, y);|assertEquals(<arithmetic>, <name>)"
     })
     void theGroupOfAnAssertion(String statement, String expected) {
         assertEquals(expected, AssertionKinds.group(StaticJavaParser.parseStatement(statement)));
@@ -53,5 +63,22 @@ class AssertionKindsTest {
     })
     void theVariantOfAnAssertion(String statement, String expected) {
         assertEquals(expected, AssertionKinds.variant(StaticJavaParser.parseStatement(statement)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "// why\nassertEquals(1, x);",
+            "assertEquals(1, x); // tail",
+            "assertEquals(1, /* c */ x);",
+            "/* a */ assertEquals(1, /* b */ x); // c"
+    })
+    void commentsChangeNeitherTheGroupNorTheVariantNorTheStatement(String commented) {
+        Statement statement = StaticJavaParser.parseStatement(commented);
+        Statement plain = StaticJavaParser.parseStatement("assertEquals(1, x);");
+        int comments = statement.getAllContainedComments().size() + (statement.getComment().isPresent() ? 1 : 0);
+
+        assertEquals(AssertionKinds.group(plain), AssertionKinds.group(statement));
+        assertEquals(AssertionKinds.variant(plain), AssertionKinds.variant(statement));
+        assertEquals(comments, statement.getAllContainedComments().size() + (statement.getComment().isPresent() ? 1 : 0));
     }
 }
