@@ -2,6 +2,7 @@
 """The checks of a generation made with the selection against the first pass (a full generation).
 
 Usage: selection_check.py <id> <label> [--reference <output folder>] [--new-tests <file>] [--jar <jar with Jackson>]
+                          [--seed <seed>] [--max-rank <rank>]
 
 `<label>` is a generation made by `selection_ab.sh` (`tmp/gen/ab/<label>/<id>/output`). `--reference` is the output
 folder of the generation to compare with (default: the first pass, `tmp/gen/issta2027/run/output`, datasets in
@@ -9,27 +10,38 @@ folder of the generation to compare with (default: the first pass, `tmp/gen/isst
 `PASS`, `FAIL`, `EMPTY` (nothing was judged: no selected row, no row with a datapoint, no equal datapoint, no
 datapoint of a new test) or `SKIP`, with its numbers, and exits 1 if one is not PASS or SKIP.
 
-Checks (spec "Verification" 3, 4 and 7):
-  census complete          the rows of the census are the split test cases of the reference (needs its `test-split`
-                           folder; skipped, said on its line, when the reference has none);
+Checks (spec "Verification" 3, 4 and 7, and the amendments of the design):
+  ranks                    the key, the rank and `selected` of every row are the ones recomputed from the census rows
+                           alone, with `--seed` (default 20261211) and `--max-rank` (default 10; with `--new-tests`
+                           every eligible row is selected);
+  census complete          the rows of the census with an index from 0 are the split test cases of the reference (needs
+                           its `test-split` folder; skipped, said on its line, when the reference has none); the rows
+                           of a test case left whole (index -1) are left out, their number is on the line;
   targets                  the target of a census row is the target of its datapoint in the reference;
   selected <kind>          every selected row that has a datapoint in the reference has the same datapoint here, for
                            the oracles and the tokens dataset (md5 per datapoint, `DatapointHashes.java`);
   class records <kind>     the test class and focal class of every class here are those of the reference, without
                            `testCases` (md5 per class record);
+  selected without datapoint  the list `selectedWithoutDatapoint` of the statistics of this generation is the list of
+                           the selected rows minus the datapoints here, by file (`<file>#<identifier>`, as many times
+                           as missing), computed here;
+  identifiers <kind>       every datapoint identifier, here and in the reference, is a split test case or the name of
+                           a census row of a test case left whole of its file;
   only selected            no datapoint here belongs to a row that is not selected;
   new tests                (with --new-tests) no datapoint of another test, and every reference datapoint of a new
                            test is generated.
 
 A datapoint is identified as the first pass does: the file of its test class and its test prefix identifier
-(`<test>_split_<index>`). Test cases with one name (several census rows for one class, test and index) are compared
-as multisets, in any order: no occurrence arithmetic between the census and the reference.
+(`<test>_split_<index>`, or `<test>` for a test case that the split leaves whole: its census row has the index -1).
+Test cases with one name (several census rows for one class, test and index) are compared as multisets, in any order:
+no occurrence arithmetic between the census and the reference.
 
 The tokens dataset is never loaded: it goes through `DatapointHashes.java` as a stream. Standard library only.
 """
 import argparse
 import collections
 import glob
+import hashlib
 import json
 import os
 import re
@@ -40,10 +52,14 @@ MODULE = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__))
 JAVA = '/Users/usi/repositories/tracto/scripts/utils/resources/sdkman/candidates/java/21.0.6-amzn/bin/java'
 DEFAULT_REFERENCE = 'tmp/gen/issta2027/run/output'
 DEFAULT_JAR = 'tmp/gen/ab/cand5.jar'
+DEFAULT_SEED = 20261211
+DEFAULT_MAX_RANK = 10
+WHOLE = -1
 SPLIT_SUFFIX = 'STARSplitTest'
 KINDS = ('oracles', 'tokens')
 PACKAGE = re.compile(r'^\s*package\s+([\w.]+)\s*;', re.MULTILINE)
 SPLIT_CASE = re.compile(r'\bvoid\s+(\w+)_split_(\d+)\s*\(')
+SPLIT_IDENTIFIER = re.compile(r'^(.*)_split_(\d+)$')
 
 
 # ---------------------------------------------------------------------------------------------------- pure functions
@@ -79,16 +95,46 @@ def _case(row):
     return row['class'], row['test'], row['index']
 
 
+def identifier(row):
+    """The identifier of the datapoint of a census row: `<test>_split_<index>`, or `<test>` for index -1 (a test case
+    that the split leaves whole)."""
+    return row['test'] if row['index'] == WHOLE else f"{row['test']}_split_{row['index']}"
+
+
+def whole_tests(census_rows):
+    """File key -> the names of the tests of the census rows with index -1 (test cases left whole) of that file."""
+    whole = {}
+    for r in census_rows:
+        if r['index'] == WHOLE:
+            whole.setdefault(file_key(r['file']), set()).add(r['test'])
+    return whole
+
+
+def parse_identifier(identifier_, whole):
+    """(test, index) of a datapoint identifier: (test, -1) if it is in `whole` (the tests left whole of its file),
+    (test, N) for `<test>_split_<N>`, None otherwise."""
+    if identifier_ in whole:
+        return identifier_, WHOLE
+    match = SPLIT_IDENTIFIER.match(identifier_)
+    return (match.group(1), int(match.group(2))) if match else None
+
+
+def whole_rows(census_rows):
+    """The number of census rows of a test case left whole (index -1)."""
+    return sum(1 for r in census_rows if r['index'] == WHOLE)
+
+
 def _diff(more, less):
     """The cases of `more` as many times as their count exceeds the one in `less`, sorted."""
     return sorted((c for c, n in more.items() for _ in range(n - less.get(c, 0))))
 
 
 def census_complete(census_rows, reference_cases):
-    """(missing, extra), sorted lists of cases. The census counts its rows per case, `reference_cases` (a mapping case
-    -> number of declarations) its methods: a case is listed as many times as the two counts differ, on the side of
-    the larger one (`missing`: the reference has more, `extra`: the census has more)."""
-    census = collections.Counter(_case(r) for r in census_rows)
+    """(missing, extra), sorted lists of cases. The census counts its rows with an index from 0 per case (a row of a
+    test case left whole has no split method), `reference_cases` (a mapping case -> number of declarations) its
+    methods: a case is listed as many times as the two counts differ, on the side of the larger one (`missing`: the
+    reference has more, `extra`: the census has more)."""
+    census = collections.Counter(_case(r) for r in census_rows if r['index'] != WHOLE)
     reference = collections.Counter(dict(reference_cases))
     return _diff(reference, census), _diff(census, reference)
 
@@ -148,7 +194,7 @@ def selected_agree(census_rows, hashes, reference_hashes):
         cases.setdefault((file_key(r['file']), r['test'], r['index']), []).append(r)
     for (file, test, index), rows in cases.items():
         selected = [r for r in sorted(rows, key=lambda x: x['testOrdinal']) if r['selected']]
-        stem = (file, f'{test}_split_{index}')
+        stem = (file, identifier(rows[0]))
         here, reference = here_groups.get(stem, []), list(reference_groups.get(stem, []))
         if not here:
             if reference:
@@ -170,6 +216,71 @@ def selected_agree(census_rows, hashes, reference_hashes):
         if len(here) < len(selected) and reference:
             absent_here.extend(selected[len(here):])
     return same, different, absent_in_reference, absent_here
+
+
+def rank_key(seed, project, row):
+    """The key of a row as the module computes it (`OracleRanking.key`): the lowercase hexadecimal SHA-256 of the UTF-8
+    bytes of the seed, the project id, the file, the class, the test ordinal, the test and the index, separated by line
+    feeds."""
+    text = f"{seed}\n{project}\n{row['file']}\n{row['class']}\n{row['testOrdinal']}\n{row['test']}\n{row['index']}"
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
+def recompute_ranks(census_rows, seed, project, max_rank):
+    """(key, rank, selected) of every row, in the order of the rows, as the module computes them
+    (`OracleRanking.rank`): inside a group the eligible rows are ordered by key (then file, test ordinal, index), each
+    gets its round (how many rows before it have its variant), the rank is the position by round then key, from 1;
+    selected = rank <= `max_rank` (every eligible row when `max_rank` is None). A row that is not eligible has
+    (None, None, False)."""
+    keys = [rank_key(seed, project, r) if r['eligible'] else None for r in census_rows]
+    positions_by_group = {}
+    for p, r in enumerate(census_rows):
+        if r['eligible']:
+            positions_by_group.setdefault(r['group'], []).append(p)
+    ranks = [None] * len(census_rows)
+    for positions in positions_by_group.values():
+        positions.sort(key=lambda p: (keys[p], census_rows[p]['file'], census_rows[p]['testOrdinal'],
+                                      census_rows[p]['index']))
+        seen, rounds = collections.Counter(), {}
+        for p in positions:
+            rounds[p] = seen[census_rows[p]['variant']]
+            seen[census_rows[p]['variant']] += 1
+        for n, p in enumerate(sorted(positions, key=lambda q: rounds[q])):
+            ranks[p] = n + 1
+    return [(keys[p], ranks[p], bool(r['eligible']) and (max_rank is None or ranks[p] <= max_rank))
+            for p, r in enumerate(census_rows)]
+
+
+def ranks_differ(census_rows, seed, project, max_rank):
+    """The rows whose key, rank or `selected` is not the recomputed one."""
+    return [r for r, (key, rank, selected) in zip(census_rows, recompute_ranks(census_rows, seed, project, max_rank))
+            if (r['key'], r['rank'], r['selected']) != (key, rank, selected)]
+
+
+def ranks_verdict(eligible, different):
+    """`FAIL` for a row that differs, `EMPTY` when no row is eligible (no rank was judged)."""
+    return 'FAIL' if different else 'EMPTY' if eligible == 0 else 'PASS'
+
+
+def selected_without_datapoint(census_rows, datapoint_keys):
+    """The names `<file key>#<identifier>` of the selected rows minus the datapoints, per (file, identifier), as many
+    times as the selected rows exceed the datapoints; sorted. `datapoint_keys` maps (file key, identifier) to the
+    number of datapoints."""
+    selected = collections.Counter((file_key(r['file']), identifier(r)) for r in census_rows if r['selected'])
+    return sorted(f'{f}#{i}' for (f, i), n in selected.items() for _ in range(n - datapoint_keys.get((f, i), 0)))
+
+
+def statistics_names(names):
+    """The names `<file>#<identifier>` of the statistics with their file as a file key, sorted."""
+    return sorted(f'{file_key(f)}#{i}' for f, _, i in (name.rpartition('#') for name in names))
+
+
+def without_datapoint_verdict(statistics, computed):
+    return 'PASS' if statistics == computed else 'FAIL'
+
+
+def identifiers_verdict(unknown):
+    return 'FAIL' if unknown else 'PASS'
 
 
 def only_new_tests(datapoints, new_tests):
@@ -243,20 +354,21 @@ def parse_hash_lines(lines):
     return datapoints, classes
 
 
-def _split_identifier(identifier):
-    test, _, index = identifier.rpartition('_split_')
-    return test, int(index)
-
-
 def hash_cases(datapoints, census_rows):
-    """The sorted unique (class, test, index) of the datapoint keys; the class comes from the census row of the file
-    (a file without a census row keeps its file key as class, so that it never matches a new test)."""
+    """(cases, unknown): the sorted unique (class, test, index) of the datapoint keys, the class from the census row of
+    the file (a file without a census row keeps its file key as class, so that it never matches a new test); and the
+    sorted `<file key>#<identifier>` of the identifiers that are neither a split case nor a test left whole of the
+    census of their file."""
     classes = {file_key(r['file']): r['class'] for r in census_rows}
-    cases = set()
-    for file, identifier, _ in datapoints:
-        test, index = _split_identifier(identifier)
-        cases.add((classes.get(file, file), test, index))
-    return sorted(cases)
+    whole = whole_tests(census_rows)
+    cases, unknown = set(), set()
+    for file, identifier_, _ in datapoints:
+        parsed = parse_identifier(identifier_, whole.get(file, set()))
+        if parsed is None:
+            unknown.add(f'{file}#{identifier_}')
+            continue
+        cases.add((classes.get(file, file),) + parsed)
+    return sorted(cases), sorted(unknown)
 
 
 # ------------------------------------------------------------------------------------------------------ the files
@@ -280,10 +392,16 @@ def _open_stream(path):
     return None, open(path, 'rb')
 
 
-def oracle_datapoints(files):
-    """(cases, targets): the sorted (class, test, index) of every datapoint of oracles dataset files, and the
-    mapping (class, test, index) -> targets. These files are small enough to load."""
-    targets = {}
+OracleDatapoints = collections.namedtuple('OracleDatapoints', 'cases targets keys unknown')
+
+
+def oracle_datapoints(files, census_rows):
+    """The datapoints of oracles dataset files (small enough to load): `cases`, the sorted (class, test, index) of
+    every datapoint; `targets`, the mapping (class, test, index) -> targets; `keys`, a Counter (file key, identifier)
+    -> number of datapoints; `unknown`, the sorted `<file key>#<identifier>` of the identifiers that are neither a
+    split case nor a test left whole of the census of their file (`census_rows`)."""
+    targets, keys, unknown = {}, collections.Counter(), set()
+    whole = whole_tests(census_rows)
     for path in files:
         process, stream = _open_stream(path)
         with stream:
@@ -297,10 +415,16 @@ def oracle_datapoints(files):
                 name = name[:-len(SPLIT_SUFFIX)]
             package = test_class.get('packageIdentifier')
             clazz = f'{package}.{name}' if package else name
+            file = file_key(test_class.get('filePath') or '')
             for datapoint in entry['datapoints']:
-                test, index = _split_identifier(datapoint['testPrefix']['identifier'])
-                targets.setdefault((clazz, test, index), []).append(datapoint['target'])
-    return sorted(targets), targets
+                identifier_ = datapoint['testPrefix']['identifier']
+                keys[(file, identifier_)] += 1
+                parsed = parse_identifier(identifier_, whole.get(file, set()))
+                if parsed is None:
+                    unknown.add(f'{file}#{identifier_}')
+                    continue
+                targets.setdefault((clazz,) + parsed, []).append(datapoint['target'])
+    return OracleDatapoints(sorted(targets), targets, keys, sorted(unknown))
 
 
 def dataset_hashes(files, jar):
@@ -332,8 +456,9 @@ def _case_of(row):
     return f"{row['class']}#{row['test']}[{row['index']}]"
 
 
-def run(project, label, reference, new_tests_path, jar, out=print):
-    """Runs the checks, prints one line each and returns the number of checks that did not pass (`FAIL` or `EMPTY`)."""
+def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_rank=DEFAULT_MAX_RANK, out=print):
+    """Runs the checks, prints one line each and returns the number of checks that did not pass (`FAIL` or `EMPTY`).
+    With `new_tests_path` every eligible row is selected (`max_rank` is not used)."""
     here_output = os.path.join(MODULE, 'tmp', 'gen', 'ab', label, project, 'output')
     reference = os.path.join(MODULE, reference)
     jar = os.path.join(MODULE, jar)
@@ -352,17 +477,26 @@ def run(project, label, reference, new_tests_path, jar, out=print):
     selected = [r for r in rows if r['selected']]
     line(census_verdict(len(rows), len(selected)), 'census', f'{len(rows)} rows, {len(selected)} selected')
 
+    limit = None if new_tests_path else max_rank
+    eligible = sum(1 for r in rows if r['eligible'])
+    differ = ranks_differ(rows, seed, project, limit)
+    line(ranks_verdict(eligible, len(differ)), 'ranks',
+         f'{eligible} eligible rows (seed {seed}, max rank {"none" if limit is None else limit}), {len(differ)} with '
+         f'another key, rank or selected' + _sample([_case_of(r) for r in differ]))
+
     split = os.path.join(reference, 'test-split', project, 'regular')
     if os.path.isdir(split):
         missing, extra = census_complete(rows, reference_split_cases(split))
         line(complete_verdict(missing, extra), 'census complete',
-             f'{len(missing)} missing, {len(extra)} extra' + _sample(missing) + _sample(extra))
+             f'{len(missing)} missing, {len(extra)} extra, {whole_rows(rows)} rows of a test case left whole not '
+             f'compared' + _sample(missing) + _sample(extra))
     else:
         line('SKIP', 'census complete', f'the reference has no test-split folder ({split})')
 
     reference_files = {k: dataset_files(reference, k, project) for k in KINDS}
     here_files = {k: dataset_files(here_output, k, project) for k in KINDS}
-    reference_cases, reference_targets = oracle_datapoints(reference_files['oracles'])
+    reference_oracles = oracle_datapoints(reference_files['oracles'], rows)
+    reference_cases, reference_targets = reference_oracles.cases, reference_oracles.targets
     if reference_files['oracles']:
         wrong = targets_agree(rows, reference_targets)
         judged = sum(1 for r in rows if _case(r) in reference_targets)
@@ -372,7 +506,24 @@ def run(project, label, reference, new_tests_path, jar, out=print):
     else:
         line('FAIL', 'targets', 'the reference has no oracles dataset file')
 
-    here_cases = oracle_datapoints(here_files['oracles'])[0]
+    here_oracles = oracle_datapoints(here_files['oracles'], rows)
+    here_cases = here_oracles.cases
+    statistics_path = os.path.join(here_output, 'statistics-oracles-dataset-training', project, f'statistics-{project}.json')
+    computed = selected_without_datapoint(rows, here_oracles.keys)
+    if os.path.isfile(statistics_path):
+        with open(statistics_path, encoding='utf-8') as f:
+            listed = json.load(f).get('selectedWithoutDatapoint')
+        if listed is None:
+            line('FAIL', 'selected without datapoint', f'no selectedWithoutDatapoint in {statistics_path}')
+        else:
+            listed = statistics_names(listed)
+            line(without_datapoint_verdict(listed, computed), 'selected without datapoint',
+                 f'{len(listed)} in the statistics, {len(computed)} selected rows minus the datapoints here'
+                 + _sample(sorted((collections.Counter(listed) - collections.Counter(computed)).elements()))
+                 + _sample(sorted((collections.Counter(computed) - collections.Counter(listed)).elements())))
+    else:
+        line('FAIL', 'selected without datapoint', f'no statistics file {statistics_path}')
+    per_kind_unknown = {'oracles': (reference_oracles.unknown, here_oracles.unknown)}
     new_tests = None
     if new_tests_path:
         with open(new_tests_path, encoding='utf-8') as f:
@@ -396,8 +547,15 @@ def run(project, label, reference, new_tests_path, jar, out=print):
         line(class_records_verdict(len(here_classes), len(bad), len(unknown)), f'class records {kind}',
              f'{len(here_classes)} classes here: {len(here_classes) - len(bad) - len(unknown)} same, {len(bad)} '
              f'different, {len(unknown)} not in the reference' + _sample(bad + unknown))
-        per_kind_cases[kind] = (hash_cases(reference_hashes, rows), hash_cases(here_hashes, rows))
+        reference_kind, reference_unknown = hash_cases(reference_hashes, rows)
+        here_kind, here_unknown = hash_cases(here_hashes, rows)
+        per_kind_cases[kind] = (reference_kind, here_kind)
+        per_kind_unknown[kind] = (reference_unknown, here_unknown)
 
+    for kind, (reference_unknown, here_unknown) in per_kind_unknown.items():
+        line(identifiers_verdict(reference_unknown + here_unknown), f'identifiers {kind}',
+             f'{len(here_unknown)} here and {len(reference_unknown)} in the reference neither a split test case nor a '
+             f'test case left whole of the census' + _sample(here_unknown) + _sample(reference_unknown))
     for kind, (reference_kind, here_kind) in per_kind_cases.items():
         unselected = unselected_generated(rows, here_kind)
         line(only_selected_verdict(len(here_kind), len(unselected)), f'only selected {kind}',
@@ -420,8 +578,11 @@ def main(argv):
     parser.add_argument('--reference', default=DEFAULT_REFERENCE)
     parser.add_argument('--new-tests')
     parser.add_argument('--jar', default=DEFAULT_JAR, help='a jar with Jackson, for DatapointHashes.java')
+    parser.add_argument('--seed', type=int, default=DEFAULT_SEED, help='the seed of the selection')
+    parser.add_argument('--max-rank', type=int, default=DEFAULT_MAX_RANK,
+                        help='the max rank of the selection (not used with --new-tests)')
     args = parser.parse_args(argv[1:])
-    return 1 if run(args.id, args.label, args.reference, args.new_tests, args.jar) else 0
+    return 1 if run(args.id, args.label, args.reference, args.new_tests, args.jar, args.seed, args.max_rank) else 0
 
 
 if __name__ == '__main__':

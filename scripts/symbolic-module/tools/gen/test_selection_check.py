@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Tests of selection_check.py (offline): python3 -m unittest tools/gen/test_selection_check.py"""
+import hashlib
+import json
 import os
 import shutil
 import sys
@@ -77,6 +79,28 @@ class CensusCompleteTest(unittest.TestCase):
     def test_a_census_with_one_row_more(self):
         rows = [row('p.A', 't', 0, ordinal=0), row('p.A', 't', 0, ordinal=1)]
         self.assertEqual(([], [('p.A', 't', 0)]), sc.census_complete(rows, {('p.A', 't', 0): 1}))
+
+    def test_the_rows_of_a_test_case_left_whole_are_left_out(self):
+        rows = [row('p.A', 't', 0), row('p.A', 'w', -1)]
+        self.assertEqual(([], []), sc.census_complete(rows, {('p.A', 't', 0): 1}))
+        self.assertEqual(1, sc.whole_rows(rows))
+
+
+class IdentifierTest(unittest.TestCase):
+    def test_the_identifier_of_a_row(self):
+        self.assertEqual('t_split_3', sc.identifier(row('p.A', 't', 3)))
+        self.assertEqual('setX', sc.identifier(row('p.A', 'setX', -1)))
+
+    def test_a_datapoint_identifier_is_a_split_case_or_a_test_case_left_whole(self):
+        self.assertEqual(('t', 3), sc.parse_identifier('t_split_3', set()))
+        self.assertEqual(('x_split_1', 2), sc.parse_identifier('x_split_1_split_2', set()))
+        self.assertEqual(('setX', -1), sc.parse_identifier('setX', {'setX'}))
+        self.assertIsNone(sc.parse_identifier('setX', set()))
+        self.assertIsNone(sc.parse_identifier('t_split_x', set()))
+
+    def test_the_tests_left_whole_by_file(self):
+        rows = [row('p.A', 'w', -1), row('p.A', 't', 0), row('p.B', 'v', -1, file='/m/B.java')]
+        self.assertEqual({'src/test/java/p/A.java': {'w'}, 'm/B.java': {'v'}}, sc.whole_tests(rows))
 
 
 class TargetsAgreeTest(unittest.TestCase):
@@ -170,6 +194,14 @@ class SelectedAgreeTest(unittest.TestCase):
             ['a'], ['a'], selected=(False, False))
         self.assertEqual((0, 1), (len(same), len(different)))
 
+    def test_a_test_case_left_whole_is_compared_by_its_name(self):
+        rows = [row('p.A', 'setX', -1), row('p.A', 't', 0)]
+        whole = (sc.file_key('/src/test/java/p/A.java'), 'setX', 0)
+        here = {whole: 'w', self.key('p.A', 't', 0): 'a'}
+        reference = {whole: 'w', self.key('p.A', 't', 0): 'a'}
+        same, different, absent_in_reference, absent_here = sc.selected_agree(rows, here, reference)
+        self.assertEqual((rows, [], [], []), (same, different, absent_in_reference, absent_here))
+
     def test_overloaded_with_no_datapoint_here(self):
         rows, (same, different, absent_in_reference, absent_here) = self.overloaded([], ['a', 'b'])
         self.assertEqual((0, 0, 0, 2), (len(same), len(different), len(absent_in_reference), len(absent_here)))
@@ -240,6 +272,99 @@ class UnselectedGeneratedTest(unittest.TestCase):
         self.assertEqual([('p.A', 't', 1), ('p.A', 'z', 0)], sc.unselected_generated(rows, datapoints))
 
 
+class OracleDatapointsTest(unittest.TestCase):
+    def test_the_datapoints_of_a_dataset_file_with_a_test_case_left_whole(self):
+        folder = tempfile.mkdtemp()
+        try:
+            path = os.path.join(folder, 'oracles-datapoints-1-0.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump([{'testClass': {'identifier': 'ATestSTARSplitTest', 'packageIdentifier': 'p',
+                                          'filePath': '/m/p/ATestSTARSplitTest.java'},
+                            'datapoints': [{'testPrefix': {'identifier': 'setX'}, 'target': 'fail();'},
+                                           {'testPrefix': {'identifier': 't_split_0'}, 'target': 'assertTrue(a);'},
+                                           {'testPrefix': {'identifier': 't_split_0'}, 'target': 'assertTrue(b);'},
+                                           {'testPrefix': {'identifier': 'getX'}, 'target': 'fail();'}]}], f)
+            rows = [row('p.ATest', 'setX', -1, file='/m/p/ATest.java'), row('p.ATest', 't', 0, file='/m/p/ATest.java')]
+            found = sc.oracle_datapoints([path], rows)
+            self.assertEqual([('p.ATest', 'setX', -1), ('p.ATest', 't', 0)], found.cases)
+            self.assertEqual({('p.ATest', 'setX', -1): ['fail();'], ('p.ATest', 't', 0): ['assertTrue(a);', 'assertTrue(b);']},
+                             found.targets)
+            self.assertEqual({('m/p/ATest.java', 'setX'): 1, ('m/p/ATest.java', 't_split_0'): 2,
+                              ('m/p/ATest.java', 'getX'): 1}, dict(found.keys))
+            self.assertEqual(['m/p/ATest.java#getX'], found.unknown)
+        finally:
+            shutil.rmtree(folder)
+
+
+class SelectedWithoutDatapointTest(unittest.TestCase):
+    def test_selected_rows_minus_datapoints_by_file_as_many_times_as_missing(self):
+        rows = [row('p.A', 't', 0, file='/m1/p/A.java'), row('p.A', 't', 0, file='/m2/p/A.java'),
+                row('p.A', 't', 0, file='/m2/p/A.java', ordinal=1), row('p.A', 'w', -1, file='/m2/p/A.java'),
+                row('p.A', 'u', 0, file='/m2/p/A.java', selected=False)]
+        keys = {('m1/p/A.java', 't_split_0'): 1}
+        self.assertEqual(['m2/p/A.java#t_split_0', 'm2/p/A.java#t_split_0', 'm2/p/A.java#w'],
+                         sc.selected_without_datapoint(rows, keys))
+        self.assertEqual(['m2/p/A.java#t_split_0'], sc.selected_without_datapoint(
+            rows, {('m1/p/A.java', 't_split_0'): 1, ('m2/p/A.java', 't_split_0'): 1, ('m2/p/A.java', 'w'): 1}))
+
+    def test_the_names_of_the_statistics_are_compared_by_file_key(self):
+        self.assertEqual(['m2/p/A.java#t_split_0', 'm2/p/A.java#w'],
+                         sc.statistics_names(['/m2/p/A.java#w', '/m2/p/A.java#t_split_0']))
+
+
+class RanksTest(unittest.TestCase):
+    SEED = 20261211
+
+    def ranked(self, rows, max_rank=10):
+        for r, (key, rank, selected) in zip(rows, sc.recompute_ranks(rows, self.SEED, '7', max_rank)):
+            r['key'], r['rank'], r['selected'] = key, rank, selected
+        return rows
+
+    def test_the_key_is_the_sha256_of_the_seed_and_of_the_row(self):
+        r = row('org.apache.curator.utils.TestZKPaths', 'testMakePath', 0,
+                file='/curator-client/src/test/java/org/apache/curator/utils/TestZKPaths.java')
+        text = ('20261211\n1029084\n/curator-client/src/test/java/org/apache/curator/utils/TestZKPaths.java\n'
+                'org.apache.curator.utils.TestZKPaths\n0\ntestMakePath\n0')
+        self.assertEqual(hashlib.sha256(text.encode('utf-8')).hexdigest(), sc.rank_key(self.SEED, '1029084', r))
+        # the vector pinned in OracleRankingTest (shasum -a 256 of the text above)
+        self.assertEqual('233997be2ca9d30d12afc9bb0bef76a576031e0e0416b76a2150aadf528c46e4',
+                         sc.rank_key(self.SEED, '1029084', r))
+
+    def test_the_first_of_each_variant_come_first_and_the_limit_selects(self):
+        rows = [dict(row('p.A', 't', i), variant=v, group='g') for i, v in enumerate('AAABC')]
+        ranked = self.ranked(rows, max_rank=3)
+        by_rank = sorted(ranked, key=lambda r: r['rank'])
+        self.assertEqual(['A', 'B', 'C'], sorted(r['variant'] for r in by_rank[:3]))
+        self.assertEqual(['A', 'A'], [r['variant'] for r in by_rank[3:]])
+        self.assertEqual([True, True, True, False, False], [r['selected'] for r in by_rank])
+        keys = [r['key'] for r in by_rank[:3]]
+        self.assertEqual(sorted(keys), keys)
+
+    def test_a_census_ranked_as_the_module_ranks_has_no_difference(self):
+        rows = self.ranked([dict(row('p.A', 't', i), variant='V%d' % (i % 2), group='g%d' % (i % 3)) for i in range(9)])
+        self.assertEqual([], sc.ranks_differ(rows, self.SEED, '7', 10))
+
+    def test_any_difference_is_reported(self):
+        rows = self.ranked([dict(row('p.A', 't', i), group='g') for i in range(3)])
+        rows[0]['rank'], rows[1]['selected'], rows[2]['key'] = 99, False, 'x'
+        self.assertEqual(rows, sc.ranks_differ(rows, self.SEED, '7', 10))
+        self.assertEqual('FAIL', sc.ranks_verdict(3, 3))
+        self.assertEqual('PASS', sc.ranks_verdict(3, 0))
+        self.assertEqual('EMPTY', sc.ranks_verdict(0, 0))
+
+    def test_without_a_limit_every_eligible_row_is_selected_and_a_row_not_eligible_has_nothing(self):
+        rows = [dict(row('p.A', 't', i), group='g') for i in range(12)]
+        rows[0]['eligible'] = False
+        ranked = self.ranked(rows, max_rank=None)
+        self.assertEqual((None, None, False), (ranked[0]['key'], ranked[0]['rank'], ranked[0]['selected']))
+        self.assertTrue(all(r['selected'] for r in ranked[1:]))
+        self.assertEqual(list(range(1, 12)), sorted(r['rank'] for r in ranked[1:]))
+
+    def test_two_rows_that_differ_only_by_their_file_have_two_keys(self):
+        a, b = row('p.A', 't', 0, file='/m1/p/A.java'), row('p.A', 't', 0, file='/m2/p/A.java')
+        self.assertNotEqual(sc.rank_key(self.SEED, '7', a), sc.rank_key(self.SEED, '7', b))
+
+
 class HashLinesTest(unittest.TestCase):
     def test_datapoint_and_class_lines(self):
         text = ('/m/src/test/java/p/ASTARSplitTest.java\tt_split_0\t0\taa\t3\tassertTrue(x);\n'
@@ -253,7 +378,16 @@ class HashLinesTest(unittest.TestCase):
     def test_cases_of_hashes_use_the_class_of_the_census(self):
         rows = [row('p.A', 't', 0, file='/m/A.java')]
         datapoints = {('m/A.java', 't_split_0', 0): 'aa', ('m/Other.java', 'u_split_1', 0): 'bb'}
-        self.assertEqual({('p.A', 't', 0), ('m/Other.java', 'u', 1)}, set(sc.hash_cases(datapoints, rows)))
+        cases, unknown = sc.hash_cases(datapoints, rows)
+        self.assertEqual({('p.A', 't', 0), ('m/Other.java', 'u', 1)}, set(cases))
+        self.assertEqual([], unknown)
+
+    def test_a_datapoint_of_a_test_case_left_whole_and_an_unknown_one(self):
+        rows = [row('p.A', 'setX', -1, file='/m/A.java')]
+        datapoints = {('m/A.java', 'setX', 0): 'aa', ('m/A.java', 'getX', 0): 'bb'}
+        cases, unknown = sc.hash_cases(datapoints, rows)
+        self.assertEqual([('p.A', 'setX', -1)], cases)
+        self.assertEqual(['m/A.java#getX'], unknown)
 
 
 if __name__ == '__main__':

@@ -4,7 +4,8 @@
 # The copy (cleaned of the generated files) goes to tmp/gen/ab/<label>/<id>; an existing folder is never reused or
 # erased (the module writes into the repository it analyses): use another label. Then the oracles stage (with
 # --new-tests=<file> when given) and the tokens stage, with -Xmx12g ${JVM_OPTS}; prints one line with the exit
-# status and the seconds of each. The checks against the first pass: tools/gen/selection_check.py <id> <label>.
+# status and the seconds of each, and exits 1 when a stage fails. The checks against the first pass:
+# tools/gen/selection_check.py <id> <label>.
 if [ $# -lt 4 ] || [ $# -gt 5 ]; then
     echo "usage: selection_ab.sh <id> <jar> <label> <config> [<new-tests file>]" >&2
     exit 2
@@ -28,3 +29,4 @@ o=$?; os=$(($(date +%s) - s)); s=$(date +%s)
 caffeinate -is $JAVA_HOME/bin/java -Xmx12g ${=JVM_OPTS} -jar $jar tokens $id $D/repo $D/output $M auto > $D/tokens.log 2>&1
 t=$?; ts=$(($(date +%s) - s))
 echo "$id $label: oracles exit $o ${os} s, tokens exit $t ${ts} s"
+[ $o -eq 0 ] && [ $t -eq 0 ] || exit 1
