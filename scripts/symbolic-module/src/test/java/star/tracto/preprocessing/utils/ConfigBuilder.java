@@ -2,6 +2,7 @@ package star.tracto.preprocessing.utils;
 
 import star.tracto.data.enums.*;
 import star.tracto.data.records.OraclesDatasetConfig;
+import star.tracto.data.records.SelectionConfig;
 
 /**
  * Builds the configuration of the oracles dataset for the tests. The defaults are the configuration used by most tests
@@ -21,6 +22,7 @@ final class ConfigBuilder {
     private boolean integrateAuxiliaryMethods = true;
     private boolean keepStatementsAfterLastAssertion = false;
     private NumAssertionsMatchStrategyType numAssertionsMatch = NumAssertionsMatchStrategyType.LOOSE;
+    private SelectionConfig selection = null;
 
     ConfigBuilder split(SplitStrategyType split) {
         this.split = split;
@@ -67,6 +69,11 @@ final class ConfigBuilder {
         return this;
     }
 
+    ConfigBuilder selection(SelectionConfig selection) {
+        this.selection = selection;
+        return this;
+    }
+
     OraclesDatasetConfig build() {
         return new OraclesDatasetConfig(
                 split,
@@ -80,7 +87,8 @@ final class ConfigBuilder {
                 noAssertionTarget,
                 integrateAuxiliaryMethods,
                 keepStatementsAfterLastAssertion,
-                numAssertionsMatch
+                numAssertionsMatch,
+                selection
         );
     }
 }

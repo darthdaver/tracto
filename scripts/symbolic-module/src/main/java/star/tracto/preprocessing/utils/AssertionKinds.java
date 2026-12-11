@@ -1,5 +1,6 @@
 package star.tracto.preprocessing.utils;
 
+import star.tracto.data.records.SelectionConfig;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.comments.Comment;
 import com.github.javaparser.ast.expr.ArrayAccessExpr;
@@ -50,7 +51,7 @@ import java.util.Optional;
 public final class AssertionKinds {
 
     /** The name of the rules, written in the configuration, the statistics and the manifest. */
-    static final String RULES = "kinds-v1";
+    static final String RULES = SelectionConfig.RULES;
 
     private static final int MAX_CHAIN = 3;
 

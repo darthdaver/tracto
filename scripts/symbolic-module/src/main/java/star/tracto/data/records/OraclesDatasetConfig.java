@@ -31,7 +31,9 @@ public record OraclesDatasetConfig(
         /* Boolean flag for the integration of the statements after the last assertion */
         @JsonProperty("keep-statements-after-last-assertion") boolean keepStatementsAfterLastAssertion,
         /* Policy to assert that the number of split test cases is equal to the number of assertions found in the original test case */
-        @JsonProperty("num-assertions-match") NumAssertionsMatchStrategyType numAssertionsMatchStrategy
+        @JsonProperty("num-assertions-match") NumAssertionsMatchStrategyType numAssertionsMatchStrategy,
+        /* The selection of the assertions to split (ranking within groups). Optional: null when the key is absent */
+        @JsonProperty("selection") SelectionConfig selection
 ) {
     public OraclesDatasetConfig {
         if (tryCatchFinallyStrategy == null) {
