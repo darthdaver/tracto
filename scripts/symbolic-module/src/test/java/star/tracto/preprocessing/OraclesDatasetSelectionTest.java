@@ -33,6 +33,8 @@ class OraclesDatasetSelectionTest {
     private static final Path COMMITTED_CONFIG = Path.of("src/main/resources/dataset/oracles-dataset_config.json");
     private static final String PROJECT = "fixture";
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    /** The datapoint of the test case left whole of the fixture. */
+    private static final String WHOLE = "com.acme.ShapeTest#onValue";
 
     @TempDir
     Path tempDir;
@@ -60,7 +62,8 @@ class OraclesDatasetSelectionTest {
         assertFalse(Files.exists(today.output().resolve("oracles-census")), "No census without a selection");
         JsonNode statistics = readJson(today.statistics());
         for (String key : List.of("selection", "assertionsListed", "assertionsEligible", "groups", "assertionsSelected",
-                "testCasesNotListed", "newTestsNotListed", "classesNotListed", "selectedWithoutDatapoint")) {
+                "testCasesNotListed", "testCasesNotListedNames", "newTestsGiven", "newTestsNotListed", "classesNotListed",
+                "selectedWithoutDatapoint", "datapointsNotSelected", "targetMismatches", "classFailures")) {
             assertFalse(statistics.has(key), "Key " + key + " only with a selection");
         }
         assertFalse(datapointNames(today).isEmpty());
@@ -129,6 +132,7 @@ class OraclesDatasetSelectionTest {
         assertTrue(names.stream().allMatch(name -> name.startsWith("com.acme.CalcTest#testMany_split_")), names.toString());
         JsonNode statistics = readJson(run.statistics());
         assertTrue(statistics.get("selection").get("maxRank").isNull());
+        assertEquals(2, statistics.get("newTestsGiven").asInt());
         assertEquals(1, statistics.get("newTestsNotListed").asInt());
     }
 
@@ -159,20 +163,69 @@ class OraclesDatasetSelectionTest {
         List<JsonNode> rows = readCensus(run);
         JsonNode statistics = readJson(run.statistics());
         // Counted by hand in the fixture: 14 (testMany) + 1 (testLoop) + 1 (testThrows) + 2 (testSwitch: the
-        // assertEquals of the case and the fail() of the default) + 1 (testLambda) + 1 (OtherTest)
-        assertEquals(20, statistics.get("assertionsListed").asInt());
+        // assertEquals of the case and the fail() of the default) + 1 (testLambda) + 1 (OtherTest) + 2 (ShapeTest: the
+        // last assertion of onValue, left whole, and the one of testArea)
+        assertEquals(22, statistics.get("assertionsListed").asInt());
         assertEquals(rows.size(), statistics.get("assertionsListed").asInt());
         assertEquals(rows.stream().filter(row -> row.get("eligible").asBoolean()).count(), statistics.get("assertionsEligible").asInt());
         assertEquals(rows.stream().filter(row -> row.get("eligible").asBoolean()).map(row -> row.get("group").asText()).distinct().count(),
                 statistics.get("groups").asInt());
         assertEquals(rows.stream().filter(row -> row.get("selected").asBoolean()).count(), statistics.get("assertionsSelected").asInt());
         assertEquals(0, statistics.get("testCasesNotListed").asInt());
+        assertEquals(0, statistics.get("testCasesNotListedNames").size());
+        assertFalse(statistics.has("newTestsGiven"));
         assertEquals(0, statistics.get("newTestsNotListed").asInt());
         assertEquals(0, statistics.get("classesNotListed").size());
         assertEquals(20261211L, statistics.get("selection").get("seed").asLong());
         assertEquals(10, statistics.get("selection").get("maxRank").asInt());
         assertEquals("kinds-v1", statistics.get("selection").get("rules").asText());
         assertEquals(0, statistics.get("selectedWithoutDatapoint").size());
+        assertEquals(0, statistics.get("datapointsNotSelected").size());
+        assertEquals(0, statistics.get("targetMismatches").size());
+        assertEquals(0, statistics.get("classFailures").size());
+    }
+
+    @Test
+    void aTestCaseLeftWholeHasOneRowAndItsSelectedDatapointIsTheOneOfAFullRun() throws IOException {
+        Run full = run("full", COMMITTED_CONFIG, Optional.empty());
+        Run selecting = run("selecting", config("all", 1000), Optional.empty());
+
+        List<JsonNode> rows = readCensus(selecting).stream().filter(row -> row.get("test").asText().equals("onValue")).toList();
+        assertEquals(1, rows.size());
+        assertEquals(-1, rows.get(0).get("index").asInt());
+        assertEquals("assertEquals(1, v);", rows.get(0).get("target").asText());
+        assertTrue(rows.get(0).get("selected").asBoolean());
+        JsonNode fullDatapoint = datapoints(full).get(WHOLE);
+        assertNotNull(fullDatapoint, "The full run has a datapoint for the test case left whole");
+        assertEquals(fullDatapoint.toString(), datapoints(selecting).get(WHOLE).toString());
+    }
+
+    @Test
+    void aTestCaseLeftWholeThatIsNotSelectedGivesNoDatapointAndIsNamed() throws IOException {
+        Path newTests = Files.writeString(tempDir.resolve("new-tests.txt"), "com.acme.ShapeTest#testArea\n");
+        Run run = run("run", COMMITTED_SELECTION_CONFIG, Optional.of(newTests));
+
+        assertEquals(Set.of("com.acme.ShapeTest#testArea_split_0"), datapointNames(run));
+        JsonNode statistics = readJson(run.statistics());
+        assertEquals("[\"/src/test/java/com/acme/ShapeTest.java#onValue\"]", statistics.get("datapointsNotSelected").toString());
+        assertEquals(0, statistics.get("selectedWithoutDatapoint").size());
+        assertEquals(1, statistics.get("oracleDatapoints").asInt());
+    }
+
+    @Test
+    void aClassThatFailsIsNamedWithItsMessageAndItsSelectedRowsAreNamedByFile() throws IOException {
+        Run run = run("run", COMMITTED_SELECTION_CONFIG, Optional.empty(), OraclesDatasetSelectionTest::writeFailingClass);
+
+        JsonNode statistics = readJson(run.statistics());
+        String file = "/src/test/java/com/acme/BrokenTest.java";
+        assertEquals("[\"" + file + "#testBroken_split_0\",\"" + file + "#testBroken_split_1\"]",
+                statistics.get("selectedWithoutDatapoint").toString());
+        JsonNode failures = statistics.get("classFailures");
+        assertEquals(List.of(file), iterate(failures.fieldNames()));
+        String message = failures.get(file).asText();
+        assertTrue(message.contains("Test class or focal class null"), message);
+        assertFalse(message.contains(run.repo().toString()), "The message does not hold the path of the machine: " + message);
+        assertTrue(message.contains("/src/test/java/com/acme/BrokenTestSTARSplitTest.java"), message);
     }
 
     @Test
@@ -242,11 +295,53 @@ class OraclesDatasetSelectionTest {
 
     /** Runs the stage on a fresh copy of the fixture. */
     private Run run(String name, Path config, Optional<Path> newTests) throws IOException {
+        return run(name, config, newTests, repo -> {});
+    }
+
+    /** Writes more files in the fixture repository. */
+    private interface ExtraFiles {
+        void write(Path repo) throws IOException;
+    }
+
+    /** Runs the stage on a fresh copy of the fixture with more files. */
+    private Run run(String name, Path config, Optional<Path> newTests, ExtraFiles extra) throws IOException {
         Path repo = tempDir.resolve("repo-" + name);
         Path output = tempDir.resolve("output-" + name);
         writeFixture(repo);
+        extra.write(repo);
         OraclesDataset.generate(repo, Optional.empty(), config, output, PROJECT, noLibs().toString(), newTests);
         return new Run(repo, output);
+    }
+
+    /**
+     * A test class whose datapoints cannot be built as a whole: its source class has no primary type (the file declares
+     * another class), so that {@code processSplitTestClass} throws.
+     */
+    private static void writeFailingClass(Path repo) throws IOException {
+        write(repo, "src/main/java/com/acme/Broken.java", """
+                package com.acme;
+
+                class SomethingElse {
+                    int value() {
+                        return 1;
+                    }
+                }
+                """);
+        write(repo, "src/test/java/com/acme/BrokenTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class BrokenTest {
+                    @Test
+                    public void testBroken() {
+                        int x = 1;
+                        assertEquals(1, x);
+                        assertNotNull("x");
+                    }
+                }
+                """);
     }
 
     private static void writeFixture(Path repo) throws IOException {
@@ -343,6 +438,44 @@ class OraclesDatasetSelectionTest {
                     }
                 }
                 """);
+        write(repo, "src/main/java/com/acme/Listener.java", """
+                package com.acme;
+
+                public interface Listener {
+                    void onValue(int v);
+                }
+                """);
+        write(repo, "src/main/java/com/acme/Shape.java", """
+                package com.acme;
+
+                public class Shape {
+                    public int area() {
+                        return 4;
+                    }
+                }
+                """);
+        // onValue overrides a method with a parameter: the split leaves it whole, a full run builds one datapoint for
+        // its last assertion
+        write(repo, "src/test/java/com/acme/ShapeTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class ShapeTest implements Listener {
+                    @Override
+                    public void onValue(int v) {
+                        assertTrue(v > 0);
+                        assertEquals(1, v);
+                    }
+
+                    @Test
+                    public void testArea() {
+                        Shape shape = new Shape();
+                        assertEquals(4, shape.area());
+                    }
+                }
+                """);
         write(repo, "src/test/java/com/acme/OtherTest.java", """
                 package com.acme;
 
@@ -379,8 +512,16 @@ class OraclesDatasetSelectionTest {
         return rows;
     }
 
+    /** The name of the datapoint of a row: {@code <class>#<test>_split_<index>}, or {@code <class>#<test>} for index -1. */
     private static String name(JsonNode row) {
-        return row.get("class").asText() + "#" + row.get("test").asText() + "_split_" + row.get("index").asInt();
+        int index = row.get("index").asInt();
+        return row.get("class").asText() + "#" + row.get("test").asText() + (index == -1 ? "" : "_split_" + index);
+    }
+
+    private static List<String> iterate(java.util.Iterator<String> names) {
+        List<String> list = new ArrayList<>();
+        names.forEachRemaining(list::add);
+        return list;
     }
 
     private static Set<String> selectedNames(List<JsonNode> rows) {
@@ -389,7 +530,7 @@ class OraclesDatasetSelectionTest {
         return names;
     }
 
-    /** The datapoints of the dataset by name, {@code <class>#<test>_split_<index>}. */
+    /** The datapoints of the dataset by name, {@code <class>#<test prefix identifier>}. */
     private static Map<String, JsonNode> datapoints(Run run) throws IOException {
         Map<String, JsonNode> datapoints = new LinkedHashMap<>();
         Path dataset = run.output().resolve("raw-oracles-dataset-training/fixture");

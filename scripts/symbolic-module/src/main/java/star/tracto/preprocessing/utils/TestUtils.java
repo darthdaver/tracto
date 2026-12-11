@@ -572,9 +572,9 @@ public class TestUtils {
      * @param outputPath the path to the split test class file
      * @param selected the selected split points: the key is the ordinal of a test case (its position in the list of
      * test cases of {@code distributeMethods}, counting also the ones kept unsplit), the value the positions of its
-     * split points to generate. A test case without an entry gets no split test case; an ignored test case is kept and
-     * the support method of an {@code @Override} test case is added in any case. {@code null} generates every split
-     * test case
+     * split points to generate. A test case without an entry gets no split test case; an ignored test case and a test
+     * case left whole ({@link TestCaseSplitter.Treatment}) are kept, and the support method of an {@code @Override}
+     * test case is added, in any case. {@code null} generates every split test case
      * @return the paths to the split test class file and to the split test prefix class file
      */
     public static Pair<Path,Path> splitTest(
@@ -617,33 +617,23 @@ public class TestUtils {
             // Iterate over the original test cases
             for (int ordinal = 0; ordinal < originalTestCases.size(); ordinal++) {
                 MethodDeclaration originalTestCase = originalTestCases.get(ordinal);
-                List<AnnotationExpr> annotations = originalTestCase.getAnnotations();
-
-                // Check if the test case is annotated with @Ignore
-                boolean isIgnore = false;
-                boolean isOverride = false;
-                for (AnnotationExpr annotation : annotations) {
-                    if (annotation.getName().getIdentifier().equals("Ignore") || annotation.getName().getIdentifier().equals("Disabled")) {
-                        isIgnore = true;
-                    }
-                    if (annotation.getName().getIdentifier().equals("Override")) {
-                        isOverride = true;
-                    }
-                }
+                // The treatment of the test case is shared with the census of the assertions (OracleCensus)
+                TestCaseSplitter.Treatment treatment = TestCaseSplitter.treatmentOf(originalTestCase);
                 // If the test case is annotated with @Ignore, skip it
-                if (isIgnore) {
+                if (treatment == TestCaseSplitter.Treatment.IGNORED) {
+                    splitTestCases.add(originalTestCase);
+                    splitTestCasesPrefixes.add(originalTestCase);
+                    continue;
+                }
+                // An overriding test case that is not void or has parameters is kept whole, in any selection
+                if (treatment == TestCaseSplitter.Treatment.LEFT_WHOLE) {
+                    logger.warn("Test case annotated with @Override but not a void method or has parameters. Unable to process it: " + originalTestCase.getNameAsString());
                     splitTestCases.add(originalTestCase);
                     splitTestCasesPrefixes.add(originalTestCase);
                     continue;
                 }
 
-                if (isOverride) {
-                    if (!originalTestCase.getType().isVoidType() || originalTestCase.getParameters().size() > 0) {
-                        logger.warn("Test case annotated with @Override but not a void method or has parameters. Unable to process it: " + originalTestCase.getNameAsString());
-                        splitTestCases.add(originalTestCase);
-                        splitTestCasesPrefixes.add(originalTestCase);
-                        continue;
-                    }
+                if (TestCaseSplitter.isOverride(originalTestCase)) {
                     // The split test cases have other names: a stub with the name of the test case overrides the test
                     // case of the superclass in the split test class (so it is not run, and an abstract one is
                     // implemented)

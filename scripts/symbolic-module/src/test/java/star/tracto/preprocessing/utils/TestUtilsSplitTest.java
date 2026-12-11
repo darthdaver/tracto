@@ -559,6 +559,42 @@ class TestUtilsSplitTest {
         ), methodAnnotations(result.getValue1()));
     }
 
+    /**
+     * A test case annotated with {@code @Override} that is not {@code void} or has parameters is kept whole, in both
+     * classes, with its name and its annotations; the other test cases are split as always.
+     */
+    @Test
+    void anOverridingTestCaseThatIsNotVoidOrHasParametersIsKeptWhole() throws IOException {
+        String setX = """
+                @Override
+                public void setX(int x) {
+                    assertTrue(x > 0);
+                    assertEquals(1, x);
+                }
+                """;
+        String testValue = """
+                @Override
+                public int testValue() {
+                    assertTrue(true);
+                    return 1;
+                }
+                """;
+        Pair<Path, Path> result = split(FixtureRepo.CONFIG, setX + "\n" + testValue + """
+
+                @Test
+                public void t() {
+                    assertEquals(1, 1);
+                }
+                """);
+
+        for (Path file : List.of(result.getValue0(), result.getValue1())) {
+            assertEquals(List.of("setX", "testValue", "t_split_0"), StaticJavaParser.parse(file)
+                    .findAll(MethodDeclaration.class).stream().map(MethodDeclaration::getNameAsString).toList());
+            assertEquals(StaticJavaParser.parseMethodDeclaration(setX).toString(), methodSource(file, "setX"));
+            assertEquals(StaticJavaParser.parseMethodDeclaration(testValue).toString(), methodSource(file, "testValue"));
+        }
+    }
+
     @Test
     void testCaseWithFullyQualifiedTestAnnotationIsSplit() throws IOException {
         Pair<Path, Path> result = split(FixtureRepo.CONFIG, """

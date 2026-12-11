@@ -11,7 +11,8 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
  * @param test        the name of the test case
  * @param testOrdinal the position of the test case among the test cases of its class (0-based); it tells two test
  *                    cases with one name apart
- * @param index       the position of the assertion in the test case
+ * @param index       the position of the assertion in the test case, the N of {@code <test>_split_N}; or
+ *                    {@link #WHOLE_TEST_CASE} for the last assertion of a test case that the split leaves whole
  * @param target      the assertion text
  * @param group       the group of the assertion (see {@link AssertionKinds})
  * @param variant     the variant of the assertion (see {@link AssertionKinds})
@@ -36,4 +37,26 @@ record CensusRow(
         @JsonProperty("rank") Integer rank,
         @JsonProperty("selected") boolean selected
 ) {
+
+    /**
+     * The index of the row of a test case that the split leaves whole ({@link TestCaseSplitter.Treatment#LEFT_WHOLE}):
+     * its datapoint is built for its last assertion and named after the test case.
+     */
+    static final int WHOLE_TEST_CASE = -1;
+
+    /**
+     * The identifier of the datapoint of the row (the identifier of its test prefix): {@code <test>_split_<index>}, or
+     * {@code <test>} for a test case left whole.
+     */
+    String identifier() {
+        return index == WHOLE_TEST_CASE ? test : test + "_split_" + index;
+    }
+
+    /**
+     * The name of the row in the statistics, {@code <file>#<identifier>}: a class name can exist in two files of a
+     * project, a file only once.
+     */
+    String name() {
+        return file + "#" + identifier();
+    }
 }

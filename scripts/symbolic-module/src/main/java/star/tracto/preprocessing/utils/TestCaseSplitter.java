@@ -5,6 +5,7 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.comments.Comment;
+import com.github.javaparser.ast.expr.AnnotationExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.LambdaExpr;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
@@ -45,6 +46,53 @@ final class TestCaseSplitter {
     /* Do not instantiate this class. */
     private TestCaseSplitter() {
         throw new UnsupportedOperationException("This class cannot be instantiated.");
+    }
+
+    /**
+     * What the split does with a test case of a normalized class ({@link #treatmentOf}). The split of a class
+     * ({@code TestUtils.splitTest}) and the census of the assertions ({@link OracleCensus}) read it from here, so that
+     * they cannot disagree.
+     */
+    enum Treatment {
+        /** Annotated with {@code @Ignore} or {@code @Disabled}: kept as it is in the split classes, no datapoint. */
+        IGNORED,
+        /**
+         * Annotated with {@code @Override} but not {@code void} or with parameters: kept whole in the split classes.
+         * The datapoint step builds one datapoint for its last assertion, named after the test case.
+         */
+        LEFT_WHOLE,
+        /** Split at its split points ({@link #split}); one datapoint per split test case. */
+        SPLIT
+    }
+
+    /**
+     * The treatment of a test case by the split, from its annotations and its signature.
+     *
+     * @param testCase a test case of a normalized class
+     * @return {@link Treatment#IGNORED} if it is ignored (whatever its other annotations), {@link Treatment#LEFT_WHOLE}
+     * if it overrides a method and is not {@code void} or has parameters, {@link Treatment#SPLIT} otherwise
+     */
+    static Treatment treatmentOf(MethodDeclaration testCase) {
+        boolean isIgnore = false;
+        for (AnnotationExpr annotation : testCase.getAnnotations()) {
+            String name = annotation.getName().getIdentifier();
+            if (name.equals("Ignore") || name.equals("Disabled")) {
+                isIgnore = true;
+            }
+        }
+        if (isIgnore) {
+            return Treatment.IGNORED;
+        }
+        if (isOverride(testCase) && (!testCase.getType().isVoidType() || testCase.getParameters().size() > 0)) {
+            return Treatment.LEFT_WHOLE;
+        }
+        return Treatment.SPLIT;
+    }
+
+    /** Whether a test case is annotated with {@code @Override}. */
+    static boolean isOverride(MethodDeclaration testCase) {
+        return testCase.getAnnotations().stream()
+                .anyMatch(annotation -> annotation.getName().getIdentifier().equals("Override"));
     }
 
     /**

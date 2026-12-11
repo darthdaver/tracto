@@ -7,11 +7,9 @@ import org.slf4j.LoggerFactory;
 import star.tracto.SymbolicModule;
 import star.tracto.data.enums.SplitStrategyType;
 import star.tracto.data.enums.TargetStrategyType;
-import star.tracto.data.enums.NamingConvention;
 import star.tracto.data.records.OraclesDatasetConfig;
 import star.tracto.data.records.RepositoryTrack;
 import star.tracto.preprocessing.components.OracleDatapoint;
-import star.tracto.preprocessing.components.TestClazz;
 import star.tracto.preprocessing.components.TestClazzDatapoints;
 import star.tracto.preprocessing.components.TestStats;
 import star.tracto.preprocessing.utils.JavaFileCollector;
@@ -215,6 +213,8 @@ public class OraclesDataset {
         // Define the list to store the test pair of split test cases (generated from the original test cases) and the
         // corresponding source class (if available)
         List<Pair<Pair<Path,Path>, Optional<Path>>> splittedTestFilePaths = new ArrayList<>();
+        // The normalized class of each split class (only with a selection; lookups only)
+        Map<Path, Path> normalizedOfSplit = new HashMap<>();
         // Iterate over the original test class files and split the test cases at any occurrence of an assertion
         for (Pair<Path,Path> normalizedTestClassPair : normalizedTestFilePaths) {
             Path normalizedTestClassPath = normalizedTestClassPair.getValue0();
@@ -238,8 +238,15 @@ public class OraclesDataset {
                         selected
                 );
                 splittedTestFilePaths.add(new Pair<>(result, Optional.ofNullable(mappedTests.get(originalTestClassPath))));
+                if (selection != null) {
+                    normalizedOfSplit.put(result.getValue0(), normalizedTestClassPath);
+                }
             } catch (Exception e) {
                 logger.error(e.getMessage());
+                if (selection != null) {
+                    // The selected rows of the class have no datapoint: this is their reason
+                    selection.classFailed(normalizedTestClassPath, failureMessage(e, repoRootPath));
+                }
             }
             // }
         }
@@ -248,8 +255,6 @@ public class OraclesDataset {
         // Convert statistics to JSON
         ObjectMapper objectMapper = new ObjectMapper();
         int oraclesDatapoints = 0;
-        // The names <class>#<test>_split_<index> of the datapoints generated (only with a selection)
-        Set<String> datapointNames = new HashSet<>();
         HashMap<String,HashMap<String, HashMap<String, List<String>>>> errorsStatistics = new HashMap<>();
         // The datapoints of each test class are written as soon as they are generated, in chunks of at most 50 MB,
         // instead of being kept in memory until the end (Step 23)
@@ -281,22 +286,24 @@ public class OraclesDataset {
                     TestClazzDatapoints<OracleDatapoint> splitTestClasstestClassesOracleDatapoints = null;
                     try {
                         Pair<TestClazzDatapoints<OracleDatapoint>, HashMap<String, HashMap<String, List<String>>>> processedSplitTestClassResult = TestUtils.processSplitTestClass(oraclesDatasetConfig, splitTestClassPath, splitTestPrefixClassPath, sourceFilePath.get(), repoRootPath);
-                        splitTestClasstestClassesOracleDatapoints = processedSplitTestClassResult.getValue0();
+                        if (selection != null) {
+                            // Only the datapoints of selected rows are written (the others are named in the statistics)
+                            TestClazzDatapoints<OracleDatapoint> generated = processedSplitTestClassResult.getValue0();
+                            List<OracleDatapoint> kept = selection.keep(normalizedOfSplit.get(splitTestClassPath), generated.datapoints());
+                            splitTestClasstestClassesOracleDatapoints = new TestClazzDatapoints<>(generated.junitVersion(), generated.testClass(), generated.focalClass(), kept);
+                        } else {
+                            splitTestClasstestClassesOracleDatapoints = processedSplitTestClassResult.getValue0();
+                        }
                         HashMap<String, HashMap<String, List<String>>> splitTestClassErrorsStatistics = processedSplitTestClassResult.getValue1();
                         oraclesDatapoints += splitTestClasstestClassesOracleDatapoints.datapoints().size();
-                        if (selection != null) {
-                            // The class of a datapoint is the class of its split file without the split suffix
-                            TestClazz splitClass = splitTestClasstestClassesOracleDatapoints.testClass();
-                            String simpleName = splitClass.identifier().replace(NamingConvention.TEST_SPLIT_CLASS.getConventionName(), "");
-                            String clazz = splitClass.packageIdentifier() == null || splitClass.packageIdentifier().isEmpty() ? simpleName : splitClass.packageIdentifier() + "." + simpleName;
-                            for (OracleDatapoint datapoint : splitTestClasstestClassesOracleDatapoints.datapoints()) {
-                                datapointNames.add(clazz + "#" + datapoint.testPrefix().identifier());
-                            }
-                        }
                         errorsStatistics.put(splitTestClassPath.toString().replace(repoRootPath.toString(), ""), splitTestClassErrorsStatistics);
                     } catch (Exception e) {
                         logger.error("Error while processing split test class: {}", splitTestClassPath.toString().replace(repoRootPath.toString(), ""));
                         logger.error("Error message: {}", e.getMessage());
+                        if (selection != null) {
+                            // The selected rows of the class have no datapoint: this is their reason
+                            selection.classFailed(normalizedOfSplit.get(splitTestClassPath), failureMessage(e, repoRootPath));
+                        }
                     }
                     // Outside the try: an error writing the dataset stops the generation, as before (Step 23)
                     if (splitTestClasstestClassesOracleDatapoints != null) {
@@ -313,8 +320,9 @@ public class OraclesDataset {
         statistics.put("testClassesProcessed", oraclesDatasetWriter.written());
         statistics.put("oracleDatapoints", oraclesDatapoints);
         if (selection != null) {
-            // The selected assertions that did not become a datapoint (the reason is in the errors statistics)
-            statistics.put("selectedWithoutDatapoint", selection.selectedWithoutDatapoint(datapointNames));
+            // The selected assertions that did not become a datapoint (the reason is in the errors statistics or in the
+            // class failures), the datapoints dropped, the targets that differ from their row, the class failures
+            statistics.putAll(selection.datapointStatistics());
         }
         String statisticsJSON = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(statistics);
         String errorsStatisticsJSON = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(errorsStatistics);
@@ -323,6 +331,14 @@ public class OraclesDataset {
         FilesUtils.writeJSONFile(Paths.get(outputStatisticsPath.resolve(projectIdentifier).toString(), String.format("statistics-%s.json", projectIdentifier)), statisticsJSON);
         FilesUtils.writeJSONFile(Paths.get(outputStatisticsPath.resolve(projectIdentifier).toString(), String.format("errors-statistics-%s.json", projectIdentifier)), errorsStatisticsJSON);
         FilesUtils.writeJSONFile(Paths.get(outputStatisticsPath.resolve(projectIdentifier).toString(), String.format("test-stats-%s.json", projectIdentifier)), testStatsJSON);
+    }
+
+    /**
+     * The message of the failure of a class for the statistics: the exception and its message, without the path of the
+     * repository on this machine.
+     */
+    private static String failureMessage(Exception e, Path repoRootPath) {
+        return e.toString().replace(repoRootPath.toString(), "");
     }
 
     /**

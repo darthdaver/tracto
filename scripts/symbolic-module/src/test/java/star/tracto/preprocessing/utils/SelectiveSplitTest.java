@@ -8,6 +8,8 @@ import org.javatuples.Pair;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -164,6 +166,43 @@ class SelectiveSplitTest {
         MethodDeclaration split = StaticJavaParser.parse(result.getValue0()).findAll(MethodDeclaration.class).get(0);
         assertEquals(1, split.getParameters().size());
         assertEquals("x", split.getParameter(0).getNameAsString());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "@Test @Disabled public void t() { assertTrue(true); }|IGNORED",
+            "@Test @Ignore public void t() { assertTrue(true); }|IGNORED",
+            "@Override @Disabled public int t(int x) { assertTrue(true); return 1; }|IGNORED",
+            "@Override public void setX(int x) { assertTrue(x > 0); }|LEFT_WHOLE",
+            "@Override public int testValue() { assertTrue(true); return 1; }|LEFT_WHOLE",
+            "@Override @Test public void testInherited() { assertTrue(true); }|SPLIT",
+            "@Test public void t(int x) { assertTrue(x > 0); }|SPLIT",
+            "@Test public void t() { assertTrue(true); }|SPLIT"
+    })
+    void theTreatmentOfATestCase(String method, TestCaseSplitter.Treatment expected) {
+        assertEquals(expected, TestCaseSplitter.treatmentOf(StaticJavaParser.parseMethodDeclaration(method)));
+    }
+
+    @Test
+    void aClassIsSplitWithTheSharedTreatmentAndKeepsATestCaseLeftWholeInAnySelection() throws IOException {
+        Path normalizedFile = writeClass("""
+                @Override
+                public void setX(int x) {
+                    assertTrue(x > 0);
+                    assertEquals(1, x);
+                }
+
+                @Test
+                public void t() {
+                    assertEquals(1, 1);
+                }
+                """);
+
+        Pair<Path, Path> result = TestUtils.splitTest(
+                FixtureRepo.CONFIG, repo.root, normalizedFile, repo.output, Map.of(1, Set.of(0)));
+
+        assertEquals(List.of("setX", "t_split_0"), methodNames(result.getValue0()));
+        assertEquals(List.of("setX", "t_split_0"), methodNames(result.getValue1()));
     }
 
     @Test

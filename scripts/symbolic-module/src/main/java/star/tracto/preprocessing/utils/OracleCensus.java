@@ -5,7 +5,6 @@ import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
-import com.github.javaparser.ast.expr.AnnotationExpr;
 import com.github.javaparser.ast.stmt.Statement;
 import org.javatuples.Pair;
 import org.slf4j.Logger;
@@ -22,14 +21,19 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * The census of a project: one row per assertion of its normalized test classes, listed before the split so that the
- * rows can be ranked and only the selected ones split. The rows are the split points of the splitter
- * ({@link TestCaseSplitter#splitPoints}), printed as the split does.
+ * The census of a project: one row per assertion of its normalized test classes for which a full run would try to
+ * build a datapoint, listed before the split so that the rows can be ranked and only the selected ones split. The test
+ * cases are read with the treatment of the split ({@link TestCaseSplitter#treatmentOf}): an ignored test case gives no
+ * row; a split test case gives one row per split point ({@link TestCaseSplitter#splitPoints}), printed as the split
+ * does; a test case left whole gives one row for its last assertion, found and printed as the datapoint step does
+ * ({@code TestUtils.processSplitTestClass}), with the index {@link CensusRow#WHOLE_TEST_CASE}.
  */
 final class OracleCensus {
 
@@ -43,14 +47,14 @@ final class OracleCensus {
      * The result of the census.
      *
      * @param rows                the rows, not ranked, sorted by file, test ordinal and index
-     * @param testCasesNotListed  the number of test cases that gave no row because of an error (for example the
-     *                            splitter refuses them)
+     * @param testCasesNotListed  the test cases that gave no row because of an error (for example the splitter refuses
+     *                            them), named {@code <file>#<test>}; sorted
      * @param newTestsNotListed   the lines of the "new tests" that gave no row, sorted
      * @param classesNotListed    the original files of the classes the census could not read (all their assertions are
      *                            missing), written like the {@code file} of a row; sorted, without duplicates. A class
      *                            read normally that has no assertion is not in the list
      */
-    record Census(List<CensusRow> rows, int testCasesNotListed, Set<String> newTestsNotListed,
+    record Census(List<CensusRow> rows, List<String> testCasesNotListed, Set<String> newTestsNotListed,
                   List<String> classesNotListed) {
     }
 
@@ -69,13 +73,13 @@ final class OracleCensus {
         List<Pair<Path, Path>> pairs = new ArrayList<>(normalizedAndOriginalPaths);
         pairs.sort(Comparator.comparing(pair -> pair.getValue1().toString()));
         List<CensusRow> rows = new ArrayList<>();
-        int notListed = 0;
+        List<String> notListed = new ArrayList<>();
         Set<String> classesNotListed = new TreeSet<>();
         for (Pair<Path, Path> pair : pairs) {
             Path original = pair.getValue1();
             String file = original.toString();
             try {
-                file = "/" + repoRootPath.relativize(original).toString().replace('\\', '/');
+                file = fileOf(repoRootPath, original);
                 CompilationUnit cu = JavaParserUtils.getCompilationUnit(pair.getValue0());
                 TypeDeclaration<?> type = cu.getPrimaryType()
                         .orElseThrow(() -> new IllegalStateException("Primary type not found in " + pair.getValue0()));
@@ -85,13 +89,16 @@ final class OracleCensus {
                 List<MethodDeclaration> testCases = TestUtils.distributeMethods(type.getMethods()).getValue0();
                 for (int ordinal = 0; ordinal < testCases.size(); ordinal++) {
                     MethodDeclaration testCase = testCases.get(ordinal);
-                    if (isIgnored(testCase)) {
+                    TestCaseSplitter.Treatment treatment = TestCaseSplitter.treatmentOf(testCase);
+                    if (treatment == TestCaseSplitter.Treatment.IGNORED) {
                         continue;
                     }
                     try {
-                        rows.addAll(rowsOf(config, clazz, file, testCase, ordinal, newTests));
+                        rows.addAll(treatment == TestCaseSplitter.Treatment.LEFT_WHOLE
+                                ? rowOfWhole(clazz, file, testCase, ordinal, newTests)
+                                : rowsOf(config, clazz, file, testCase, ordinal, newTests));
                     } catch (RuntimeException e) {
-                        notListed++;
+                        notListed.add(file + "#" + testCase.getNameAsString());
                         logger.error("Test case {}#{} not listed in the census: {}", clazz, testCase.getNameAsString(), e.toString());
                     }
                 }
@@ -107,38 +114,54 @@ final class OracleCensus {
         for (CensusRow row : rows) {
             notListedNewTests.remove(row.clazz() + "#" + row.test());
         }
-        return new Census(List.copyOf(rows), notListed, notListedNewTests, List.copyOf(classesNotListed));
+        notListed.sort(null);
+        return new Census(List.copyOf(rows), List.copyOf(notListed), notListedNewTests, List.copyOf(classesNotListed));
     }
 
-    /** The rows of one test case: one per split point. The split points belong to a copy, which is changed here. */
+    /**
+     * The file of a test class as the census and the statistics write it: its path relative to the root of the
+     * repository, with a leading {@code /} and {@code /} as separator.
+     *
+     * @throws IllegalArgumentException if the path cannot be made relative to the root (the class is then not listed)
+     */
+    static String fileOf(Path repoRootPath, Path originalTestClassPath) {
+        return "/" + repoRootPath.relativize(originalTestClassPath).toString().replace('\\', '/');
+    }
+
+    /** The rows of a test case that is split: one per split point. The split points belong to a copy, changed here. */
     private static List<CensusRow> rowsOf(OraclesDatasetConfig config, String clazz, String file,
                                           MethodDeclaration testCase, int ordinal, Optional<Set<String>> newTests) {
-        String test = testCase.getNameAsString();
-        boolean eligible = newTests.map(set -> set.contains(clazz + "#" + test)).orElse(true);
         List<Statement> splitPoints = TestCaseSplitter.splitPoints(testCase, config);
         List<CensusRow> rows = new ArrayList<>();
         for (int index = 0; index < splitPoints.size(); index++) {
-            Statement splitPoint = splitPoints.get(index);
-            // The same steps as the generation of the datapoints: comments out, assigned assertion, printing
-            splitPoint.getAllContainedComments().forEach(Node::remove);
-            splitPoint.getOrphanComments().forEach(Node::remove);
-            splitPoint.getComment().ifPresent(Node::remove);
-            Statement assertion = AssignedAssertions.split(splitPoint)
-                    .map(AssignedAssertions.Split::assertion).orElse(splitPoint);
-            rows.add(new CensusRow(clazz, file, test, ordinal, index, TestUtils.printTarget(assertion),
-                    AssertionKinds.group(assertion), AssertionKinds.variant(assertion), eligible, null, null, false));
+            rows.add(row(clazz, file, testCase.getNameAsString(), ordinal, index, splitPoints.get(index), newTests));
         }
         return rows;
     }
 
-    private static boolean isIgnored(MethodDeclaration testCase) {
-        for (AnnotationExpr annotation : testCase.getAnnotations()) {
-            String name = annotation.getName().getIdentifier();
-            if (name.equals("Ignore") || name.equals("Disabled")) {
-                return true;
-            }
-        }
-        return false;
+    /**
+     * The row of a test case left whole: its last assertion, found as the datapoint step finds the target of the test
+     * case ({@link JavaParserUtils#getLastAssertionInMethodDeclaration}), on a copy; none if it has no last assertion
+     * (the datapoint step builds no datapoint then).
+     */
+    private static List<CensusRow> rowOfWhole(String clazz, String file, MethodDeclaration testCase, int ordinal,
+                                              Optional<Set<String>> newTests) {
+        Optional<Statement> lastAssertion = JavaParserUtils.getLastAssertionInMethodDeclaration(testCase.clone());
+        return lastAssertion.map(assertion -> List.of(row(clazz, file, testCase.getNameAsString(), ordinal,
+                CensusRow.WHOLE_TEST_CASE, assertion, newTests))).orElse(List.of());
+    }
+
+    /** The row of a target statement, which belongs to a copy and is changed here. */
+    private static CensusRow row(String clazz, String file, String test, int ordinal, int index, Statement target,
+                                 Optional<Set<String>> newTests) {
+        boolean eligible = newTests.map(set -> set.contains(clazz + "#" + test)).orElse(true);
+        // The same steps as the generation of the datapoints: comments out, assigned assertion, printing
+        target.getAllContainedComments().forEach(Node::remove);
+        target.getOrphanComments().forEach(Node::remove);
+        target.getComment().ifPresent(Node::remove);
+        Statement assertion = AssignedAssertions.split(target).map(AssignedAssertions.Split::assertion).orElse(target);
+        return new CensusRow(clazz, file, test, ordinal, index, TestUtils.printTarget(assertion),
+                AssertionKinds.group(assertion), AssertionKinds.variant(assertion), eligible, null, null, false);
     }
 
     /**
@@ -162,18 +185,27 @@ final class OracleCensus {
     }
 
     /**
-     * The selected rows that have no datapoint, named as their split test case, {@code <class>#<test>_split_<index>}.
+     * The selected rows that have no datapoint, counted by name ({@link CensusRow#name()}): a class name can exist in
+     * two files, and two test cases of a class can have one name.
      *
-     * @param rows       the rows of the census, ranked
-     * @param datapoints the names {@code <class>#<test>_split_<index>} of the datapoints generated
-     * @return the names of the selected rows not in {@code datapoints}, sorted
+     * @param rows    the rows of the census, ranked
+     * @param written the number of datapoints written by name {@code <file>#<identifier>}
+     * @return the name of each selected row without a datapoint, as many times as the selected rows of that name
+     * exceed its datapoints; sorted
      */
-    static List<String> withoutDatapoint(List<CensusRow> rows, Set<String> datapoints) {
-        return rows.stream()
-                .filter(CensusRow::selected)
-                .map(row -> row.clazz() + "#" + row.test() + "_split_" + row.index())
-                .filter(name -> !datapoints.contains(name))
-                .sorted()
-                .toList();
+    static List<String> withoutDatapoint(List<CensusRow> rows, Map<String, Integer> written) {
+        Map<String, Integer> selected = new TreeMap<>();
+        for (CensusRow row : rows) {
+            if (row.selected()) {
+                selected.merge(row.name(), 1, Integer::sum);
+            }
+        }
+        List<String> missing = new ArrayList<>();
+        selected.forEach((name, count) -> {
+            for (int i = written.getOrDefault(name, 0); i < count; i++) {
+                missing.add(name);
+            }
+        });
+        return missing;
     }
 }

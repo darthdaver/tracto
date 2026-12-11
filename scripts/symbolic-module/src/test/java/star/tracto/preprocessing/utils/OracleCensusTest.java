@@ -2,6 +2,7 @@ package star.tracto.preprocessing.utils;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.javaparser.StaticJavaParser;
+import com.github.javaparser.ast.body.MethodDeclaration;
 import org.javatuples.Pair;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -9,11 +10,13 @@ import org.junit.jupiter.api.io.TempDir;
 import star.tracto.data.enums.NumAssertionsMatchStrategyType;
 import star.tracto.data.records.OraclesDatasetConfig;
 import star.tracto.data.records.SelectionConfig;
+import star.tracto.utils.javaParser.JavaParserUtils;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -81,7 +84,7 @@ class OracleCensusTest {
 
         List<CensusRow> rows = census.rows();
         assertEquals(3, rows.size());
-        assertEquals(0, census.testCasesNotListed());
+        assertEquals(List.of(), census.testCasesNotListed());
         assertEquals(List.of(), census.classesNotListed());
         assertEquals(List.of("testAdd", "testAdd", "testLoop"), rows.stream().map(CensusRow::test).toList());
         assertEquals(List.of(0, 1, 0), rows.stream().map(CensusRow::index).toList());
@@ -170,7 +173,7 @@ class OracleCensusTest {
 
         OracleCensus.Census census = list(strict, pair, Optional.empty());
 
-        assertEquals(1, census.testCasesNotListed());
+        assertEquals(List.of("/src/test/java/pkg/CalcTest.java#refused"), census.testCasesNotListed());
         assertEquals(List.of("fine"), census.rows().stream().map(CensusRow::test).toList());
     }
 
@@ -191,7 +194,7 @@ class OracleCensusTest {
 
         assertEquals(List.of("fine"), census.rows().stream().map(CensusRow::test).toList());
         assertEquals(List.of("/src/test/java/pkg/BrokenTest.java"), census.classesNotListed());
-        assertEquals(0, census.testCasesNotListed());
+        assertEquals(List.of(), census.testCasesNotListed());
     }
 
     @Test
@@ -254,12 +257,96 @@ class OracleCensusTest {
     }
 
     @Test
-    void aSelectedRowWithoutDatapointIsNamed() {
-        CensusRow a0 = row("A", "t", 0, true);
-        CensusRow a1 = row("A", "t", 1, false);
-        CensusRow a2 = row("A", "t", 2, true);
+    void aSelectedRowWithoutDatapointIsNamedByItsFileAsManyTimesAsItIsMissing() {
+        // Two files hold the class pkg.A; the second file has two test cases named t
+        CensusRow first0 = row("pkg.A", "/m1/pkg/A.java", "t", 0, 0, true);
+        CensusRow first1 = row("pkg.A", "/m1/pkg/A.java", "t", 0, 1, false);
+        CensusRow second0 = row("pkg.A", "/m2/pkg/A.java", "t", 0, 0, true);
+        CensusRow second1 = row("pkg.A", "/m2/pkg/A.java", "t", 1, 0, true);
+        CensusRow whole = row("pkg.A", "/m2/pkg/A.java", "w", 2, CensusRow.WHOLE_TEST_CASE, true);
+        List<CensusRow> rows = List.of(second1, whole, first1, second0, first0);
 
-        assertEquals(List.of("A#t_split_2"), OracleCensus.withoutDatapoint(List.of(a2, a1, a0), Set.of("A#t_split_0")));
+        // The first file has its datapoint: the name of the class alone would hide that the second has none
+        assertEquals(List.of("/m2/pkg/A.java#t_split_0", "/m2/pkg/A.java#t_split_0", "/m2/pkg/A.java#w"),
+                OracleCensus.withoutDatapoint(rows, Map.of("/m1/pkg/A.java#t_split_0", 1)));
+        // One of the two test cases named t has its datapoint
+        assertEquals(List.of("/m2/pkg/A.java#t_split_0"), OracleCensus.withoutDatapoint(rows,
+                Map.of("/m1/pkg/A.java#t_split_0", 1, "/m2/pkg/A.java#t_split_0", 1, "/m2/pkg/A.java#w", 1)));
+        assertEquals(List.of(), OracleCensus.withoutDatapoint(rows,
+                Map.of("/m1/pkg/A.java#t_split_0", 1, "/m2/pkg/A.java#t_split_0", 2, "/m2/pkg/A.java#w", 1)));
+    }
+
+    @Test
+    void theNameOfARowIsTheNameOfItsDatapoint() {
+        assertEquals("t_split_3", row("pkg.A", "/f/A.java", "t", 0, 3, true).identifier());
+        assertEquals("/f/A.java#t_split_3", row("pkg.A", "/f/A.java", "t", 0, 3, true).name());
+        assertEquals("w", row("pkg.A", "/f/A.java", "w", 0, CensusRow.WHOLE_TEST_CASE, true).identifier());
+        assertEquals("/f/A.java#w", row("pkg.A", "/f/A.java", "w", 0, CensusRow.WHOLE_TEST_CASE, true).name());
+    }
+
+    @Test
+    void theFileOfAClassIsItsPathInTheRepository() {
+        Path root = tempDir.resolve("repo");
+        assertEquals("/m/src/test/java/pkg/A.java", OracleCensus.fileOf(root, root.resolve("m/src/test/java/pkg/A.java")));
+        assertThrows(IllegalArgumentException.class, () -> OracleCensus.fileOf(root, Path.of("relative/A.java")));
+    }
+
+    @Test
+    void aTestCaseLeftWholeHasOneRowForItsLastAssertion() throws IOException {
+        OracleCensus.Census census = list("""
+                @Override
+                public void setValue(int value) {
+                    // the first assertion is not a datapoint of a full run
+                    assertTrue(value > 0);
+                    /* only the last one */ assertEquals(1, value, "one");
+                }
+
+                @Override
+                public int noAssertion(int value) {
+                    return value;
+                }
+
+                @Override
+                @Disabled
+                public int ignored(int value) {
+                    assertEquals(2, value);
+                    return value;
+                }
+
+                @Test
+                public void testOne() {
+                    assertEquals(1, 1);
+                    assertTrue(true);
+                }
+                """);
+
+        assertEquals(List.of("setValue", "testOne", "testOne"), census.rows().stream().map(CensusRow::test).toList());
+        CensusRow whole = census.rows().get(0);
+        assertEquals(CensusRow.WHOLE_TEST_CASE, whole.index());
+        assertEquals(-1, whole.index());
+        assertEquals(0, whole.testOrdinal());
+        assertEquals("assertEquals(1, value, \"one\");", whole.target());
+        assertEquals("assertEquals(<number>, <name>, <string>)", whole.group());
+        assertEquals(List.of(0, 1), census.rows().subList(1, 3).stream().map(CensusRow::index).toList());
+        assertEquals(List.of(), census.testCasesNotListed());
+    }
+
+    @Test
+    void aTestCaseLeftWholeWhoseLastStatementIsNotAnAssertionHasNoRow() throws IOException {
+        Pair<Path, Path> pair = normalized("""
+                @Override
+                public Object setValue(int value) {
+                    Exception e = assertThrows(Exception.class, () -> check(value));
+                    return e;
+                }
+                """);
+
+        OracleCensus.Census census = list(FixtureRepo.CONFIG, pair, Optional.empty());
+
+        // the last statement is not an assertion: a full run gives no datapoint, the census no row
+        assertEquals(List.of(), census.rows());
+        MethodDeclaration method = StaticJavaParser.parse(pair.getValue0()).findFirst(MethodDeclaration.class).orElseThrow();
+        assertTrue(JavaParserUtils.getLastAssertionInMethodDeclaration(method).isEmpty());
     }
 
     @Test
@@ -282,7 +369,7 @@ class OracleCensusTest {
         assertTrue(e.getMessage().contains("Line 3"), e.getMessage());
     }
 
-    private static CensusRow row(String clazz, String test, int index, boolean selected) {
-        return new CensusRow(clazz, "/f", test, 0, index, "t", "g", "v", true, "k", 1, selected);
+    private static CensusRow row(String clazz, String file, String test, int ordinal, int index, boolean selected) {
+        return new CensusRow(clazz, file, test, ordinal, index, "t", "g", "v", true, "k", 1, selected);
     }
 }
