@@ -1,6 +1,7 @@
 # Selection of the oracles before the split (second run, part 1)
 
-**Status:** design for the author's approval (2026-12-11). Nothing is built.
+**Status:** approved by the author on 2026-12-11. Nothing is built yet; the plan is
+`docs/superpowers/plans/2026-12-11-selection-before-split.md`.
 
 ## Why
 
@@ -37,8 +38,18 @@ Non-goals (other parts of the second run, each with its own design or plan):
 - the new output format (one context file per project, one file per test class): part 2;
 - the fix of the JavaParser function behind the identity-hash effect and the two-hash check: part 3;
 - the runner (no time limits, the new outputs, the constant hash, power and network checks): part 4;
-- which ranks a fine-tuning reads (1–3 and 1–5, decided by the author on 2026-12-11; ranks 6–10 are a reserve) and
-  which oracles the experiments evaluate: decided when the training and the experiments are designed;
+- which ranks a fine-tuning reads. "Ranks 1–3" is the training set with at most 3 oracles per group per project,
+  "ranks 1–5" the one with at most 5 (it contains the first); the ranks 6–10 are generated and not used at first
+  (they replace a rank without a datapoint and allow a later training with more data). The author's preference on
+  2026-12-11: not rank 1 alone, 3 or 5, the ranks 6–10 as a reserve. The final choice is made when the training is
+  designed, together with the number of token steps a run reads (the estimate of the data plan, about 500,000
+  steps or 33,000 oracles, is less than the ranks 1–3 and must be redone); my view: 1–3 and 1–5 are too close to
+  compare (the 10 most common groups are 19.7% and 21.9% of them), a second run is better spent on 1–10;
+- which oracles the experiments evaluate and how the results are averaged. All the oracles of the new tests are
+  generated; evaluating all of them is the author's intent (2026-12-11), limited only by the cost per oracle (about
+  15 model calls per model and configuration, and the test runs of RQ2). To report next to the pooled result: the
+  average per project and the results per group (in the first pass the 10 largest projects hold 69% of the
+  experiment oracles and ten groups about half);
 - a mode that reads a published census and generates from it. The same commit, jar and configuration give the same
   census, so it is not needed now.
 
@@ -316,8 +327,8 @@ keep what a full run does today and say so in the plan.
 ## Decisions and who made them
 
 - The author (2026-12-11): the groups (assertion method and kinds of arguments), a random choice with a seed, at
-  least one per group; generate the ranks 1–10; fine-tune on the ranks 1–3 and 1–5, never on rank 1 alone; the ranks
-  6–10 are a reserve; approach B.
+  least one per group; generate the ranks 1–10; approach B; for the experiment projects all the oracles are
+  considered, the ranking selects only for the training. This document approved.
 - My calls, for the author to check: a chain of calls keeps its length up to three; `<instanceof>` is its own kind;
   the variant and the rounds ("different called methods first"); the key is a hash of the row, not a generator; the
   value of the seed (20261211); the census is JSON lines; the selection is switched on in the configuration file and
