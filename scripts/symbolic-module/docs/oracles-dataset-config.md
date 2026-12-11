@@ -6,9 +6,11 @@ it accepts, where the code reads it, and its current status.
 **File:** `src/main/resources/dataset/oracles-dataset_config.json`
 **Loaded into:** the record `star.tracto.data.records.OraclesDatasetConfig` (via Jackson, `FilesUtils.readJSON`)
 **Passed by:** `bash/oracles-dataset.sh`, as the 7th argument of the jar (`oracles <id> <repo> <output> <base> <java> <config>`)
+**Second committed file:** `src/main/resources/dataset/oracles-dataset_config-selection.json`, the same keys plus
+`selection` (below); a test checks that the two files differ only by that key.
 
 Last reviewed: 2026-11-02, on branch `22-test-processing-refactoring` (the `try-catch-finally` key was redefined in Step 9,
-the `assertion-lambda-blocks` key was added in Step 19).
+the `assertion-lambda-blocks` key was added in Step 19). The optional `selection` key was added on 2026-12-11.
 
 ## How the file is loaded
 
@@ -61,6 +63,7 @@ disabled). The key `assertThrows` was removed in Step 10.
 | `try-catch-finally` | `to-assert-throws`, `keep-try-catch` | **error** at startup (required since Step 9) | Used |
 | `assertion-lambda-blocks` | `move-to-prefix`, `skip` | **error** at startup (required since Step 19) | Used |
 | `condition` | `keep`, `mask`, `remove` | `null` | **Never used** (not implemented) |
+| `selection` | `{"seed": …, "max-rank": …, "rules": "kinds-v1"}` | no selection: every assertion is split, as before | Used (since 2026-12-11) |
 
 ## How a datapoint is built
 
@@ -274,6 +277,68 @@ test case whose last statement is not an assertion. It is also the initial value
 Declared in `OraclesDatasetConfig` but never read (there is a `// TODO: MANAGE CONDITIONS` in `processSplitTestClass`).
 The record declares it with type `AssertionStrategyType`, although an enum `ConditionStrategyType` with the same values
 exists. Presumably meant to keep, mask or remove the conditions of `if`/loops in the prefix.
+
+### `selection`: the assertions selected before the split
+
+Read in `OraclesDataset.generate` and `OracleSelection` (design: `docs/superpowers/specs/2026-12-11-selection-before-split-design.md`).
+Without the key the stage runs as before, file for file and byte for byte. With it, the assertions of the normalized
+test classes are listed in a census, ranked inside their group with a seed, and only the selected ones are split and
+become datapoints.
+
+```json
+"selection": { "seed": 20261211, "max-rank": 10, "rules": "kinds-v1" }
+```
+
+| Key | Meaning | When missing or wrong |
+|-----|---------|-----------------------|
+| `seed` | the seed of the keys of the rows (an integer) | **error** at startup (absent or `null`) |
+| `max-rank` | the last selected rank of each group, from 1 | **error** at startup (missing or below 1) |
+| `rules` | the name of the rules of the group and the variant of an assertion; only `kinds-v1` exists | **error** at startup (any other value) |
+
+A selection is refused, before anything is written, with `split` or `target` other than `assertion`, with
+`keep-statements-after-last-assertion: true`, and with a repository track (the inference mode).
+
+**The new tests.** The jar takes one more optional argument after the configuration, `--new-tests=<file>`, in any order
+with the repository track: a file with one `<qualified class>#<method>` per line (written by `tools/gen/new_tests.py`
+from `walk/targets.csv`). Then only the assertions of these test cases are eligible, and every eligible one is
+selected (`max-rank` is not used). The file is refused without a `selection`, and when given twice.
+
+**The census** is written before the split, to `oracles-census/<id>/census-<id>.jsonl` in the output folder: one JSON
+object per line, UTF-8, one row per assertion for which a full run would try to build a datapoint, sorted by file,
+test position and index. Its fields: `class`, `file` (the path in the repository, with a leading `/`), `test`,
+`testOrdinal` (the position of the test case in its class: it tells two test cases with one name apart), `index` (the
+N of `<test>_split_N`), `target`, `group`, `variant`, `eligible`, `key`, `rank`, `selected`. An ignored test case
+(`@Ignore`, `@Disabled`) has no row. A test case annotated with `@Override` that is not `void` or has parameters is
+not split: a full run builds one datapoint for its last assertion, named `<test>`; the census lists that assertion as
+one row with the index `-1`, ranked and selected like any other.
+
+**The rank.** The key of an eligible row is the SHA-256 (lowercase hexadecimal) of the seed, the project id, the file,
+the class, the test position, the test name and the index, separated by line feeds. Inside a group the eligible rows
+are ordered by key; the round of a row is the number of rows before it with its variant; the rank is the position when
+ordering by round and then by key, from 1. A row is selected when its rank is at most `max-rank` (with new tests: every
+eligible row).
+
+**The statistics** (`statistics-<id>.json`) get these keys, only with a selection. A row or a datapoint is named
+`<file>#<identifier>`, the identifier being `<test>_split_<index>`, or `<test>` for a test case left whole.
+
+| Key | Content |
+|-----|---------|
+| `selection` | `seed`, `maxRank` (`null` with new tests), `rules` |
+| `assertionsListed`, `assertionsEligible`, `assertionsSelected` | numbers of rows |
+| `groups` | the number of groups of the eligible rows |
+| `testCasesNotListed`, `testCasesNotListedNames` | the test cases the census could not read (for example refused by the splitter): their number, and their names `<file>#<test>` |
+| `newTestsGiven` | the number of new tests given (the distinct lines of the file); absent without a file |
+| `newTestsNotListed` | the number of new tests with no row in the census |
+| `classesNotListed` | the files of the classes the census could not read |
+| `selectedWithoutDatapoint` | each selected row without a datapoint, as many times as missing, sorted |
+| `datapointsNotSelected` | the datapoints built but not written, because they are not of a selected row (a test case left whole is kept in its split class even when its row is not selected), sorted |
+| `targetMismatches` | the datapoints whose target is not the target of their row (they are written), sorted |
+| `classFailures` | file → message, for a class whose split or datapoint step failed as a whole: the reason of its selected rows without a datapoint (the path of the repository on the machine is removed from the message) |
+
+With a selection, the existing key `oracleDatapoints` counts the datapoints written.
+
+The checks of a generation with the selection against the first pass: `tools/gen/selection_ab.sh` and
+`tools/gen/selection_check.py`.
 
 ## Open points
 
