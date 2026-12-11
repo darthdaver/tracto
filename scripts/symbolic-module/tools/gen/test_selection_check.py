@@ -31,7 +31,7 @@ class ReferenceSplitCasesTest(unittest.TestCase):
             with open(os.path.join(package, 'ATestSTARSplitTestPrefix.java'), 'w') as f:
                 f.write('package p;\npublic class ATestSTARSplitTestPrefix {\n  public void a_split_0() {}\n'
                         '  public void b_split_3() {}\n}\n')
-            self.assertEqual({('p.ATest', 'a', 0), ('p.ATest', 'a', 10)}, sc.reference_split_cases(folder))
+            self.assertEqual({('p.ATest', 'a', 0): 1, ('p.ATest', 'a', 10): 1}, sc.reference_split_cases(folder))
         finally:
             shutil.rmtree(folder)
 
@@ -40,7 +40,18 @@ class ReferenceSplitCasesTest(unittest.TestCase):
         try:
             with open(os.path.join(folder, 'BSTARSplitTest.java'), 'w') as f:
                 f.write('public class BSTARSplitTest {\n  void x_split_1_split_2() {}\n}\n')
-            self.assertEqual({('B', 'x_split_1', 2)}, sc.reference_split_cases(folder))
+            self.assertEqual({('B', 'x_split_1', 2): 1}, sc.reference_split_cases(folder))
+        finally:
+            shutil.rmtree(folder)
+
+
+class ReferenceSplitCasesOverloadTest(unittest.TestCase):
+    def test_a_case_declared_twice_counts_twice(self):
+        folder = tempfile.mkdtemp()
+        try:
+            with open(os.path.join(folder, 'CSTARSplitTest.java'), 'w') as f:
+                f.write('public class CSTARSplitTest {\n  void t_split_0() {}\n  void t_split_0(int x) {}\n}\n')
+            self.assertEqual({('C', 't', 0): 2}, sc.reference_split_cases(folder))
         finally:
             shutil.rmtree(folder)
 
@@ -48,15 +59,24 @@ class ReferenceSplitCasesTest(unittest.TestCase):
 class CensusCompleteTest(unittest.TestCase):
     def test_missing_and_extra(self):
         rows = [row('p.A', 't', 0), row('p.A', 't', 1)]
-        reference = {('p.A', 't', 0), ('p.A', 'u', 0)}
+        reference = {('p.A', 't', 0): 1, ('p.A', 'u', 0): 1}
         self.assertEqual(([('p.A', 'u', 0)], [('p.A', 't', 1)]), sc.census_complete(rows, reference))
 
     def test_complete(self):
-        self.assertEqual(([], []), sc.census_complete([row('p.A', 't', 0)], {('p.A', 't', 0)}))
+        self.assertEqual(([], []), sc.census_complete([row('p.A', 't', 0)], {('p.A', 't', 0): 1}))
 
-    def test_two_rows_of_one_case_count_once(self):
+    def test_two_rows_of_one_case_match_two_declarations(self):
         rows = [row('p.A', 't', 0, ordinal=0), row('p.A', 't', 0, ordinal=1)]
-        self.assertEqual(([], []), sc.census_complete(rows, {('p.A', 't', 0)}))
+        self.assertEqual(([], []), sc.census_complete(rows, {('p.A', 't', 0): 2}))
+
+    def test_a_census_missing_one_of_two_overloaded_tests(self):
+        rows = [row('p.A', 't', 0)]
+        self.assertEqual(([('p.A', 't', 0)], []), sc.census_complete(rows, {('p.A', 't', 0): 2}))
+        self.assertEqual('FAIL', sc.complete_verdict([('p.A', 't', 0)], []))
+
+    def test_a_census_with_one_row_more(self):
+        rows = [row('p.A', 't', 0, ordinal=0), row('p.A', 't', 0, ordinal=1)]
+        self.assertEqual(([], [('p.A', 't', 0)]), sc.census_complete(rows, {('p.A', 't', 0): 1}))
 
 
 class TargetsAgreeTest(unittest.TestCase):
@@ -68,9 +88,21 @@ class TargetsAgreeTest(unittest.TestCase):
     def test_a_row_without_datapoint_is_not_judged(self):
         self.assertEqual([], sc.targets_agree([row('p.A', 't', 0)], {}))
 
-    def test_overloaded_tests_match_any_of_their_targets(self):
-        rows = [row('p.A', 't', 0, 'x;', ordinal=1)]
+    def test_overloaded_tests_compare_as_multisets_whatever_the_order(self):
+        rows = [row('p.A', 't', 0, 'x;', ordinal=0), row('p.A', 't', 0, 'w;', ordinal=1)]
         self.assertEqual([], sc.targets_agree(rows, {('p.A', 't', 0): ['w;', 'x;']}))
+
+    def test_overloaded_tests_with_a_target_the_census_does_not_have(self):
+        rows = [row('p.A', 't', 0, 'x;', ordinal=0), row('p.A', 't', 0, 'x;', ordinal=1)]
+        self.assertEqual(1, len(sc.targets_agree(rows, {('p.A', 't', 0): ['x;', 'z;']})))
+
+    def test_overloaded_tests_with_fewer_reference_datapoints_agree(self):
+        rows = [row('p.A', 't', 0, 'x;', ordinal=0), row('p.A', 't', 0, 'w;', ordinal=1)]
+        self.assertEqual([], sc.targets_agree(rows, {('p.A', 't', 0): ['w;']}))
+
+    def test_the_same_target_twice_in_the_reference_needs_two_rows(self):
+        rows = [row('p.A', 't', 0, 'x;', ordinal=0), row('p.A', 't', 0, 'w;', ordinal=1)]
+        self.assertEqual(1, len(sc.targets_agree(rows, {('p.A', 't', 0): ['x;', 'x;']})))
 
 
 class SelectedAgreeTest(unittest.TestCase):
@@ -90,12 +122,75 @@ class SelectedAgreeTest(unittest.TestCase):
         self.assertEqual([rows[2]], absent_in_reference)
         self.assertEqual([rows[3]], absent_here)
 
-    def test_overloaded_tests_when_only_the_second_is_selected(self):
-        rows = [row('p.A', 't', 0, ordinal=0, selected=False), row('p.A', 't', 0, ordinal=1)]
-        reference = {self.key('p.A', 't', 0, 0): 'first', self.key('p.A', 't', 0, 1): 'second'}
-        here = {self.key('p.A', 't', 0, 0): 'second'}
-        same, different, absent_in_reference, absent_here = sc.selected_agree(rows, here, reference)
+    def overloaded(self, here_md5s, reference_md5s, selected=(True, True)):
+        rows = [row('p.A', 't', 0, ordinal=n, selected=s) for n, s in enumerate(selected)]
+        here = {self.key('p.A', 't', 0, n): m for n, m in enumerate(here_md5s)}
+        reference = {self.key('p.A', 't', 0, n): m for n, m in enumerate(reference_md5s)}
+        return rows, sc.selected_agree(rows, here, reference)
+
+    def test_overloaded_md5s_swapped_in_order_agree(self):
+        rows, (same, different, absent_in_reference, absent_here) = self.overloaded(['b', 'a'], ['a', 'b'])
+        self.assertEqual((2, [], [], []), (len(same), different, absent_in_reference, absent_here))
+
+    def test_overloaded_md5_not_in_the_reference_differs(self):
+        rows, (same, different, absent_in_reference, absent_here) = self.overloaded(['a', 'z'], ['a', 'b'])
+        self.assertEqual((1, 1), (len(same), len(different)))
+
+    def test_overloaded_with_one_selected_and_the_reference_complete(self):
+        rows, (same, different, absent_in_reference, absent_here) = self.overloaded(
+            ['second'], ['first', 'second'], selected=(False, True))
         self.assertEqual(([rows[1]], [], [], []), (same, different, absent_in_reference, absent_here))
+
+    def test_overloaded_reference_with_a_missing_datapoint_does_not_shift(self):
+        # the first overload has no datapoint in the reference: the second one is still found, the first is different
+        rows, (same, different, absent_in_reference, absent_here) = self.overloaded(['a', 'b'], ['b'])
+        self.assertEqual((1, 1, 0), (len(same), len(different), len(absent_in_reference)))
+
+    def test_overloaded_with_no_datapoint_here(self):
+        rows, (same, different, absent_in_reference, absent_here) = self.overloaded([], ['a', 'b'])
+        self.assertEqual((0, 0, 0, 2), (len(same), len(different), len(absent_in_reference), len(absent_here)))
+
+
+class VerdictTest(unittest.TestCase):
+    def test_census_is_empty_without_rows_or_without_selected_rows(self):
+        self.assertEqual('EMPTY', sc.census_verdict(0, 0))
+        self.assertEqual('EMPTY', sc.census_verdict(5, 0))
+        self.assertEqual('PASS', sc.census_verdict(5, 1))
+
+    def test_targets(self):
+        self.assertEqual('EMPTY', sc.targets_verdict(0, 0))
+        self.assertEqual('FAIL', sc.targets_verdict(3, 1))
+        self.assertEqual('PASS', sc.targets_verdict(3, 0))
+
+    def test_selected(self):
+        self.assertEqual('EMPTY', sc.selected_verdict(0, 0, 0, 0))
+        self.assertEqual('EMPTY', sc.selected_verdict(4, 0, 0, 0))
+        self.assertEqual('FAIL', sc.selected_verdict(4, 0, 0, 4))
+        self.assertEqual('FAIL', sc.selected_verdict(4, 2, 1, 0))
+        self.assertEqual('FAIL', sc.selected_verdict(4, 2, 0, 1))
+        self.assertEqual('PASS', sc.selected_verdict(4, 3, 0, 0))
+
+    def test_selected_with_rows_only_in_the_reference_or_neither(self):
+        # 5 selected, 3 same, the other 2 only here or in neither (not arguments: they do not fail): passes
+        self.assertEqual('PASS', sc.selected_verdict(5, 3, 0, 0))
+
+    def test_only_selected(self):
+        self.assertEqual('EMPTY', sc.only_selected_verdict(0, 0))
+        self.assertEqual('FAIL', sc.only_selected_verdict(4, 1))
+        self.assertEqual('PASS', sc.only_selected_verdict(4, 0))
+
+    def test_class_records(self):
+        self.assertEqual('EMPTY', sc.class_records_verdict(0, 0, 0))
+        self.assertEqual('FAIL', sc.class_records_verdict(3, 1, 0))
+        self.assertEqual('FAIL', sc.class_records_verdict(3, 0, 1))
+        self.assertEqual('PASS', sc.class_records_verdict(3, 0, 0))
+
+    def test_new_tests(self):
+        self.assertEqual('EMPTY', sc.new_tests_verdict(0, 0, 0, 5))
+        self.assertEqual('EMPTY', sc.new_tests_verdict(0, 0, 3, 0))
+        self.assertEqual('FAIL', sc.new_tests_verdict(1, 0, 3, 5))
+        self.assertEqual('FAIL', sc.new_tests_verdict(0, 1, 3, 5))
+        self.assertEqual('PASS', sc.new_tests_verdict(0, 0, 3, 5))
 
 
 class OnlyNewTestsTest(unittest.TestCase):
