@@ -1,0 +1,328 @@
+# Selection of the oracles before the split (second run, part 1)
+
+**Status:** design for the author's approval (2026-12-11). Nothing is built.
+
+## Why
+
+The first pass of the large run (2026-12-04 to 2026-12-10, `docs/issta2027-dataset-numbers.md` section 8) generated
+a datapoint for every assertion of every project and was meant to be filtered afterwards. Three facts from it:
+
+- The tokens stage is 97% of the time (212 of 217 hours over the 391 finished repositories); the oracles stage 2.6%.
+- The oracles repeat. Of 270,529 oracles, the 10 most common kinds are half of them, and a few tests whose helper is
+  inlined many times hold thousands (688 tests, 0.75%, hold 9.5% of the oracles).
+- Two classes could not be processed at all (firebase-admin-java `SyncPointTest`, druid `FunctionTest`): the split
+  makes one copy of the test per assertion, and a helper with dozens of assertions inlined in a hundred tests gives
+  millions of lines.
+
+The author's goal (2026-12-10 and 2026-12-11): "prioritize the diversity of the oracles for a better fine-tuning
+quality"; "avoid that the model sees too many oracles of a specific type, because this could lead to an overfitting
+on a certain kind of oracle"; select **before** spending time to generate, "with some seed for replicability".
+
+## Goals, non-goals, anti-goals
+
+Goals:
+
+1. Every assertion that the module can turn into an oracle is **listed once** (the census) with its group, before any
+   copy of a test is made.
+2. Inside each project the assertions of a group get a **rank**, from a seed, the same on every machine and in every
+   run. In a fine-tuning project only the ranks 1 to 10 are split and generated. In an experiment or validation
+   project every oracle of its new tests is generated (earlier decisions, below), with its rank recorded.
+3. No rule on the size of a class or of a test is needed: `SyncPointTest` and `FunctionTest` are processed.
+4. A selected oracle gives **the datapoint a full run gives** (same test prefix, same target, same token steps).
+5. Everything needed to obtain the same dataset again, or to see what was left out, is saved (below: "Where
+   everything is saved").
+
+Non-goals (other parts of the second run, each with its own design or plan):
+
+- the new output format (one context file per project, one file per test class): part 2;
+- the fix of the JavaParser function behind the identity-hash effect and the two-hash check: part 3;
+- the runner (no time limits, the new outputs, the constant hash, power and network checks): part 4;
+- which ranks a fine-tuning reads (1–3 and 1–5, decided by the author on 2026-12-11; ranks 6–10 are a reserve) and
+  which oracles the experiments evaluate: decided when the training and the experiments are designed;
+- a mode that reads a published census and generates from it. The same commit, jar and configuration give the same
+  census, so it is not needed now.
+
+Anti-goals (a failure even if everything runs):
+
+- a selection that depends on the machine, on the order in which classes are processed, on the identity hash, or on
+  which other projects are generated;
+- an assertion missing from the census without a record;
+- a selected oracle that produces no datapoint and is not reported;
+- for an experiment or validation project, an oracle generated or ranked from a test that is not one of its new
+  tests, or an oracle of a new test left out.
+
+## Constraints
+
+- The rules of section 0 of `docs/mac-generation.md`: never lose a target silently; deterministic order; the same
+  inputs give the same bytes.
+- Correctness before speed: the check is the corpus of 30 finished projects (`tmp/gen/ab/corpus.csv`), both stages,
+  compared with the first pass; no test or comparison is weakened to save time.
+- The scope of the module does not change: a test class is processed only if its source class exists at the mirrored
+  path; the configuration is the one of the first pass (`split: assertion`, `integrate-auxiliary-methods: true`,
+  `keep-statements-after-last-assertion: false`).
+- With the selection switched off the module behaves exactly as today (the 536 tests and the A/B tools keep working).
+
+## Approaches considered
+
+- **A. Select after the oracles stage.** The oracles stage splits every assertion; the ranking is done on the oracles
+  dataset; the tokens stage runs on the ranks 1–10. The smallest change (the tokens stage on a subset gives the same
+  datapoints: checked on 2026-12-10 on ffmpeg-cli-wrapper and RefactorFirst). But the two classes above fail inside
+  the split, before any selection, so a second rule (a size limit that excludes them) would be needed and explained
+  in the paper; and every assertion is split although about a third is used.
+- **B. Select after the helpers are inlined, before the split.** Chosen by the author on 2026-12-11. One rule; nothing
+  is excluded for its size; the selection is fixed and recorded before any costly step. Larger change in the oracles
+  stage (my estimate: 3–4 days against 1–2).
+- **C. No selection before the generation.** Dropped: 5–6 times the work and the storage for data that will not be
+  read by a fine-tuning, and the two classes still need a rule.
+
+## The process, step by step
+
+For one project. Steps 1 and 6–7 exist today; steps 2–5 are new.
+
+```
+1 normalise  →  2 census  →  3 group  →  4 rank  →  5 split the ranks 1–10 only  →  6 oracle datapoints  →  7 tokens
+```
+
+### 1. Normalise (unchanged)
+
+Each test class with a source class is normalised: the helpers a test calls are inlined in it, `try/catch` become
+`assertThrows`, and so on. The normalised classes are saved in `test-normalize/<id>/normalized/…` as today. After
+this step every assertion of a test is in the test itself, which is why the selection cannot be made earlier.
+
+### 2. The census: one row per assertion
+
+For every normalised class, in the sorted order of their paths, and for every test case of the class in source order,
+the module asks the splitter for the **split points** of the test: the assertions, in source order, numbered from 0.
+This is the same function the split uses (`TestCaseSplitter.collectSplitPoints`), so the census cannot disagree with
+the split: the row with index N is the oracle that a full run names `<test>_split_N`. No copy of the test is made.
+
+The census lists exactly the assertions for which a full run would try to build a datapoint: the test cases the
+module skips today (`@Ignore`, `@Disabled`, a test discarded by the normaliser) are not listed, and are counted in
+the statistics as today.
+
+One row of the census:
+
+| Field | Content | Example |
+|---|---|---|
+| `class` | qualified name of the original test class | `org.apache.curator.utils.TestZKPaths` |
+| `file` | path of the original test class in the repository | `/curator-client/src/test/java/…/TestZKPaths.java` |
+| `test` | name of the test case | `testMakePath` |
+| `index` | number of the assertion in the test (the N of `_split_N`) | `0` |
+| `target` | the assertion, printed as the datapoint prints its target | `assertEquals(ZKPaths.makePath(null, "/"), "/");` |
+| `group` | step 3 | `assertEquals(<obj>.<call>, <string>)` |
+| `variant` | step 4 | `assertEquals(<name>.makePath(null, <string>), <string>)` |
+| `eligible` | may it be selected (step 4) | `true` |
+| `key` | the seeded key of the row (step 4) | `3f9a…` |
+| `rank` | position in its group (empty if not eligible) | `2` |
+| `selected` | `rank` ≤ the limit | `true` |
+
+### 3. The group of an assertion
+
+The group is read from the syntax tree of the assertion, not from its text, with three rules:
+
+1. the assertion method is kept (`assertEquals`, `assertTrue`, `fail`, …), without a qualifier (`Assert.`);
+2. each argument is replaced by its **kind**, the type of its node in the tree (table below);
+3. what is inside an argument (its own arguments, its names) is not looked at.
+
+| The argument is | Kind |
+|---|---|
+| a string literal or a text block | `<string>` |
+| a number literal (also with a sign) | `<number>` |
+| a character literal | `<char>` |
+| `true` or `false` | `<boolean>` |
+| `null` | `null` |
+| a name or a field (`x`, `this.x`, `Constants.MAX`) | `<name>` |
+| a method call without a receiver (`is(…)`, `helper(…)`) | `<call>` |
+| a method call on something (`a.size()`, `Arrays.asList(…)`); a chain keeps its length up to three calls, then `…` | `<obj>.<call>`, `<obj>.<call>.<call>`, … |
+| `new T(…)` | `<new>` |
+| a new array or an array initialiser | `<newArray>` |
+| a lambda | `<lambda>` |
+| a method reference (`A::b`) | `<methodRef>` |
+| a class literal (`A.class`) | `<classLiteral>` |
+| a comparison (`==`, `!=`, `<`, `>`, `<=`, `>=`) | `<comparison>` |
+| `instanceof` | `<instanceof>` |
+| `&&` or `||` | `<logical>` |
+| `+` with a string literal among its operands | `<concatenation>` |
+| any other arithmetic, bitwise or shift operator | `<arithmetic>` |
+| `!x` | `<not>` |
+| `c ? a : b` | `<conditional>` |
+| an array element (`a[i]`) | `<arrayElement>` |
+| anything else | `<other>` |
+
+A cast and a pair of parentheses are looked through: `(String) x` has the kind of `x`. A Java `assert c : m;`
+statement has the group `assert <kind of c>` (with `: <kind of m>` when it has a message).
+
+Examples: `assertTrue(startLatch.await(3, TimeUnit.SECONDS))` → `assertTrue(<obj>.<call>)`;
+`assertEquals(3, list.size())` → `assertEquals(<number>, <obj>.<call>)`;
+`assertThrows(IOException.class, () -> reader.read())` → `assertThrows(<classLiteral>, <lambda>)`.
+
+The rules have a version name (`kinds-v1`) written in the census and in the manifest, so that a later change of the
+rules is visible.
+
+Measured with a draft of these rules that reads the text (the real rules read the tree, so the exact numbers will
+differ a little): 1,444 groups over the 270,529 oracles of the first pass; a project has 20 groups at the median and
+258 at most; the 10 most common groups cover 52% of the oracles.
+
+### 4. The rank inside a group
+
+**Eligible rows.** In a fine-tuning project every row is eligible. In an experiment or validation project only the
+rows of its **new test methods** are (the tests added after the cutoff: class and test of `walk/targets.csv`, given
+to the module as a file); the other rows stay in the census, without a rank.
+
+**The key.** Each eligible row gets a key: the SHA-256 of the seed, the project id, the class, the test and the
+index. A hash is used, not a random number generator, so that the key of a row depends only on that row: not on the
+order in which the classes are read, not on the other rows, not on the machine.
+
+**The variant.** The assertion with its literals replaced by their kind and its names hidden, but with the names of
+the called methods and constructors kept: `assertEquals(3, list.size())` → `assertEquals(<number>, <name>.size())`.
+Two assertions of one group with different variants call different methods.
+
+**The order.** Inside one project and one group:
+
+1. sort the eligible rows by key (a random order fixed by the seed);
+2. give each row its *round*: how many rows before it, in that order, have the same variant;
+3. the final order is by round, then by key; the rank is the position, from 1.
+
+So the first of each variant come first, in random order; then the second of each variant; and so on. Example, a
+group with five assertions whose keys give the order b, d, a, e, c:
+
+| Row | Assertion | Variant | Round | Rank |
+|---|---|---|---|---|
+| b | `assertEquals(0, list.size())` | `…<name>.size()` | 0 | 1 |
+| d | `assertEquals(5, user.getAge())` | `…<name>.getAge()` | 0 | 2 |
+| e | `assertEquals(1, order.count())` | `…<name>.count()` | 0 | 3 |
+| a | `assertEquals(3, list.size())` | `…<name>.size()` | 1 | 4 |
+| c | `assertEquals(2, map.size())` | `…<name>.size()` | 2 | 5 |
+
+**Selected, fine-tuning project** = rank ≤ 10 (`max-rank`). A group with 10 assertions or fewer is selected whole.
+The ranks are nested: the ranks 1–3 are a subset of the ranks 1–5, which are a subset of the ranks 1–10, so a
+fine-tuning on fewer ranks needs no new generation.
+
+**Selected, experiment or validation project** = every eligible row, whatever its rank. Two earlier decisions of the
+author say so: every new test method is kept with its measures, "so that the experiments can be repeated with more
+or less restrictive filters" (2026-11-30), and the oracles of a project are capped "at evaluation time", nothing
+removed (2026-12-03/04). The rank is written all the same, so the evaluation can take the first K of each group
+among the rows that pass its filter, in the seeded order. Measured on the first pass: 51,021 oracles in the 17,798
+new tests of 101 experiment projects and 21,476 in the 9,310 new tests of 18 validation projects; the largest new
+test has 129 assertions, so nothing here comes near the two classes that could not be split.
+
+The census file is written here, before the split, so it exists even if a later step fails.
+
+### 5. Split only the selected assertions
+
+The splitter makes a copy of the test only for the selected indices; each copy keeps the name a full run gives it
+(`testMakePath_split_2` stays `_split_2` even if `_split_0` and `_split_1` are not selected). A class without a
+selected row is not split. druid's `FunctionTest` (fine-tuning; about 4,500 assertions in 14 groups, several of them
+with fewer than 10) gives at most 72 copies instead of about 4,500, fewer if other classes of the project share its
+groups. `SyncPointTest` of
+firebase-admin-java (about 7,200 assertions in 6 groups) is in an experiment project and is not a new test: it is
+listed in the census and not split at all.
+
+### 6–7. Oracle datapoints and tokens (unchanged)
+
+The split classes are processed as today, so the oracles dataset and the tokens dataset hold the selected oracles
+only. One field changes its content: `testClass.testCases` lists the split test cases of the class, so it now lists
+the selected ones. No prompt reads it (it contains the targets: `docs/contextual-information.md`), and in the 15,906
+token steps of apache/curator no candidate and no context names a split test case.
+
+A selected oracle can still produce no datapoint (an error of the symbol resolution: under 1% of the targets in the
+first pass). Each such row is reported by name with its reason in the statistics of the project. A fine-tuning on
+"the ranks 1–3" therefore means the first 3 ranks of each group **that have a datapoint**; the reserve covers the
+gaps.
+
+## Where everything is saved
+
+Per project `<id>`, under the output folder of the run, compressed by the runner like the other outputs:
+
+| What | Where | Why |
+|---|---|---|
+| the normalised test classes | `test-normalize/<id>/normalized/…` (as today) | the source every census row can be checked against |
+| the census with the ranks | `oracles-census/<id>/census-<id>.jsonl` (one JSON object per line) | what exists, what was selected, what was left out, per group |
+| counts of the stage | `statistics-oracles-dataset-training/<id>/statistics-<id>.json`: assertions listed, eligible, groups, selected, selected without a datapoint (each named, with its reason) | the report of the anti-goals |
+| the selected oracles | `raw-oracles-dataset-training/<id>/…` (as today) | input of the tokens stage |
+
+Per run, in the manifest the runner already writes: the commit of the code, the sha256 of the jar, the sha256 of the
+configuration file (which holds the seed, `max-rank` and the name of the rules), the sha256 of the split CSV (the
+commit of every project) and of the targets file of the experiment and validation projects.
+
+Replicability then has two sides:
+
+- **the same again**: the commit of a project, the jar and the configuration give the same census, the same ranks
+  and the same datapoints, byte for byte (checked by the verification below);
+- **what was done**: the census files of all the projects are published with the dataset (my estimate from the first
+  pass: about 400 MB as text, a few tens of MB compressed). They say, for every assertion of every project, its group
+  and whether it is in the dataset, so the distribution of the groups before and after the selection can be
+  recomputed by anyone.
+
+## Configuration
+
+New keys of `oracles-dataset_config.json` (absent = no selection, the behaviour of today):
+
+```json
+"selection": { "seed": 20261211, "max-rank": 10, "rules": "kinds-v1" }
+```
+
+The new test methods of an experiment or validation project are passed as a file (class, test), written from
+`walk/targets.csv` by a small script. A project with such a file selects every eligible row; a project without one
+selects the ranks up to `max-rank`. One configuration file serves the whole run.
+
+The walk numbers the assertions of the **original** test body (no helper inlined, nothing inside a lambda), the
+census those of the normalised test, so the two numbers of an oracle can differ: in the first pass 261 new tests of
+the experiment projects have more oracles than the walk counted (1,222 more, the assertions of inlined helpers) and
+79 have fewer. The module therefore takes the test, not the oracle number. Matching each generated oracle to its row
+of `targets.csv` (for `duplicate` and `seen`), and deciding whether the assertions of inlined helpers are evaluated,
+belong to the design of the experiments; `target-coverage.py` assumed "oracle number = index + 1" and is to be
+corrected there.
+
+## Verification
+
+1. **Unit tests**: the groups and the variants (one case per row of the table, and the three statement forms); the
+   rank (same seed, same ranks; the order of the input rows does not change them; the rounds; a group smaller than
+   the limit); the selective split (names keep their index, nothing else is produced); the census equals the split
+   points of a full split.
+2. **Nothing changes with the selection off**: the corpus gives the bytes of HEAD for both datasets.
+3. **The census is complete**: on the corpus, the rows of the census are exactly the split test cases of the first
+   pass (class, test, index), and the `target` of a row is the `target` of its datapoint.
+4. **A selected oracle is the oracle of a full run**: on the corpus, with the selection on, every selected oracle
+   that has a datapoint in the first pass has the same oracle datapoint and the same tokens datapoint, compared
+   datapoint by datapoint (`tmp/gen/ab/compare-datapoints.py`); the class records are compared without `testCases`.
+   The comparison runs under the constant identity hash, as every comparison of two jars since 2026-12-10.
+5. **The same again**: two runs give the same census and the same datasets; the default and the constant identity
+   hash give the same census (the census uses no symbol resolution).
+6. **The two classes**: druid ends, with the selection of a fine-tuning project. firebase-admin-java ends as an
+   experiment project (`SyncPointTest` not split), and once more as a check with every row eligible and `max-rank`
+   10, so that the selective split is also exercised on `SyncPointTest`. Their counts go in the numbers document.
+7. **Experiment and validation projects**: on those of the corpus, every datapoint of the first pass that belongs
+   to a new test is generated and is the same, and no datapoint of another test is.
+
+## Left to the builder
+
+The classes and methods that hold the census, the groups and the ranks; how the splitter exposes its split points to
+both uses; the writer of the census file and the exact shape of the report of the selected rows without a datapoint;
+how the targets file reaches the module (the optional seventh argument of `oracles` is already the repository track of
+the inference mode and must keep working); the names of the scripts. If two test cases of a class have the same name,
+keep what a full run does today and say so in the plan.
+
+## The parts of the second run
+
+| Part | Content | State |
+|---|---|---|
+| 1 | selection before the split | this document |
+| 2 | output format: one context file per project, one file per test class with identifiers | structure agreed 2026-12-11 (apache/curator 2,698 MB → 80 MB, smallrye-config 8,079 MB → 235 MB); own design next |
+| 3 | JavaParser: corrected `FunctionalInterfaceLogic.getFunctionalMethod`, report upstream, the stargate cases traced, a two-hash check | steps proposed 2026-12-11 |
+| 4 | runner: no time limits (also the 600 s one of the module), the new outputs, the constant hash, power and network checks | to plan |
+| 5 | the run of the 1,558 repositories, its checks and the numbers document | after 1–4 |
+
+## Decisions and who made them
+
+- The author (2026-12-11): the groups (assertion method and kinds of arguments), a random choice with a seed, at
+  least one per group; generate the ranks 1–10; fine-tune on the ranks 1–3 and 1–5, never on rank 1 alone; the ranks
+  6–10 are a reserve; approach B.
+- My calls, for the author to check: a chain of calls keeps its length up to three; `<instanceof>` is its own kind;
+  the variant and the rounds ("different called methods first"); the key is a hash of the row, not a generator; the
+  value of the seed (20261211); the census is JSON lines; the selection is switched on in the configuration file and
+  off by default; no mode that reads a published census; eligibility by test, not by oracle number.
+- From the author's earlier decisions (2026-11-30, 2026-12-03/04), as I read them, for the author to check: no limit
+  for the experiment and validation projects at generation time; every oracle of their new tests is generated and
+  the choice is made at evaluation time. (On 2026-12-11 I had first proposed the ranks 1–10 among their targets; the
+  review of this document showed that it would contradict those decisions.)
