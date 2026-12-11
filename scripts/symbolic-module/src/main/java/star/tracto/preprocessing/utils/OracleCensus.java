@@ -46,8 +46,12 @@ final class OracleCensus {
      * @param testCasesNotListed  the number of test cases that gave no row because of an error (for example the
      *                            splitter refuses them)
      * @param newTestsNotListed   the lines of the "new tests" that gave no row, sorted
+     * @param classesNotListed    the original files of the classes the census could not read (all their assertions are
+     *                            missing), written like the {@code file} of a row; sorted, without duplicates. A class
+     *                            read normally that has no assertion is not in the list
      */
-    record Census(List<CensusRow> rows, int testCasesNotListed, Set<String> newTestsNotListed) {
+    record Census(List<CensusRow> rows, int testCasesNotListed, Set<String> newTestsNotListed,
+                  List<String> classesNotListed) {
     }
 
     /**
@@ -66,10 +70,12 @@ final class OracleCensus {
         pairs.sort(Comparator.comparing(pair -> pair.getValue1().toString()));
         List<CensusRow> rows = new ArrayList<>();
         int notListed = 0;
+        Set<String> classesNotListed = new TreeSet<>();
         for (Pair<Path, Path> pair : pairs) {
             Path original = pair.getValue1();
-            String file = "/" + repoRootPath.relativize(original).toString().replace('\\', '/');
+            String file = original.toString();
             try {
+                file = "/" + repoRootPath.relativize(original).toString().replace('\\', '/');
                 CompilationUnit cu = JavaParserUtils.getCompilationUnit(pair.getValue0());
                 TypeDeclaration<?> type = cu.getPrimaryType()
                         .orElseThrow(() -> new IllegalStateException("Primary type not found in " + pair.getValue0()));
@@ -90,6 +96,7 @@ final class OracleCensus {
                     }
                 }
             } catch (IOException | RuntimeException e) {
+                classesNotListed.add(file);
                 logger.error("Class {} not listed in the census: {}", pair.getValue0(), e.toString());
             }
         }
@@ -100,7 +107,7 @@ final class OracleCensus {
         for (CensusRow row : rows) {
             notListedNewTests.remove(row.clazz() + "#" + row.test());
         }
-        return new Census(List.copyOf(rows), notListed, notListedNewTests);
+        return new Census(List.copyOf(rows), notListed, notListedNewTests, List.copyOf(classesNotListed));
     }
 
     /** The rows of one test case: one per split point. The split points belong to a copy, which is changed here. */

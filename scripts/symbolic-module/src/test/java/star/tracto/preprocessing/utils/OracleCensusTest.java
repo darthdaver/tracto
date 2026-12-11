@@ -82,6 +82,7 @@ class OracleCensusTest {
         List<CensusRow> rows = census.rows();
         assertEquals(3, rows.size());
         assertEquals(0, census.testCasesNotListed());
+        assertEquals(List.of(), census.classesNotListed());
         assertEquals(List.of("testAdd", "testAdd", "testLoop"), rows.stream().map(CensusRow::test).toList());
         assertEquals(List.of(0, 1, 0), rows.stream().map(CensusRow::index).toList());
         CensusRow first = rows.get(0);
@@ -171,6 +172,26 @@ class OracleCensusTest {
 
         assertEquals(1, census.testCasesNotListed());
         assertEquals(List.of("fine"), census.rows().stream().map(CensusRow::test).toList());
+    }
+
+    @Test
+    void aClassTheCensusCannotReadIsNamedAndTheOthersAreListed() throws IOException {
+        Pair<Path, Path> good = normalized("""
+                @Test
+                public void fine() {
+                    assertEquals(1, 1);
+                }
+                """);
+        Path brokenOriginal = repo.writeTestClass("pkg/BrokenTest.java", HEADER + "public class BrokenTest {}\n");
+        Path brokenNormalized = repo.writeTestClass("pkg/BrokenTestSTARNormalizedTest.java", "this is { not java");
+        repo.refreshParser();
+
+        OracleCensus.Census census = OracleCensus.list(FixtureRepo.CONFIG, repo.root,
+                List.of(Pair.with(brokenNormalized, brokenOriginal), good), Optional.empty());
+
+        assertEquals(List.of("fine"), census.rows().stream().map(CensusRow::test).toList());
+        assertEquals(List.of("/src/test/java/pkg/BrokenTest.java"), census.classesNotListed());
+        assertEquals(0, census.testCasesNotListed());
     }
 
     @Test
