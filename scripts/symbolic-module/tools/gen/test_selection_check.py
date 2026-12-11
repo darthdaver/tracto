@@ -112,8 +112,7 @@ class SelectedAgreeTest(unittest.TestCase):
     def test_the_four_outcomes_and_the_unselected_rows_are_ignored(self):
         rows = [row('p.A', 't', 0), row('p.A', 't', 1), row('p.A', 't', 2), row('p.A', 't', 3),
                 row('p.A', 't', 4, selected=False), row('p.A', 't', 5)]
-        here = {self.key('p.A', 't', 0): 'm0', self.key('p.A', 't', 1): 'x1', self.key('p.A', 't', 2): 'm2',
-                self.key('p.A', 't', 4): 'm4'}
+        here = {self.key('p.A', 't', 0): 'm0', self.key('p.A', 't', 1): 'x1', self.key('p.A', 't', 2): 'm2'}
         reference = {self.key('p.A', 't', 0): 'm0', self.key('p.A', 't', 1): 'm1', self.key('p.A', 't', 3): 'm3',
                      self.key('p.A', 't', 4): 'm4'}
         same, different, absent_in_reference, absent_here = sc.selected_agree(rows, here, reference)
@@ -145,6 +144,31 @@ class SelectedAgreeTest(unittest.TestCase):
         # the first overload has no datapoint in the reference: the second one is still found, the first is different
         rows, (same, different, absent_in_reference, absent_here) = self.overloaded(['a', 'b'], ['b'])
         self.assertEqual((1, 1, 0), (len(same), len(different), len(absent_in_reference)))
+
+    def test_a_surplus_datapoint_of_an_unselected_sibling_differs(self):
+        rows, (same, different, absent_in_reference, absent_here) = self.overloaded(
+            ['good', 'bad'], ['good', 'other'], selected=(True, False))
+        self.assertEqual(([rows[0]], 1), (same, len(different)))
+        self.assertEqual('FAIL', sc.selected_verdict(1, len(same), len(different), len(absent_here)))
+
+    def test_a_surplus_datapoint_of_a_single_row_differs(self):
+        rows = [row('p.A', 't', 0)]
+        here = {self.key('p.A', 't', 0, 0): 'good', self.key('p.A', 't', 0, 1): 'bad'}
+        reference = {self.key('p.A', 't', 0, 0): 'good'}
+        same, different, absent_in_reference, absent_here = sc.selected_agree(rows, here, reference)
+        self.assertEqual((1, 1), (len(same), len(different)))
+        self.assertEqual('FAIL', sc.selected_verdict(1, len(same), len(different), len(absent_here)))
+
+    def test_a_datapoint_equal_to_one_of_two_reference_datapoints_with_one_selected_row_agrees(self):
+        rows, (same, different, absent_in_reference, absent_here) = self.overloaded(
+            ['b'], ['a', 'b'], selected=(True, False))
+        self.assertEqual(([rows[0]], [], [], []), (same, different, absent_in_reference, absent_here))
+        self.assertEqual('PASS', sc.selected_verdict(1, 1, 0, 0))
+
+    def test_a_datapoint_of_a_case_without_selected_row_differs(self):
+        rows, (same, different, absent_in_reference, absent_here) = self.overloaded(
+            ['a'], ['a'], selected=(False, False))
+        self.assertEqual((0, 1), (len(same), len(different)))
 
     def test_overloaded_with_no_datapoint_here(self):
         rows, (same, different, absent_in_reference, absent_here) = self.overloaded([], ['a', 'b'])

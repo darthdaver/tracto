@@ -138,8 +138,9 @@ def selected_agree(census_rows, hashes, reference_hashes):
     """(same, different, absent_in_reference, absent_here), lists of the selected census rows. `hashes` and
     `reference_hashes` map (file key, test prefix identifier, occurrence) to the md5 of the datapoint. A case (file,
     test, index) with one census row is compared one to one. A case with several census rows (tests with one name) is
-    compared as a multiset, whatever the order: each md5 of this generation that the reference does not have (as many
-    times) is `different`. A selected row with no datapoint on either side is in none of the lists."""
+    compared as a multiset, whatever the order. For every case, over all the datapoints of this generation: each md5 that
+    the reference does not have (as many times) is `different`, and so is each datapoint beyond the number of selected
+    rows of the case (a datapoint of a row that was not selected, or a duplicate); none is counted twice. A selected row with no datapoint on either side is in none of the lists."""
     here_groups, reference_groups = _groups(hashes), _groups(reference_hashes)
     same, different, absent_in_reference, absent_here = [], [], [], []
     cases = {}
@@ -147,23 +148,25 @@ def selected_agree(census_rows, hashes, reference_hashes):
         cases.setdefault((file_key(r['file']), r['test'], r['index']), []).append(r)
     for (file, test, index), rows in cases.items():
         selected = [r for r in sorted(rows, key=lambda x: x['testOrdinal']) if r['selected']]
-        if not selected:
-            continue
         stem = (file, f'{test}_split_{index}')
         here, reference = here_groups.get(stem, []), list(reference_groups.get(stem, []))
         if not here:
             if reference:
                 absent_here.extend(selected)
             continue
-        if not reference:
-            absent_in_reference.extend(selected[:len(here)])
-            continue
-        for n, md5 in enumerate(here[:len(selected)]):
-            if md5 in reference:
+        # every datapoint of this generation for the case: it must be in the reference (as many times) and have a
+        # selected row (the datapoints beyond the number of selected rows are surplus); each counts once
+        for n, md5 in enumerate(here):
+            row = selected[n] if n < len(selected) else (selected[-1] if selected else rows[0])
+            if not reference_groups.get(stem):
+                (absent_in_reference if n < len(selected) else different).append(row)
+            elif md5 in reference and n < len(selected):
                 reference.remove(md5)
-                same.append(selected[n])
+                same.append(row)
             else:
-                different.append(selected[n])
+                if md5 in reference:
+                    reference.remove(md5)
+                different.append(row)
         if len(here) < len(selected) and reference:
             absent_here.extend(selected[len(here):])
     return same, different, absent_in_reference, absent_here
