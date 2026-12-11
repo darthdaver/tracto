@@ -20,6 +20,7 @@ import star.tracto.utils.javaParser.JavaParserUtils;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -55,6 +56,30 @@ final class TestCaseSplitter {
     record SplitTestCase(MethodDeclaration testCase, MethodDeclaration prefix) {}
 
     /**
+     * A copy of a test case where the bodies of the compound statements are blocks, with its split points.
+     *
+     * @param source the copy of the test case
+     * @param splitPoints the split points, statements of the copy, in the order of the source code
+     */
+    private record PreparedTestCase(MethodDeclaration source, List<Statement> splitPoints) {}
+
+    /**
+     * Returns the split points of a normalized test case, in the order of the source code, without generating any
+     * split test case. The statement at position N is the split point of the split test case {@code <test>_split_N}.
+     * The test case is not changed: the statements returned belong to a copy of it. The checks are the ones of
+     * {@link #split(MethodDeclaration, OraclesDatasetConfig, Set)}, which throws when this method does.
+     *
+     * @param testCase the normalized test case
+     * @param config the configuration options for the dataset to generate
+     * @return the split points, as statements of a copy of the test case
+     * @throws IllegalStateException if the number of split points differs from the number of assertions, with the
+     * strict {@code num-assertions-match} strategy
+     */
+    static List<Statement> splitPoints(MethodDeclaration testCase, OraclesDatasetConfig config) {
+        return prepare(testCase, config).splitPoints();
+    }
+
+    /**
      * Splits a normalized test case. The split test cases are named after the test case, with the suffix
      * {@code _split_<index>}, in the order of their split points in the source code.
      *
@@ -65,6 +90,50 @@ final class TestCaseSplitter {
      * strict {@code num-assertions-match} strategy
      */
     static List<SplitTestCase> split(MethodDeclaration testCase, OraclesDatasetConfig config) {
+        return split(testCase, config, null);
+    }
+
+    /**
+     * Splits a normalized test case, generating only the split test cases of the selected split points. A split test
+     * case has the name it has in the full split: the index in its name is the position of its split point among all
+     * the split points of the test case.
+     *
+     * @param testCase the normalized test case
+     * @param config the configuration options for the dataset to generate
+     * @param selected the positions of the split points to generate; {@code null} generates all of them (and, with
+     * {@code keep-statements-after-last-assertion}, the split test case of the statements after the last one). With a
+     * selection, this extra split test case is never generated
+     * @return the split test cases with their split test prefixes, in the order of their split points
+     * @throws IllegalStateException if the number of split test cases differs from the number of assertions, with the
+     * strict {@code num-assertions-match} strategy (also for the split test cases that are not selected)
+     */
+    static List<SplitTestCase> split(MethodDeclaration testCase, OraclesDatasetConfig config, Set<Integer> selected) {
+        PreparedTestCase prepared = prepare(testCase, config);
+        MethodDeclaration source = prepared.source();
+        BlockStmt body = source.getBody().orElseThrow();
+        List<Statement> splitPoints = prepared.splitPoints();
+        List<Statement> statements = body.findAll(Statement.class);
+        List<SplitTestCase> splitTestCases = new ArrayList<>();
+        for (int position = 0; position < splitPoints.size(); position++) {
+            if (selected == null || selected.contains(position)) {
+                splitTestCases.add(splitAt(source, indexOf(statements, splitPoints.get(position)), position));
+            }
+        }
+        // The statements after the last split point form one more split test case, ending with the last statement
+        // (unless the last statement belongs to an assertion that produces no datapoint)
+        if (selected == null && config.keepStatementsAfterLastAssertion() && !splitTestCases.isEmpty()) {
+            BlockStmt lastSplitTestCaseBody = splitTestCases.get(splitTestCases.size() - 1).testCase().getBody().orElseThrow();
+            if (!lastSplitTestCaseBody.equals(body) && !isWithinAnAssertionWithoutDatapoint(statements.get(statements.size() - 1), config)) {
+                splitTestCases.add(splitAt(source, statements.size() - 1, splitTestCases.size()));
+            }
+        }
+        return splitTestCases;
+    }
+
+    /**
+     * Prepares a test case to be split: makes a copy, collects its split points and checks their number.
+     */
+    private static PreparedTestCase prepare(MethodDeclaration testCase, OraclesDatasetConfig config) {
         // Work on a copy, where the bodies of the compound statements are blocks: a split point can then always be
         // removed from its block, to generate the split test prefix. The bodies are wrapped while collecting the split
         // points. The setters used to wrap them append the new block after the other children of the statement (after
@@ -74,25 +143,11 @@ final class TestCaseSplitter {
         MethodDeclaration wrapped = testCase.clone();
         collectSplitPoints(wrapped.getBody().orElseThrow(), config);
         MethodDeclaration source = wrapped.clone();
-        BlockStmt body = source.getBody().orElseThrow();
-        List<Statement> splitPoints = collectSplitPoints(body, config);
+        List<Statement> splitPoints = collectSplitPoints(source.getBody().orElseThrow(), config);
         if (config.splitStrategy() == SplitStrategyType.ASSERTION) {
             checkNumberOfAssertions(source, splitPoints.size(), config);
         }
-        List<Statement> statements = body.findAll(Statement.class);
-        List<SplitTestCase> splitTestCases = new ArrayList<>();
-        for (Statement splitPoint : splitPoints) {
-            splitTestCases.add(splitAt(source, indexOf(statements, splitPoint), splitTestCases.size()));
-        }
-        // The statements after the last split point form one more split test case, ending with the last statement
-        // (unless the last statement belongs to an assertion that produces no datapoint)
-        if (config.keepStatementsAfterLastAssertion() && !splitTestCases.isEmpty()) {
-            BlockStmt lastSplitTestCaseBody = splitTestCases.get(splitTestCases.size() - 1).testCase().getBody().orElseThrow();
-            if (!lastSplitTestCaseBody.equals(body) && !isWithinAnAssertionWithoutDatapoint(statements.get(statements.size() - 1), config)) {
-                splitTestCases.add(splitAt(source, statements.size() - 1, splitTestCases.size()));
-            }
-        }
-        return splitTestCases;
+        return new PreparedTestCase(source, splitPoints);
     }
 
     /**

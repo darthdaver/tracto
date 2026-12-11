@@ -558,6 +558,32 @@ public class TestUtils {
             Path testFilePath,
             Path outputPath
     ) {
+        return splitTest(config, repoRootPath, testFilePath, outputPath, null);
+    }
+
+    /**
+     * Splits the test cases of a normalized test class like {@link #splitTest(OraclesDatasetConfig, Path, Path, Path)},
+     * generating only the split test cases of the selected split points. The split test cases keep the names of the
+     * full split.
+     *
+     * @param config the configuration options for the dataset to generate
+     * @param repoRootPath the path to the root of the repository
+     * @param testFilePath the path to the test class file
+     * @param outputPath the path to the split test class file
+     * @param selected the selected split points: the key is the ordinal of a test case (its position in the list of
+     * test cases of {@code distributeMethods}, counting also the ones kept unsplit), the value the positions of its
+     * split points to generate. A test case without an entry gets no split test case; an ignored test case is kept and
+     * the support method of an {@code @Override} test case is added in any case. {@code null} generates every split
+     * test case
+     * @return the paths to the split test class file and to the split test prefix class file
+     */
+    public static Pair<Path,Path> splitTest(
+            OraclesDatasetConfig config,
+            Path repoRootPath,
+            Path testFilePath,
+            Path outputPath,
+            Map<Integer, Set<Integer>> selected
+    ) {
         String testFileRelativePath = testFilePath.toString().replace(repoRootPath.getParent().toString(), "");
         // Regular output path for report analysis
         Path regularOutputPath = Paths.get(outputPath.toString(), "regular", testFileRelativePath.replace(NamingConvention.NORMALIZED_TEST_FILE.getConventionName(), NamingConvention.TEST_SPLIT_FILE.getConventionName()));
@@ -589,7 +615,8 @@ public class TestUtils {
                 constructor.setName(constructor.getNameAsString().replace(NamingConvention.NORMALIZED_TEST_CLASS.getConventionName(), NamingConvention.TEST_SPLIT_CLASS.getConventionName()));
             }
             // Iterate over the original test cases
-            for (MethodDeclaration originalTestCase : originalTestCases) {
+            for (int ordinal = 0; ordinal < originalTestCases.size(); ordinal++) {
+                MethodDeclaration originalTestCase = originalTestCases.get(ordinal);
                 List<AnnotationExpr> annotations = originalTestCase.getAnnotations();
 
                 // Check if the test case is annotated with @Ignore
@@ -628,9 +655,14 @@ public class TestUtils {
                     splitTestCasesPrefixes.add(overrideSupportTestCase);
                 }
 
+                // With a selection, a test case without an entry gets no split test case
+                if (selected != null && !selected.containsKey(ordinal)) {
+                    continue;
+                }
                 // Split the test case: one split test case (and split test prefix) for each split point
                 try {
-                    for (TestCaseSplitter.SplitTestCase splitTestCase : TestCaseSplitter.split(originalTestCase, config)) {
+                    Set<Integer> selectedPositions = selected == null ? null : selected.get(ordinal);
+                    for (TestCaseSplitter.SplitTestCase splitTestCase : TestCaseSplitter.split(originalTestCase, config, selectedPositions)) {
                         splitTestCases.add(splitTestCase.testCase());
                         splitTestCasesPrefixes.add(splitTestCase.prefix());
                     }
@@ -2911,7 +2943,7 @@ public class TestUtils {
      * @param testClassMethods the list of methods in the test class
      * @return a triplet containing the test cases, the setup and tear down methods, and the auxiliary methods
      */
-    private static Triplet<List<MethodDeclaration>,HashMap<String,MethodDeclaration>, HashMap<String,MethodDeclaration>> distributeMethods(List<MethodDeclaration> testClassMethods) {
+    static Triplet<List<MethodDeclaration>,HashMap<String,MethodDeclaration>, HashMap<String,MethodDeclaration>> distributeMethods(List<MethodDeclaration> testClassMethods) {
         // Create a map to store the setup and tear down methods (@Before, @BeforeEach, @After, @AfterEach, etc.)
         // The key is the signature of the method while the value is the method declaration
         HashMap<String, MethodDeclaration> setUpTearDownMethods = new HashMap<>();
