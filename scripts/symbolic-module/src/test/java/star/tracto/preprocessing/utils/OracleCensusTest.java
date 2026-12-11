@@ -359,6 +359,18 @@ class OracleCensusTest {
     }
 
     @Test
+    void theSeedOfTheSelectionIsRequired() {
+        ObjectMapper mapper = new ObjectMapper();
+        for (String json : List.of("{\"max-rank\":10,\"rules\":\"kinds-v1\"}",
+                "{\"seed\":null,\"max-rank\":10,\"rules\":\"kinds-v1\"}")) {
+            Exception e = assertThrows(Exception.class, () -> mapper.readValue(json, SelectionConfig.class), json);
+            assertTrue(e.getMessage().contains("Key \"seed\" of the selection is required"), e.getMessage());
+        }
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> new SelectionConfig(null, 10, "kinds-v1"));
+        assertTrue(e.getMessage().contains("\"seed\""), e.getMessage());
+    }
+
+    @Test
     void theNewTestsFileIsReadAndChecked() throws IOException {
         Path file = tempDir.resolve("new-tests.txt");
         Files.writeString(file, "pkg.A#t1\n\n  \npkg.B#t2\n");

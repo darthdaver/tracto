@@ -75,8 +75,10 @@ public class OraclesDataset {
      * @param newTestsPath The optional file of the new test cases ({@code <class>#<method>} per line). With a selection,
      *                     only the assertions of these test cases are eligible, and all of them are selected.
      * @throws IllegalArgumentException if the configuration has a selection and its {@code split} or {@code target} is
-     *                                  not {@code assertion}, or if a file of new tests is given and the configuration
-     *                                  has no selection (checked before anything is written)
+     *                                  not {@code assertion}, or it keeps the statements after the last assertion, or a
+     *                                  repository track is given (the inference mode); or if a file of new tests is
+     *                                  given and the configuration has no selection (checked before anything is
+     *                                  written)
      */
     public static void generate(Path repoRootPath, Optional<Path> repoTrackPath, Path configPath, Path outputPath, String projectIdentifier, String classpath, Optional<Path> newTestsPath) throws IOException {
         // Update classpath with the libraries paths
@@ -90,6 +92,12 @@ public class OraclesDataset {
                 && (oraclesDatasetConfig.splitStrategy() != SplitStrategyType.ASSERTION
                 || oraclesDatasetConfig.targetStrategy() != TargetStrategyType.ASSERTION)) {
             throw new IllegalArgumentException("A configuration with a \"selection\" requires \"split\": \"assertion\" and \"target\": \"assertion\" (the census lists assertions).");
+        }
+        if (oraclesDatasetConfig.selection() != null && oraclesDatasetConfig.keepStatementsAfterLastAssertion()) {
+            throw new IllegalArgumentException("A configuration with a \"selection\" requires \"keep-statements-after-last-assertion\": false (the census has no row for the split test case of the statements after the last assertion).");
+        }
+        if (oraclesDatasetConfig.selection() != null && repoTrackPath.isPresent()) {
+            throw new IllegalArgumentException("A configuration with a \"selection\" cannot be used with a repository track (" + repoTrackPath.get() + "): the inference mode does not select; give the new tests with --new-tests=<file>.");
         }
         if (newTestsPath.isPresent() && oraclesDatasetConfig.selection() == null) {
             throw new IllegalArgumentException("A file of new tests (" + newTestsPath.get() + ") needs a \"selection\" in the configuration of the oracles dataset: without it the file would be ignored and every oracle generated.");

@@ -243,6 +243,47 @@ class OraclesDatasetSelectionTest {
     }
 
     @Test
+    void aSelectionIsRefusedWithTheStatementsAfterTheLastAssertionBeforeAnythingIsWritten() throws IOException {
+        Path config = tempDir.resolve("config-keep.json");
+        Files.writeString(config, configJson("assertion", "assertion", true, 10)
+                .replace("\"keep-statements-after-last-assertion\":false", "\"keep-statements-after-last-assertion\":true"));
+        Path repo = tempDir.resolve("repo-keep");
+        Path output = tempDir.resolve("output-keep");
+        writeFixture(repo);
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () ->
+                OraclesDataset.generate(repo, Optional.empty(), config, output, PROJECT, noLibs().toString()));
+
+        assertTrue(e.getMessage().contains("\"keep-statements-after-last-assertion\""), e.getMessage());
+        assertFalse(Files.exists(output), "Nothing written");
+    }
+
+    @Test
+    void aSelectionIsRefusedInTheInferenceModeBeforeAnythingIsWritten() throws IOException {
+        Path track = Files.writeString(tempDir.resolve("track.json"), "{\"track\":{}}");
+        Path repo = tempDir.resolve("repo-track");
+        Path output = tempDir.resolve("output-track");
+        writeFixture(repo);
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () ->
+                OraclesDataset.generate(repo, Optional.of(track), COMMITTED_SELECTION_CONFIG, output, PROJECT, noLibs().toString()));
+
+        assertTrue(e.getMessage().contains("repository track"), e.getMessage());
+        assertFalse(Files.exists(output), "Nothing written");
+    }
+
+    @Test
+    void theTwoCommittedConfigurationsAreEqualApartFromTheSelection() throws IOException {
+        JsonNode plain = MAPPER.readTree(COMMITTED_CONFIG.toFile());
+        com.fasterxml.jackson.databind.node.ObjectNode selecting = (com.fasterxml.jackson.databind.node.ObjectNode) MAPPER.readTree(COMMITTED_SELECTION_CONFIG.toFile());
+
+        assertFalse(plain.has("selection"));
+        assertTrue(selecting.has("selection"));
+        selecting.remove("selection");
+        assertEquals(plain, selecting);
+    }
+
+    @Test
     void aNewTestsFileWithoutASelectionIsRefused() throws IOException {
         Path newTests = Files.writeString(tempDir.resolve("new-tests.txt"), "com.acme.CalcTest#testMany\n");
         Path repo = tempDir.resolve("repo-refused");

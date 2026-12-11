@@ -48,18 +48,8 @@ public class SymbolicModule {
                 String classpath = JavaUtils.initializeJavaClassPath();
                 if (datasetType.equals("oracles")) {
                     Path configPath = Path.of(args[6]);
-                    // After the configuration: the optional repository track and the optional --new-tests=<file>, in any
-                    // order; an argument that starts with --new-tests= is never the repository track
-                    Optional<Path> repoTrackPath = Optional.empty();
-                    Optional<Path> newTestsPath = Optional.empty();
-                    for (int i = 7; i < args.length; i++) {
-                        if (args[i].startsWith(NEW_TESTS_ARGUMENT)) {
-                            newTestsPath = Optional.of(Path.of(args[i].substring(NEW_TESTS_ARGUMENT.length())));
-                        } else if (repoTrackPath.isEmpty()) {
-                            repoTrackPath = Optional.of(Path.of(args[i]));
-                        }
-                    }
-                    OraclesDataset.generate(repoRootPath, repoTrackPath, configPath, outputPath, projectIdentifier, classpath, newTestsPath);
+                    OraclesArguments optional = oraclesArguments(args);
+                    OraclesDataset.generate(repoRootPath, optional.repoTrackPath(), configPath, outputPath, projectIdentifier, classpath, optional.newTestsPath());
                 } else if (datasetType.equals("tokens")) {
                     String mode = args.length > 6 ? args[6] : "training";
                     TokensDataset.generate(repoRootPath, outputPath, mode, projectIdentifier, classpath);
@@ -68,6 +58,41 @@ public class SymbolicModule {
         } catch (IOException e) {
             e.printStackTrace();
         }
+    }
+
+    /**
+     * The optional arguments of the {@code oracles} command.
+     *
+     * @param repoTrackPath the repository track (the inference mode)
+     * @param newTestsPath  the file of the new test cases ({@code --new-tests=<file>})
+     */
+    record OraclesArguments(Optional<Path> repoTrackPath, Optional<Path> newTestsPath) {
+    }
+
+    /**
+     * Reads the optional arguments of the {@code oracles} command, after the configuration (from the eighth argument
+     * on): the repository track and {@code --new-tests=<file>}, in any order. An argument that starts with
+     * {@code --new-tests=} is never the repository track; a second repository track is ignored, as before.
+     *
+     * @param args the arguments of the command
+     * @return the optional arguments
+     * @throws IllegalArgumentException if {@code --new-tests=} is given twice
+     */
+    static OraclesArguments oraclesArguments(String[] args) {
+        Optional<Path> repoTrackPath = Optional.empty();
+        Optional<Path> newTestsPath = Optional.empty();
+        for (int i = 7; i < args.length; i++) {
+            if (args[i].startsWith(NEW_TESTS_ARGUMENT)) {
+                if (newTestsPath.isPresent()) {
+                    throw new IllegalArgumentException("The argument " + NEW_TESTS_ARGUMENT + "<file> is given twice ("
+                            + newTestsPath.get() + " and " + args[i].substring(NEW_TESTS_ARGUMENT.length()) + "): give one file of new tests.");
+                }
+                newTestsPath = Optional.of(Path.of(args[i].substring(NEW_TESTS_ARGUMENT.length())));
+            } else if (repoTrackPath.isEmpty()) {
+                repoTrackPath = Optional.of(Path.of(args[i]));
+            }
+        }
+        return new OraclesArguments(repoTrackPath, newTestsPath);
     }
 
     public static List<Path> findLibrariesPaths(Path repoRootPath) {
