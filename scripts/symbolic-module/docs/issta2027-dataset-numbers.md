@@ -497,6 +497,48 @@ new jar can move a few of them **(to decide with the author: generate with the c
 takes it with `--jvm-option`)**. The statistics files are not
 byte-reproducible in any case (an identity hash in a message, the folder of the clone in `test-stats-<id>.json`).
 
+### Selection before the split: the checks (2026-12-11)
+
+The second run selects the oracles before it splits the tests (design:
+`docs/superpowers/specs/2026-12-11-selection-before-split-design.md`). The checks below were run on the code of commit
+`35470776` (jar `tmp/gen/ab/sel1.jar`, sha256 `4eaa8745…94f2dd9`), with the constant identity hash, on 33 finished
+projects of the first pass: the corpus of 29 and four more that hold shapes the 29 do not (opengeospatial/geoapi and
+datasharingframework/dsf: a test case the split leaves whole; fusesource/jansi and weld/weld-testing: two test cases
+with one name). 15 are experiment projects, 4 validation, 14 fine-tuning. Tools: `tools/gen/selection_ab.sh`,
+`tools/gen/selection_check.py`; drivers `tmp/gen/ab/sel-off.sh`, `sel-on.sh`, `sel-again.sh`. **Three results are
+open (marked below); the selection is not used for a run before they are settled.**
+
+| Check of the design | Result |
+|---|---|
+| 1. Tests | 655 tests green (536 before the selection) |
+| 2. Nothing changes without the selection | 33 of 33 projects: every dataset file byte-identical to the one of the code before (66 of 66 files), no census written |
+| 3. The census is complete | 8,874 rows; the rows of split test cases are exactly the split test cases of the first pass (0 missing, 0 extra); 27 rows are test cases the split leaves whole (geoapi 1, dsf 26). Targets: 8,873 of 8,874 equal to the datapoint's. **Open (a):** 1 differs (vavr, `RedBlackTreeTest`): the assertion names its own test class, which the module renames; the census prints `…STARNormalizedTest`, the datapoint `…STARSplitTest` |
+| Ranks | recomputed by the checking tool from the census alone: 4,845 eligible rows, 0 with another key, rank or selection |
+| 4. A selected oracle is the oracle of a full run | 2,838 selected. Oracle datapoints: 2,838 of 2,838 equal; class records 342 of 342 equal. Tokens datapoints: 2,813 equal, 18 selected oracles have no tokens datapoint in either run, **7 differ — open (b)** |
+| 5. The same again | a second run: 33 of 33 identical (census, oracles, tokens). The default identity hash: 33 of 33 identical census, and identical datasets too |
+| 6. The two classes | firebase-admin-java ends: with its new tests 13,081 rows, 174 selected, `SyncPointTest` (7,630 rows in 7 groups) not split, 23 s and 39 s; with every row eligible 638 selected, `SyncPointTest` 48 copies in 16,716 lines (about 3 million in a full split), 41 s and 126 s. apache/druid: 51,479 rows in 458 groups, 2,922 selected; `FunctionTest` 4,495 rows, 24 selected, split class 3,794 lines. **Open (c):** its oracles stage then ends with a `StackOverflowError` of JavaParser in another class, after 2,556 datapoints |
+| 7. Experiment and validation projects | 19 projects: the 867 oracle datapoints of new tests of the first pass are all generated (857 with a tokens datapoint) and none of another test. Three experiment projects have no row of a new test (chesslib, damap-backend, weld-testing: their new tests are in classes without a source class): nothing is generated for them, as in the first pass |
+
+Time on the 29 projects of the corpus: oracles stage 334 s with the selection (500 s without), tokens stage 676 s
+(1,345 s).
+
+**Open (b), the 7 tokens datapoints.** In 6 (spring-addons 1, vavr 4, endive 1) the candidate class names of one
+token step are the same and come in another order; in 1 (jctools) the full run also offers
+`MpscCompoundQueueTestSTARSplitTest` and `…STARSplitTestPrefix`, classes the module itself generated for a test
+class that the selection does not split. Cause, in the tokens stage and older than the selection: the class names
+offered at a step come from a hash map of the types of the package, generated classes included, so their order and
+content depend on which generated classes exist. The datasets stay reproducible (check 5); what does not hold for
+these datapoints is "the same token steps as a full run".
+
+**Open (c), druid.** The recursion is in `ResolvedReferenceType.compareConsideringTypeParameters` of JavaParser, the
+same kind as membrane/api-gateway and vespa in the first pass. An `Error` is not caught per test class, so the stage
+stops, writes no statistics, and the tokens stage then processes the part that was written.
+
+Known limits, not fixed: if two test cases of one class that the split leaves whole have the same name and the same
+last assertion, and the selected one fails, the other can be kept in its place without a record (none seen); a new
+test is given as class and method, so the tests of two files with the same class name are both eligible (none in
+the 126 experiment and validation projects of the first pass).
+
 ### Third-party content in the datasets
 
 The contextual information of a datapoint includes code and documentation that is not of the repository: the javadoc
