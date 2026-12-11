@@ -167,8 +167,8 @@ Examples: `assertTrue(startLatch.await(3, TimeUnit.SECONDS))` → `assertTrue(<o
 `assertEquals(3, list.size())` → `assertEquals(<number>, <obj>.<call>)`;
 `assertThrows(IOException.class, () -> reader.read())` → `assertThrows(<classLiteral>, <lambda>)`.
 
-The rules have a version name (`kinds-v1`) written in the census and in the manifest, so that a later change of the
-rules is visible.
+The rules have a version name (`kinds-v1`) written in the configuration, in the statistics of each project and in
+the manifest, so that a later change of the rules is visible.
 
 Measured with a draft of these rules that reads the text (the real rules read the tree, so the exact numbers will
 differ a little): 1,444 groups over the 270,529 oracles of the first pass; a project has 20 groups at the median and
@@ -180,8 +180,8 @@ differ a little): 1,444 groups over the 270,529 oracles of the first pass; a pro
 rows of its **new test methods** are (the tests added after the cutoff: class and test of `walk/targets.csv`, given
 to the module as a file); the other rows stay in the census, without a rank.
 
-**The key.** Each eligible row gets a key: the SHA-256 of the seed, the project id, the class, the test and the
-index. A hash is used, not a random number generator, so that the key of a row depends only on that row: not on the
+**The key.** Each eligible row gets a key: the SHA-256 of the seed, the project id, the class, the test (its name
+and its position in the class, which tells two tests with one name apart) and the index. A hash is used, not a random number generator, so that the key of a row depends only on that row: not on the
 order in which the classes are read, not on the other rows, not on the machine.
 
 **The variant.** The assertion with its literals replaced by their kind and its names hidden, but with the names of
