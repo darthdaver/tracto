@@ -18,8 +18,12 @@ class OracleRankingTest {
     private static final String PROJECT = "1029084";
 
     private static CensusRow row(String clazz, String test, int index, String group, String variant, boolean eligible) {
-        return new CensusRow(clazz, clazz.replace('.', '/') + ".java", test, 0, index, "assertTrue(x)", group, variant,
-                eligible, null, null, false);
+        return row("/" + clazz.replace('.', '/') + ".java", clazz, test, index, group, variant, eligible);
+    }
+
+    private static CensusRow row(String file, String clazz, String test, int index, String group, String variant,
+                                 boolean eligible) {
+        return new CensusRow(clazz, file, test, 0, index, "assertTrue(x)", group, variant, eligible, null, null, false);
     }
 
     private static CensusRow row(int index, String group, String variant) {
@@ -27,13 +31,43 @@ class OracleRankingTest {
     }
 
     private static String id(CensusRow r) {
-        return r.clazz() + "/" + r.testOrdinal() + "/" + r.index();
+        return r.file() + "/" + r.clazz() + "/" + r.testOrdinal() + "/" + r.index();
+    }
+
+    /**
+     * The vector is the output of {@code shasum -a 256} on the UTF-8 text
+     * {@code 20261211\n1029084\n/curator-client/src/test/java/org/apache/curator/utils/TestZKPaths.java\n
+     * org.apache.curator.utils.TestZKPaths\n0\ntestMakePath\n0} (no final line feed).
+     */
+    @Test
+    void theKeyIsTheSha256OfTheRowAndTheSeed() {
+        assertEquals("233997be2ca9d30d12afc9bb0bef76a576031e0e0416b76a2150aadf528c46e4",
+                OracleRanking.key(20261211L, "1029084", "/curator-client/src/test/java/org/apache/curator/utils/TestZKPaths.java",
+                        "org.apache.curator.utils.TestZKPaths", 0, "testMakePath", 0));
     }
 
     @Test
-    void theKeyIsTheSha256OfTheRowAndTheSeed() {
-        assertEquals("c7b8fe2b53bb95b4aaf3c42729626eb3e5a03541ce34716c4cac15b0af6fb15a",
-                OracleRanking.key(20261211L, "1029084", "org.apache.curator.utils.TestZKPaths", 0, "testMakePath", 0));
+    void twoRowsThatDifferOnlyByTheirFileHaveTwoKeysAndRanksThatDoNotDependOnTheOrder() {
+        assertNotEquals(OracleRanking.key(SEED, PROJECT, "/m1/a/T.java", "a.T", 0, "t", 0),
+                OracleRanking.key(SEED, PROJECT, "/m2/a/T.java", "a.T", 0, "t", 0));
+        // A class name in two files: the same test, the same index, the same group and variant in both
+        List<CensusRow> rows = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            rows.add(row("/m1/a/T.java", "a.T", "t", i, "g", "V", true));
+            rows.add(row("/m2/a/T.java", "a.T", "t", i, "g", "V", true));
+        }
+        Map<String, Integer> expected = new HashMap<>();
+        for (CensusRow r : OracleRanking.rank(rows, SEED, PROJECT, 5)) expected.put(id(r), r.rank());
+        assertEquals(12, expected.size());
+        assertEquals(range(12), expected.values().stream().sorted().toList());
+        for (long shuffle = 0; shuffle < 5; shuffle++) {
+            List<CensusRow> shuffled = new ArrayList<>(rows);
+            Collections.shuffle(shuffled, new java.util.Random(shuffle));
+            for (CensusRow r : OracleRanking.rank(shuffled, SEED, PROJECT, 5)) {
+                assertEquals(expected.get(id(r)), r.rank(), id(r));
+                assertEquals(r.rank() <= 5, r.selected(), id(r));
+            }
+        }
     }
 
     @Test
@@ -120,7 +154,8 @@ class OracleRankingTest {
 
     @Test
     void anotherSeedGivesAnotherKey() {
-        assertNotEquals(OracleRanking.key(1L, PROJECT, "a.T", 0, "t", 0), OracleRanking.key(2L, PROJECT, "a.T", 0, "t", 0));
+        assertNotEquals(OracleRanking.key(1L, PROJECT, "/a/T.java", "a.T", 0, "t", 0),
+                OracleRanking.key(2L, PROJECT, "/a/T.java", "a.T", 0, "t", 0));
     }
 
     @Test

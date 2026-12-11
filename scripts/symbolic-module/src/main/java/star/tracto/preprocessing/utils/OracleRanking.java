@@ -23,11 +23,12 @@ final class OracleRanking {
     }
 
     /**
-     * The key of a row: the lowercase hexadecimal SHA-256 of the UTF-8 bytes of the seed, the project id, the class,
-     * the position of the test, the name of the test and the index, each followed by a line feed except the last.
+     * The key of a row: the lowercase hexadecimal SHA-256 of the UTF-8 bytes of the seed, the project id, the file and
+     * the class of the row, the position of the test, the name of the test and the index, each followed by a line feed
+     * except the last. The file tells apart the rows of a class name that exists in two files of a project.
      */
-    static String key(long seed, String projectId, String clazz, int testOrdinal, String test, int index) {
-        String text = seed + "\n" + projectId + "\n" + clazz + "\n" + testOrdinal + "\n" + test + "\n" + index;
+    static String key(long seed, String projectId, String file, String clazz, int testOrdinal, String test, int index) {
+        String text = seed + "\n" + projectId + "\n" + file + "\n" + clazz + "\n" + testOrdinal + "\n" + test + "\n" + index;
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
             StringBuilder hex = new StringBuilder(hash.length * 2);
@@ -52,15 +53,17 @@ final class OracleRanking {
         for (int i = 0; i < rows.size(); i++) {
             CensusRow row = rows.get(i);
             if (row.eligible()) {
-                keys[i] = key(seed, projectId, row.clazz(), row.testOrdinal(), row.test(), row.index());
+                keys[i] = key(seed, projectId, row.file(), row.clazz(), row.testOrdinal(), row.test(), row.index());
                 positionsByGroup.computeIfAbsent(row.group(), g -> new ArrayList<>()).add(i);
             }
         }
         Integer[] ranks = new Integer[rows.size()];
         for (List<Integer> positions : positionsByGroup.values()) {
-            // A key is the hash of the identity of the row: ties are not expected, the identity breaks them anyway.
+            // A key is the hash of the identity of the row (file, test ordinal, index; the class and the test name
+            // follow from them): two rows have one key only by a collision of SHA-256. The identity breaks such a tie,
+            // so the order never depends on the order of the input rows.
             positions.sort(Comparator.<Integer, String>comparing(p -> keys[p])
-                    .thenComparing(p -> rows.get(p).clazz())
+                    .thenComparing(p -> rows.get(p).file())
                     .thenComparingInt(p -> rows.get(p).testOrdinal())
                     .thenComparingInt(p -> rows.get(p).index()));
             Map<String, Integer> seen = new HashMap<>();

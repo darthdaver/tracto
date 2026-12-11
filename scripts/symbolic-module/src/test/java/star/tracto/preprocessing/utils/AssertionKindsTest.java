@@ -59,7 +59,12 @@ class AssertionKindsTest {
             "assertEquals(ZKPaths.makePath(null, \"/\"), \"/\");|assertEquals(<name>.makePath(null, <string>), <string>)",
             "assertEquals(new Foo(a, 1).bar(), x.y);|assertEquals(new Foo(<name>, <number>).bar(), <name>)",
             "assertThrows(IOException.class, () -> reader.read());|assertThrows(<classLiteral>, () -> <name>.read())",
-            "assert a.b() > 0;|assert <name>.b() > <number>"
+            "assert a.b() > 0;|assert <name>.b() > <number>",
+            "Assert.assertEquals(-1, x);|assertEquals(<number>, <name>)",
+            "org.junit.Assert.assertEquals(+1.5, -x);|assertEquals(<number>, -<name>)",
+            "assertTrue(list.stream().allMatch(v -> v.isOk()));|assertTrue(<name>.stream().allMatch(<name> -> <name>.isOk()))",
+            "assertTrue(m.any((String s, int i) -> { int n = s.length(); return n > i; }));|assertTrue(<name>.any((String <name>, int <name>) -> { int <name> = <name>.length(); return <name> > <name>; }))",
+            "assertEquals((Foo) new Foo(-2L), x);|assertEquals((Foo) new Foo(<number>), <name>)"
     })
     void theVariantOfAnAssertion(String statement, String expected) {
         assertEquals(expected, AssertionKinds.variant(StaticJavaParser.parseStatement(statement)));

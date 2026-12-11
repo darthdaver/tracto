@@ -2,6 +2,8 @@ package star.tracto.preprocessing.utils;
 
 import star.tracto.data.records.SelectionConfig;
 import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.body.Parameter;
+import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.comments.Comment;
 import com.github.javaparser.ast.expr.ArrayAccessExpr;
 import com.github.javaparser.ast.expr.ArrayCreationExpr;
@@ -28,6 +30,7 @@ import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.expr.StringLiteralExpr;
 import com.github.javaparser.ast.expr.TextBlockLiteralExpr;
 import com.github.javaparser.ast.expr.ThisExpr;
+import com.github.javaparser.ast.expr.TypePatternExpr;
 import com.github.javaparser.ast.expr.UnaryExpr;
 import com.github.javaparser.ast.stmt.AssertStmt;
 import com.github.javaparser.ast.stmt.Statement;
@@ -45,8 +48,11 @@ import java.util.Optional;
  * {@code assert <kind of c> : <kind of m>}. A cast and a pair of parentheses are looked through. What is inside an
  * argument is not looked at, except for the length of a chain of method calls (up to three calls, then an ellipsis).
  *
- * <p>The variant is the assertion printed on one line with every literal (class literals too) replaced by its kind and
- * every name replaced by {@code <name>}; method names, constructor types and operators stay.
+ * <p>The variant is the assertion printed on one line without the qualifier of the assertion call
+ * ({@code Assert.assertEquals(…)} prints as {@code assertEquals(…)}, as in the group), with every literal (class literals
+ * too, a signed number literal as one number) replaced by its kind and every name replaced by {@code <name>}: the
+ * names used, and the names of the lambda parameters and of the variables declared inside a lambda. Method names,
+ * type names (of constructors and casts) and operators stay.
  */
 public final class AssertionKinds {
 
@@ -54,6 +60,9 @@ public final class AssertionKinds {
     static final String RULES = SelectionConfig.RULES;
 
     private static final int MAX_CHAIN = 3;
+
+    /** The placeholder of a name in the variant. */
+    private static final String NAME = "<name>";
 
     private AssertionKinds() {
         throw new UnsupportedOperationException("This class cannot be instantiated.");
@@ -89,9 +98,22 @@ public final class AssertionKinds {
         Statement copy = assertion.clone();
         copy.getAllContainedComments().forEach(Comment::remove);
         copy.removeComment();
+        if (copy.isExpressionStmt() && copy.asExpressionStmt().getExpression().isMethodCallExpr()) {
+            copy.asExpressionStmt().getExpression().asMethodCallExpr().removeScope();
+        }
+        hideLambdaDeclarations(copy);
         abstractChildren(copy);
         String text = copy.toString().replaceAll("\\s+", " ").trim();
         return text.endsWith(";") ? text.substring(0, text.length() - 1) : text;
+    }
+
+    /** Hides the names declared inside the lambdas of a statement: parameters, variables, pattern variables. */
+    private static void hideLambdaDeclarations(Node node) {
+        for (LambdaExpr lambda : node.findAll(LambdaExpr.class)) {
+            lambda.findAll(Parameter.class).forEach(parameter -> parameter.setName(NAME));
+            lambda.findAll(VariableDeclarator.class).forEach(variable -> variable.setName(NAME));
+            lambda.findAll(TypePatternExpr.class).forEach(pattern -> pattern.setName(NAME));
+        }
     }
 
     private static void abstractChildren(Node node) {
@@ -110,7 +132,7 @@ public final class AssertionKinds {
         if (node instanceof StringLiteralExpr || node instanceof TextBlockLiteralExpr) {
             return Optional.of("<string>");
         }
-        if (isNumber(node)) {
+        if (isNumber(node) || isSignedNumber(node)) {
             return Optional.of("<number>");
         }
         if (node instanceof CharLiteralExpr) {
@@ -123,9 +145,16 @@ public final class AssertionKinds {
             return Optional.of("<classLiteral>");
         }
         if (isName(node)) {
-            return Optional.of("<name>");
+            return Optional.of(NAME);
         }
         return Optional.empty();
+    }
+
+    /** A number literal with a sign, {@code -1} or {@code +1.5}: one number, as in the group. */
+    private static boolean isSignedNumber(Node node) {
+        return node instanceof UnaryExpr unary
+                && (unary.getOperator() == UnaryExpr.Operator.MINUS || unary.getOperator() == UnaryExpr.Operator.PLUS)
+                && isNumber(unary.getExpression());
     }
 
     private static boolean isNumber(Node node) {
