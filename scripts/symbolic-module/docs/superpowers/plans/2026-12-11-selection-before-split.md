@@ -656,6 +656,13 @@ Run by the controller, as Task 8, on the jar of the commit after Task 11 (`tmp/g
 Task 8 (AC power, more than 300 GiB free). A failing check stops the task and is reported.
 
 - [ ] **Step 1:** `mvn clean package` with the tests; the jar, its sha256.
+- [ ] **Step 1b (the regression corpus of the tokens stage, `tools/ab/corpus.py`, nine projects, 1,302 oracles):**
+  its expected results record the candidates in their order, so Step 55 changes every digest of a step that offers
+  class names. (i) `corpus.py check` with the jar before Step 55 (`tmp/gen/ab/sel1.jar`): IDENTICAL to the expected
+  results (the baseline on this machine); its tokens datasets are kept. (ii) `corpus.py check` with `sel2.jar`:
+  better 0, WORSE 0, new 0, gone 0; only "same status but other candidates". (iii) `candidates_check.py` on the
+  tokens datasets of (i) and (ii), project by project: exit 0. (iv) Only then
+  `corpus.py accept --reason "Step 55: ..."`, and `tools/ab/corpus/expected.json` is committed.
 - [ ] **Step 2 (nothing else changes without the selection), label `sel2-off`:** every file of the oracles dataset
   byte-identical to `tmp/gen/ab/cand5h2`; every tokens dataset compared with the one of `cand5h2` by
   `tools/gen/candidates_check.py`: exit 0 on every project; record the counts.
