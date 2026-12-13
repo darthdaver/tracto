@@ -329,7 +329,8 @@ public final class PrefixClient {
         if (assertionCount(edit.body()) != assertionCount(current)) {
             throw new IllegalArgumentException("Leave the new assertion to Tracto");
         }
-        boolean advanceOnly = !edit.oracle() && edit.body().equals(current);
+        // Compared without comments (OracleCycleCursor.read): body().equals(current) would count a dropped comment
+        boolean advanceOnly = edit.maskRemoved();
         if (advanceOnly) {
             var empty = OracleCycleCursor.leftEmptyBlock(current, cursor);
             if (empty.isPresent()) {
@@ -349,7 +350,8 @@ public final class PrefixClient {
         } else if (!advanceOnly) {
             validateAddedPrefix(cycle, edit.body(), output);
         }
-        return new Continue(edit.body(), next);
+        // A reply that only removed the mask keeps the body as it was, with the comments the model may have dropped
+        return new Continue(advanceOnly ? current : edit.body(), next);
     }
 
     private static void validateAddedPrefix(CycleContext cycle, BlockStmt body, Path output) throws Exception {

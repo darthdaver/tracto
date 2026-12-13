@@ -90,7 +90,8 @@ public final class OracleCycleCursor {
         }
         boolean attachedElse = ELSE.matcher(addition).find();
         if (!oracle) checkAddition(addition, attachedElse, singleLine);
-        return new Edit(body, oracle, attachedElse);
+        // Nothing added and no oracle: the reply only removed the mask (comments dropped or added do not count)
+        return new Edit(body, oracle, attachedElse, !oracle && addition.isEmpty());
     }
 
     /**
@@ -222,5 +223,9 @@ public final class OracleCycleCursor {
 
     private record Slot(NodeWithStatements<?> block, int position) {}
 
-    public record Edit(BlockStmt body, boolean oracle, boolean attachedElse) {}
+    /**
+     * A reply read at the mask. {@code maskRemoved}: the reply added no code and requested no oracle, it only removed
+     * the mask (the body may still differ from the previous one in its comments).
+     */
+    public record Edit(BlockStmt body, boolean oracle, boolean attachedElse, boolean maskRemoved) {}
 }
