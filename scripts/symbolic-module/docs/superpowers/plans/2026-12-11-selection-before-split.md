@@ -628,8 +628,10 @@ Not changed: the own split class of an oracle stays not offered (Step 26); the c
   order of the expected names, and list each one in the report (file, test, old expected list, new expected list).
   No assertion is removed or made weaker; a test that fails for another reason is a finding to report, not to
   adapt.
-- [ ] **Step 5:** focused tests green; whole suite green; `python3 -m unittest discover -s tools/gen -p 'test_*.py'`
-  green.
+- [ ] **Step 5:** focused tests green; whole suite green; the Python tests of the selection tools green, one file
+  at a time (`python3 -m unittest discover -s tools/gen -p 'test_candidates_check.py'`, the same with
+  `test_selection_check.py` and `test_new_tests.py`; a discovery of every `test_*.py` also meets the `test_walk*.py`
+  files, which need a Python module this machine does not have).
 - [ ] **Step 6:** the fix document (problem with the numbers above, the two rules, the tests, "A/B on the corpus:
   `docs/issta2027-dataset-numbers.md`, section 8"), the row in `docs/resume.md`.
 - [ ] **Step 7:** commit
