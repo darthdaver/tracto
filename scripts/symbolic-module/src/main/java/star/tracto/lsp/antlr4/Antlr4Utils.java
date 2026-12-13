@@ -54,7 +54,129 @@ public class Antlr4Utils {
         }
     }
 
+    /**
+     * The longest chain of {@code +} given to the grammar: a longer one is cut to its last operands
+     * ({@link #reduceConcatenations}).
+     */
+    static final int MAX_CONCATENATION_OPERANDS = 8;
+
+    /** The tokens that an operand of a chain of {@code +} is made of, outside its parentheses and brackets. */
+    private static final java.util.Set<Integer> OPERAND_TOKENS = java.util.Set.of(
+            JavaLexer.IDENTIFIER, JavaLexer.DOT, JavaLexer.THIS, JavaLexer.SUPER, JavaLexer.NEW, JavaLexer.CLASS,
+            JavaLexer.STRING_LITERAL, JavaLexer.TEXT_BLOCK, JavaLexer.CHAR_LITERAL, JavaLexer.DECIMAL_LITERAL,
+            JavaLexer.HEX_LITERAL, JavaLexer.OCT_LITERAL, JavaLexer.BINARY_LITERAL, JavaLexer.FLOAT_LITERAL,
+            JavaLexer.HEX_FLOAT_LITERAL, JavaLexer.BOOL_LITERAL, JavaLexer.NULL_LITERAL);
+
+    /** A chain of {@code +} being read: where it starts, where its operators are, and whether it can be cut. */
+    private static final class Chain {
+        final int start;
+        final List<Integer> operators = new ArrayList<>();
+        boolean operandsOnly = true;
+        boolean emptyOperand = false;
+        boolean operandStarted = false;
+
+        Chain(int start) {
+            this.start = start;
+        }
+    }
+
+    /**
+     * Cuts every chain of {@code +} longer than {@link #MAX_CONCATENATION_OPERANDS} operands to its last operands.
+     * <p>
+     * The time the grammar takes to collect the candidates after a partial oracle doubles with every operand of a chain
+     * of {@code +} anywhere in it (a JSON document written as a concatenation of dozens of literals took minutes per
+     * token, then the limit on the clock dropped the oracle), while the candidates do not depend on the length of the
+     * chain: the tokens that may follow {@code a + b + c} are those that may follow {@code b + c}. A chain is a sequence
+     * of operands separated by {@code +} within one pair of parentheses or brackets, between two commas; its operands
+     * are names, literals, member accesses, calls, array accesses and casts. A chain with anything else at its level
+     * (another operator, a lambda, a conditional, a unary sign) is kept as it is.
+     *
+     * @param snippet a partial oracle
+     * @return the partial oracle with its long chains cut
+     */
+    static String reduceConcatenations(String snippet) {
+        List<Token> tokens = new ArrayList<>();
+        JavaLexer lexer = new JavaLexer(CharStreams.fromString(snippet));
+        lexer.removeErrorListeners();
+        Token next;
+        while ((next = lexer.nextToken()).getType() != Token.EOF) {
+            if (next.getChannel() == Token.DEFAULT_CHANNEL) {
+                tokens.add(next);
+            }
+        }
+        // The character ranges to remove: [from, to)
+        List<int[]> cuts = new ArrayList<>();
+        java.util.Deque<Chain> open = new java.util.ArrayDeque<>();
+        Chain chain = new Chain(0);
+        for (int i = 0; i < tokens.size(); i++) {
+            int type = tokens.get(i).getType();
+            if (type == JavaLexer.LPAREN || type == JavaLexer.LBRACK || type == JavaLexer.LBRACE) {
+                // What is within the parentheses belongs to the operand; its own chains are read on their own
+                chain.operandStarted = true;
+                open.push(chain);
+                chain = new Chain(i + 1);
+            } else if (type == JavaLexer.RPAREN || type == JavaLexer.RBRACK || type == JavaLexer.RBRACE) {
+                cut(chain, i, tokens, cuts);
+                chain = open.isEmpty() ? new Chain(i + 1) : open.pop();
+            } else if (type == JavaLexer.COMMA || type == JavaLexer.SEMI) {
+                cut(chain, i, tokens, cuts);
+                chain = new Chain(i + 1);
+            } else if (type == JavaLexer.ADD) {
+                if (!chain.operandStarted) {
+                    chain.emptyOperand = true;
+                }
+                chain.operators.add(i);
+                chain.operandStarted = false;
+            } else {
+                chain.operandStarted = true;
+                if (!OPERAND_TOKENS.contains(type)) {
+                    chain.operandsOnly = false;
+                }
+            }
+        }
+        // The chains still open at the end of the partial oracle, the innermost first
+        cut(chain, tokens.size(), tokens, cuts);
+        while (!open.isEmpty()) {
+            cut(open.pop(), tokens.size(), tokens, cuts);
+        }
+        if (cuts.isEmpty()) {
+            return snippet;
+        }
+        cuts.sort(java.util.Comparator.comparingInt(range -> range[0]));
+        StringBuilder reduced = new StringBuilder();
+        int position = 0;
+        for (int[] range : cuts) {
+            // A cut within an operand that an outer cut removes is already gone
+            if (range[0] > position) {
+                reduced.append(snippet, position, range[0]);
+            }
+            position = Math.max(position, range[1]);
+        }
+        return reduced.append(snippet, position, snippet.length()).toString();
+    }
+
+    /** Records the cut of a chain that ends before the token at the given index, if it is too long and can be cut. */
+    private static void cut(Chain chain, int end, List<Token> tokens, List<int[]> cuts) {
+        int operands = chain.operators.size() + 1;
+        if (operands <= MAX_CONCATENATION_OPERANDS || !chain.operandsOnly || chain.emptyOperand || chain.start >= end) {
+            return;
+        }
+        // The first operand kept starts after the operator before it
+        int firstKept = chain.operators.get(operands - MAX_CONCATENATION_OPERANDS - 1) + 1;
+        int from = tokens.get(chain.start).getStartIndex();
+        int to = firstKept < tokens.size() ? tokens.get(firstKept).getStartIndex() : tokens.get(firstKept - 1).getStopIndex() + 1;
+        cuts.add(new int[]{from, to});
+    }
+
+    /**
+     * The Java tokens that may follow a partial oracle, by the grammar of its assertion. The long chains of {@code +}
+     * of the partial oracle are cut first ({@link #reduceConcatenations}): the candidates are the same.
+     */
     public static List<String> parseSnippet(JUnitAssertionType assertionType, String snippet, long timeoutSecs) throws Exception {
+        return collectCandidates(assertionType, reduceConcatenations(snippet), timeoutSecs);
+    }
+
+    static List<String> collectCandidates(JUnitAssertionType assertionType, String snippet, long timeoutSecs) throws Exception {
         // Initialize lexer and parser
         CharStream input = CharStreams.fromString(snippet);
         JavaLexer lexer = new JavaLexer(input);
