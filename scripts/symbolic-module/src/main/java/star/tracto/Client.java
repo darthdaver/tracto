@@ -1,5 +1,7 @@
 package star.tracto;
 
+import static star.tracto.PrefixConstants.DATASET_CONFIG_RESOURCE;
+
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.MappingIterator;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -33,7 +35,6 @@ import java.util.regex.Pattern;
 
 public class Client {
     private static final Logger logger = LoggerFactory.getLogger(Client.class);
-    private static final String DATASET_CONFIG_RESOURCE = "/dataset/oracles-dataset_config.json";
 
     /** Result of one original Tracto oracle generation step. */
     public record OracleGenerationResult(String generatedOracle, String status, String message) {}

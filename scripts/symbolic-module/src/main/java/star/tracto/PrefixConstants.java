@@ -1,5 +1,11 @@
 package star.tracto;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.util.regex.Pattern;
 
 /** Shared constants for Java test-prefix generation and its oracle cycle. */
@@ -21,7 +27,13 @@ public final class PrefixConstants {
     public static final String LOCAL_SERVER = "http://127.0.0.1:";
     public static final String TEST_FIELD = "test";
     public static final String DIAGNOSTICS_FIELD = "diagnostics";
-    public static final String PREFIX_MASK = "/*<MASK_PLACEHOLDER>*/";
+    /** The oracles dataset configuration packaged with the module. */
+    public static final String DATASET_CONFIG_RESOURCE = "/dataset/oracles-dataset_config.json";
+    /**
+     * The mask of the oracle, written as the oracles dataset writes it: its {@code mask-placeholder} in a block
+     * comment. Read from the dataset configuration, so that the prompts of the prefix keep the format of the training.
+     */
+    public static final String PREFIX_MASK = "/*" + datasetMaskPlaceholder() + "*/";
     public static final String PREFIX_END = "END_PREFIX";
     public static final String FOCAL_SOURCE_FIELD = "focalSource";
     public static final String CONTINUATION_FIELD = "continuation";
@@ -189,4 +201,17 @@ public final class PrefixConstants {
     public static final String PREFIX_REPEATED_CHOICE = "Ripetizione rilevata dal controllo originale di Tracto.";
     public static final String DIAGNOSTIC_SEPARATOR = "; ";
     public static final String PREFIX_SYNTAX_LIMIT = "Analisi sintattica troppo complessa; nessun token accettato.";
+
+    private static String datasetMaskPlaceholder() {
+        try (InputStream input = PrefixConstants.class.getResourceAsStream(DATASET_CONFIG_RESOURCE)) {
+            if (input == null) throw new IllegalStateException("Missing resource " + DATASET_CONFIG_RESOURCE);
+            JsonNode placeholder = new ObjectMapper().readTree(input).get("mask-placeholder");
+            if (placeholder == null || !placeholder.isTextual() || placeholder.asText().isBlank()) {
+                throw new IllegalStateException("No mask-placeholder in " + DATASET_CONFIG_RESOURCE);
+            }
+            return placeholder.asText();
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read " + DATASET_CONFIG_RESOURCE, e);
+        }
+    }
 }

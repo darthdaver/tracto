@@ -7,6 +7,10 @@ import static star.tracto.PrefixConstants.ELSE;
 import static star.tracto.PrefixConstants.PREFIX_MASK;
 
 import com.github.javaparser.StaticJavaParser;
+import com.github.javaparser.printer.configuration.DefaultConfigurationOption;
+import com.github.javaparser.printer.configuration.DefaultPrinterConfiguration;
+import com.github.javaparser.printer.configuration.DefaultPrinterConfiguration.ConfigOption;
+import com.github.javaparser.printer.configuration.PrinterConfiguration;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.nodeTypes.NodeWithStatements;
@@ -30,9 +34,26 @@ public final class OracleCycleCursor {
 
     private OracleCycleCursor() {}
 
+    /**
+     * The markers of the cycle protocol, which must not occur in the test itself: a literal {@code "<mask>"} would be
+     * taken for the mask when the reply is compared with its input, a literal {@code "<assertion>"} for a request of
+     * an oracle.
+     */
+    private static final List<String> RESERVED_MARKERS = List.of(CURSOR, CYCLE_MASK, CYCLE_ASSERTION, PREFIX_MASK);
+
+    /** Prints a node without its comments: a reply is compared with its input whatever comments the model kept. */
+    private static final PrinterConfiguration WITHOUT_COMMENTS = new DefaultPrinterConfiguration()
+            .removeOption(new DefaultConfigurationOption(ConfigOption.PRINT_COMMENTS));
+
     public static String masked(MethodDeclaration method, int index) {
         var copy = method.clone();
-        if (copy.toString().contains(CURSOR)) throw new IllegalArgumentException("Reserved cursor marker in test");
+        String printed = copy.toString();
+        for (String marker : RESERVED_MARKERS) {
+            if (printed.contains(marker)) {
+                throw new IllegalArgumentException("The test contains " + marker
+                        + ", a reserved marker of the prefix/oracle cycle");
+            }
+        }
         var slot = slots(copy.getBody().orElseThrow()).get(index);
         slot.block().getStatements().add(slot.position(), StaticJavaParser.parseStatement(CURSOR));
         return lines(copy.toString().replace(CURSOR, CYCLE_MASK));
@@ -62,14 +83,23 @@ public final class OracleCycleCursor {
         // The oracle position becomes the placeholder of OracleInsertion: a statement or the value of a local
         String source = oracle ? OracleInsertion.parseable(reply.replace(CYCLE_ASSERTION, PREFIX_MASK)) : reply;
         var method = StaticJavaParser.parseMethodDeclaration(source);
-        String addition = addedAtMask(input, lines(method.toString()));
+        String addition = addedAtMask(withoutComments(input), lines(method.toString(WITHOUT_COMMENTS)));
         BlockStmt body = method.getBody().orElseThrow(() -> new IllegalArgumentException("Expected a method body"));
-        if (oracle && !addition.equals(OracleInsertion.position(body).toString())) {
+        if (oracle && !addition.equals(OracleInsertion.position(body).toString(WITHOUT_COMMENTS))) {
             throw new IllegalArgumentException("Request an assertion at the mask in a separate reply");
         }
         boolean attachedElse = ELSE.matcher(addition).find();
         if (!oracle) checkAddition(addition, attachedElse, singleLine);
         return new Edit(body, oracle, attachedElse);
+    }
+
+    /**
+     * The input of a step printed without its comments, the mask kept: a reply that drops a comment of the test (a
+     * {@code // given}) still keeps the existing method. The mask is parsed as the cursor statement it was printed from.
+     */
+    private static String withoutComments(String input) {
+        var method = StaticJavaParser.parseMethodDeclaration(input.replace(CYCLE_MASK, CURSOR));
+        return lines(method.toString(WITHOUT_COMMENTS)).replace(CURSOR, CYCLE_MASK);
     }
 
     private static String addedAtMask(String input, String canonical) {
