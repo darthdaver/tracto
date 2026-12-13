@@ -194,7 +194,7 @@ public class OraclesDataset {
                 testStatsList.addAll(normalizedTestClassresult.getValue1());
                 // Store the normalized test class path and the original test class path
                 normalizedTestFilePaths.add(new Pair<>(normalizedTestClassPath, testClassPath));
-            } catch (Exception e) {
+            } catch (Exception | StackOverflowError e) {
                 logger.error(e.getMessage());
             }
             // }
@@ -249,7 +249,7 @@ public class OraclesDataset {
                 if (selection != null) {
                     normalizedOfSplit.put(result.getValue0(), normalizedTestClassPath);
                 }
-            } catch (Exception e) {
+            } catch (Exception | StackOverflowError e) {
                 logger.error(e.getMessage());
                 if (selection != null) {
                     // The selected rows of the class have no datapoint: this is their reason
@@ -305,7 +305,7 @@ public class OraclesDataset {
                         HashMap<String, HashMap<String, List<String>>> splitTestClassErrorsStatistics = processedSplitTestClassResult.getValue1();
                         oraclesDatapoints += splitTestClasstestClassesOracleDatapoints.datapoints().size();
                         errorsStatistics.put(splitTestClassPath.toString().replace(repoRootPath.toString(), ""), splitTestClassErrorsStatistics);
-                    } catch (Exception e) {
+                    } catch (Exception | StackOverflowError e) {
                         logger.error("Error while processing split test class: {}", splitTestClassPath.toString().replace(repoRootPath.toString(), ""));
                         logger.error("Error message: {}", e.getMessage());
                         if (selection != null) {
@@ -342,10 +342,10 @@ public class OraclesDataset {
     }
 
     /**
-     * The message of the failure of a class for the statistics: the exception and its message, without the path of the
+     * The message of the failure of a class for the statistics: the exception or error and its message, without the path of the
      * repository on this machine.
      */
-    private static String failureMessage(Exception e, Path repoRootPath) {
+    private static String failureMessage(Throwable e, Path repoRootPath) {
         return e.toString().replace(repoRootPath.toString(), "");
     }
 

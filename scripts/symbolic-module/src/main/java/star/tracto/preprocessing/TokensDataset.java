@@ -78,7 +78,7 @@ public class TokensDataset {
                                 Pair<TestClazzDatapoints, HashMap<String, HashMap<String, List<String>>>> result = TokensUtils.generateTokenSteps(repoRootPath, testClazzDatapoint);
                                 testClazzDatapoints = result.getValue0();
                                 errorsStatistics.put(testClazzDatapoints.testClass().filePath(), result.getValue1());
-                            } catch (IllegalStateException e) {
+                            } catch (IllegalStateException | StackOverflowError e) {
                                 logger.error(e.getMessage());
                                 continue;
                             }

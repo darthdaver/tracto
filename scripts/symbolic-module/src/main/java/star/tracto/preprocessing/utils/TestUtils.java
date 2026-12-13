@@ -669,7 +669,7 @@ public class TestUtils {
                         splitTestCases.add(splitTestCase.testCase());
                         splitTestCasesPrefixes.add(splitTestCase.prefix());
                     }
-                } catch (Exception e) {
+                } catch (Exception | StackOverflowError e) {
                     // The test case produces no split test cases: log the error and save the test case in the error
                     // report, for future analysis
                     logger.error("Error splitting test case " + originalTestCase.getNameAsString() + ": " + e.getMessage());
@@ -1737,8 +1737,8 @@ public class TestUtils {
                     // TODO: Check id the last statement in the test case is an assertion or not
                     // Removed any occurrence of `Assert.` in the body of the method (not useful for the oracle generation)
                     oracleDatapoints.add(new OracleDatapoint(testPrefix, target, assignment));
-                } catch (RuntimeException e) {
-                    String message = "Error processing split test case " + testCase.getNameAsString() + ": " + e.getMessage();
+                } catch (RuntimeException | StackOverflowError e) {
+                    String message = "Error processing split test case " + testCase.getNameAsString() + ": " + (e.getMessage() != null ? e.getMessage() : e.toString());
                     logger.error(message);
                     String testClassName = testClass.getFullyQualifiedName().orElse(testClass.getNameAsString()).toString();
                     testsProcessingErrors.computeIfAbsent(testClassName, k -> new HashMap<>())

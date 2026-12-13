@@ -333,7 +333,7 @@ eligible row).
 | `selectedWithoutDatapoint` | each selected row without a datapoint, as many times as missing, sorted |
 | `datapointsNotSelected` | the datapoints built but not written, because they are not of a selected row (a test case left whole is kept in its split class even when its row is not selected), sorted |
 | `targetMismatches` | the datapoints whose target is not the target of their row (they are written), sorted |
-| `classFailures` | file → message, for a class whose split or datapoint step failed as a whole: the reason of its selected rows without a datapoint (the path of the repository on the machine is removed from the message) |
+| `classFailures` | file → message, for a class whose split or datapoint step failed as a whole, by an exception or by a stack overflow (a `StackOverflowError` of the symbol solver; no other error is caught): the reason of its selected rows without a datapoint (the path of the repository on the machine is removed from the message) |
 
 With a selection, the existing key `oracleDatapoints` counts the datapoints written.
 

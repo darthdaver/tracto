@@ -99,12 +99,12 @@ final class OracleCensus {
                         rows.addAll(treatment == TestCaseSplitter.Treatment.LEFT_WHOLE
                                 ? rowOfWhole(clazz, file, normalizedName, testCase, ordinal, newTests)
                                 : rowsOf(config, clazz, file, normalizedName, testCase, ordinal, newTests));
-                    } catch (RuntimeException e) {
+                    } catch (RuntimeException | StackOverflowError e) {
                         notListed.add(file + "#" + testCase.getNameAsString());
                         logger.error("Test case {}#{} not listed in the census: {}", clazz, testCase.getNameAsString(), e.toString());
                     }
                 }
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException | RuntimeException | StackOverflowError e) {
                 classesNotListed.add(file);
                 logger.error("Class {} not listed in the census: {}", pair.getValue0(), e.toString());
             }

@@ -533,9 +533,9 @@ public class TokensUtils {
                             partialOracleDatapointBuilder.setTarget(targetAssertion);
                             partialOracleDatapointBuilder.setDatapoints(tokenSteps);
                             partialOraclesDatapoints.add(partialOracleDatapointBuilder.build());
-                        } catch (Exception e) {
+                        } catch (Exception | StackOverflowError e) {
                             logger.error(e.getMessage());
-                            clazzDatapointsErrors.get(testPrefix.getNameAsString()).get(targetAssertion).add(e.getMessage());
+                            clazzDatapointsErrors.get(testPrefix.getNameAsString()).get(targetAssertion).add(e.getMessage() != null ? e.getMessage() : e.toString());
                             logger.error("********************************************************************");
                             logger.error("Stack trace:");
                             for (StackTraceElement ste : e.getStackTrace()) {
@@ -975,16 +975,16 @@ public class TokensUtils {
                                 oracleInference.add(Long.toString(duration));
                                 oracleInference.add(completed.get(2));
                             }
-                        } catch (Exception e) {
+                        } catch (Exception | StackOverflowError e) {
                             long endTime = System.currentTimeMillis();
                             long duration = endTime - startTime;
                             logger.error(e.getMessage());
                             unsolvableTokens = new HashSet<>();
-                            clazzDatapointsErrors.get(testPrefix.getNameAsString()).get(targetAssertion).add(e.getMessage());
+                            clazzDatapointsErrors.get(testPrefix.getNameAsString()).get(targetAssertion).add(e.getMessage() != null ? e.getMessage() : e.toString());
                             oracleInference.add(partialSnippet);
                             oracleInference.add("ERROR");
                             oracleInference.add(Long.toString(duration));
-                            oracleInference.add(e.getMessage());
+                            oracleInference.add(e.getMessage() != null ? e.getMessage() : e.toString());
                             logger.error("********************************************************************");
                             logger.error("Stack trace:");
                             for (StackTraceElement ste : e.getStackTrace()) {
