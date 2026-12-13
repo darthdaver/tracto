@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import star.tracto.data.enums.NamingConvention;
 import star.tracto.data.enums.NumAssertionsMatchStrategyType;
 import star.tracto.data.enums.SplitStrategyType;
 import star.tracto.data.enums.TryCatchFinallyStrategyType;
@@ -999,5 +1000,17 @@ class TestUtilsSplitTest {
 
     private static boolean isTestMethod(MethodDeclaration method) {
         return method.getAnnotations().stream().anyMatch(a -> a.getName().getIdentifier().equals("Test"));
+    }
+
+    @Test
+    void renameTestClassIsTheRenamingOfTheSplit() {
+        String name = "CalcTestSTARNormalizedTest";
+        NamingConvention split = NamingConvention.TEST_SPLIT_CLASS;
+
+        assertEquals("CalcTestSTARSplitTest.three()", TestUtils.renameTestClass("CalcTestSTARNormalizedTest.three()", name, split));
+        assertEquals("new CalcTestSTARSplitTest()", TestUtils.renameTestClass("new CalcTestSTARNormalizedTest()", name, split));
+        assertEquals("OtherCalcTestSTARNormalizedTest.x()", TestUtils.renameTestClass("OtherCalcTestSTARNormalizedTest.x()", name, split));
+        // the name after a dot is not renamed: the behaviour of the split
+        assertEquals("com.acme.CalcTestSTARNormalizedTest.x()", TestUtils.renameTestClass("com.acme.CalcTestSTARNormalizedTest.x()", name, split));
     }
 }

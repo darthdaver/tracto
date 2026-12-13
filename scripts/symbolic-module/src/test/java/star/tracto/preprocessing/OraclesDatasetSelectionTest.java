@@ -123,6 +123,48 @@ class OraclesDatasetSelectionTest {
     }
 
     @Test
+    void aTargetThatNamesItsOwnTestClassIsNotAMismatch() throws IOException {
+        Run run = run("run", config("all", 1000), Optional.empty(), repo -> {
+            write(repo, "src/main/java/com/acme/Counter.java", """
+                    package com.acme;
+
+                    public class Counter {
+                        public int value() {
+                            return 3;
+                        }
+                    }
+                    """);
+            write(repo, "src/test/java/com/acme/CounterTest.java", """
+                    package com.acme;
+
+                    import org.junit.jupiter.api.Test;
+                    import static org.junit.jupiter.api.Assertions.*;
+
+                    public class CounterTest {
+                        static int three() {
+                            return 3;
+                        }
+
+                        @Test
+                        public void testValue() {
+                            Counter counter = new Counter();
+                            assertEquals(3, CounterTest.three());
+                        }
+                    }
+                    """);
+        });
+
+        String name = "com.acme.CounterTest#testValue_split_0";
+        String censusTarget = readCensus(run).stream().filter(row -> name(row).equals(name))
+                .map(row -> row.get("target").asText()).findFirst().orElseThrow();
+        assertEquals("assertEquals(3, CounterTestSTARSplitTest.three());", censusTarget);
+        JsonNode datapoint = datapoints(run).get(name);
+        assertNotNull(datapoint, "The datapoint is written");
+        assertEquals(censusTarget, datapoint.get("target").asText());
+        assertEquals(0, readJson(run.statistics()).get("targetMismatches").size());
+    }
+
+    @Test
     void withNewTestsEveryOracleOfThemIsGeneratedAndNoOther() throws IOException {
         Path newTests = Files.writeString(tempDir.resolve("new-tests.txt"), "com.acme.CalcTest#testMany\ncom.acme.CalcTest#gone\n");
         Run run = run("run", COMMITTED_SELECTION_CONFIG, Optional.of(newTests));

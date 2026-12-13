@@ -285,6 +285,61 @@ class OracleCensusTest {
     }
 
     @Test
+    void targetNamesTheSplitClassWhenTheAssertionNamesItsOwnTestClass() throws IOException {
+        OracleCensus.Census census = list("""
+                static int three() {
+                    return 3;
+                }
+
+                @Test
+                public void testThree() {
+                    assertEquals(3, CalcTest.three());
+                    assertTrue(CalcTest.three() > 0);
+                    assertNotNull(new Object());
+                }
+
+                @Override
+                public void onValue(int value) {
+                    assertEquals(3, CalcTest.three());
+                }
+                """);
+
+        // the test cases follow the order of the class: testThree, then the one left whole (index -1)
+        List<CensusRow> rows = census.rows();
+        assertEquals(List.of(), census.testCasesNotListed());
+        assertEquals(4, rows.size(), rows.toString());
+        assertEquals("assertEquals(3, CalcTestSTARSplitTest.three());", rows.get(0).target());
+        assertEquals("assertTrue(CalcTestSTARSplitTest.three() > 0);", rows.get(1).target());
+        assertEquals("assertNotNull(new Object());", rows.get(2).target());
+        assertEquals("onValue", rows.get(3).test());
+        assertEquals(CensusRow.WHOLE_TEST_CASE, rows.get(3).index());
+        assertEquals("assertEquals(3, CalcTestSTARSplitTest.three());", rows.get(3).target());
+    }
+
+    @Test
+    void renamingTheTargetChangesNoOtherField() throws IOException {
+        OracleCensus.Census census = list("""
+                static int three() {
+                    return 3;
+                }
+
+                @Test
+                public void testThree() {
+                    assertEquals(3, CalcTest.three());
+                }
+                """);
+
+        CensusRow row = OracleRanking.rank(census.rows(), 7L, "p", 10).get(0);
+        assertEquals("assertEquals(3, CalcTestSTARSplitTest.three());", row.target());
+        assertEquals("assertEquals(<number>, <obj>.<call>)", row.group());
+        assertEquals("assertEquals(<number>, <name>.three())", row.variant());
+        assertEquals(OracleRanking.key(7L, "p", row.file(), "pkg.CalcTest", 0, "testThree", 0), row.key());
+        assertEquals(1, row.rank());
+        assertTrue(row.selected());
+        assertTrue(row.eligible());
+    }
+
+    @Test
     void theFileOfAClassIsItsPathInTheRepository() {
         Path root = tempDir.resolve("repo");
         assertEquals("/m/src/test/java/pkg/A.java", OracleCensus.fileOf(root, root.resolve("m/src/test/java/pkg/A.java")));

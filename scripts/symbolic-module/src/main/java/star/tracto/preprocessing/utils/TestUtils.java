@@ -433,6 +433,32 @@ public class TestUtils {
     }
 
     /**
+     * Renames the occurrences of a test class name in a text, as the split does: a regular expression that keeps the
+     * name when a letter, a digit or a dot comes before it and requires a separator after it (so {@code
+     * Other<name>.x()} and {@code com.acme.<name>.x()} are not renamed). For the split naming conventions the new name
+     * is the name without the normalized convention, followed by the convention; for the others, the name followed by
+     * the convention.
+     *
+     * @param text             the text (for example the printed compilation unit, or one statement)
+     * @param className        the name of the test class as it is in the text
+     * @param namingConvention the naming convention of the new name
+     * @return the text with the renamed occurrences
+     */
+    static String renameTestClass(String text, String className, NamingConvention namingConvention) {
+        // Regex pattern with capturing groups
+        String regex = "(?<![\\dA-Za-z\\.])(" + className + ")(?=[\\s.,:;{}()]+)";
+        // Replacement string
+        String replacement = className;
+        if (namingConvention == NamingConvention.TEST_SPLIT_CLASS || namingConvention == NamingConvention.TEST_PREFIX_SPLIT_CLASS) {
+            replacement = replacement.replace(NamingConvention.NORMALIZED_TEST_CLASS.getConventionName(), "") + namingConvention.getConventionName();
+        } else {
+            replacement += namingConvention.getConventionName();
+        }
+        // Replace all occurrences
+        return text.replaceAll(regex, replacement);
+    }
+
+    /**
      * Refactorize the compilation unit modified with the correct replacement of any occurrence of the original test class name.
      * It replaces any occurrence of the original test class name with the new test class name in the compilation unit.
      *
@@ -443,20 +469,7 @@ public class TestUtils {
      * @return the compilation unit modified with the correct replacement of any occurrence of the original test class name
      */
     private static CompilationUnit refactorCompilationUnitModified(CompilationUnit cu, TypeDeclaration testClass, NamingConvention namingConvention) throws IOException {
-        String cuContent = cu.toString();
-        // Regex pattern with capturing groups
-        String regex = "(?<![\\dA-Za-z\\.])(" + testClass.getNameAsString() + ")(?=[\\s.,:;{}()]+)";
-        // Replacement string
-        String replacement = testClass.getNameAsString();
-        if (namingConvention == NamingConvention.TEST_SPLIT_CLASS || namingConvention == NamingConvention.TEST_PREFIX_SPLIT_CLASS) {
-            replacement = replacement.replace(NamingConvention.NORMALIZED_TEST_CLASS.getConventionName(), "") + namingConvention.getConventionName();
-        } else {
-            replacement += namingConvention.getConventionName();
-        }
-
-
-        // Replace all occurrences
-        String refactoredContent = cuContent.replaceAll(regex, replacement);
+        String refactoredContent = renameTestClass(cu.toString(), testClass.getNameAsString(), namingConvention);
         // Create a new CompilationUnit with the normalized content
         CompilationUnit refactoredCu = JavaParserUtils.getCompilationUnit(refactoredContent);
         return refactoredCu;

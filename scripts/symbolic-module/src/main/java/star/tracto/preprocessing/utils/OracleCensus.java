@@ -9,6 +9,7 @@ import com.github.javaparser.ast.stmt.Statement;
 import org.javatuples.Pair;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import star.tracto.data.enums.NamingConvention;
 import star.tracto.data.records.OraclesDatasetConfig;
 import star.tracto.utils.javaParser.JavaParserUtils;
 
@@ -86,6 +87,7 @@ final class OracleCensus {
                 String packageName = cu.getPackageDeclaration().map(p -> p.getNameAsString()).orElse("");
                 String simpleName = original.getFileName().toString().replaceFirst("\\.java$", "");
                 String clazz = packageName.isEmpty() ? simpleName : packageName + "." + simpleName;
+                String normalizedName = type.getNameAsString();
                 List<MethodDeclaration> testCases = TestUtils.distributeMethods(type.getMethods()).getValue0();
                 for (int ordinal = 0; ordinal < testCases.size(); ordinal++) {
                     MethodDeclaration testCase = testCases.get(ordinal);
@@ -95,8 +97,8 @@ final class OracleCensus {
                     }
                     try {
                         rows.addAll(treatment == TestCaseSplitter.Treatment.LEFT_WHOLE
-                                ? rowOfWhole(clazz, file, testCase, ordinal, newTests)
-                                : rowsOf(config, clazz, file, testCase, ordinal, newTests));
+                                ? rowOfWhole(clazz, file, normalizedName, testCase, ordinal, newTests)
+                                : rowsOf(config, clazz, file, normalizedName, testCase, ordinal, newTests));
                     } catch (RuntimeException e) {
                         notListed.add(file + "#" + testCase.getNameAsString());
                         logger.error("Test case {}#{} not listed in the census: {}", clazz, testCase.getNameAsString(), e.toString());
@@ -129,12 +131,12 @@ final class OracleCensus {
     }
 
     /** The rows of a test case that is split: one per split point. The split points belong to a copy, changed here. */
-    private static List<CensusRow> rowsOf(OraclesDatasetConfig config, String clazz, String file,
+    private static List<CensusRow> rowsOf(OraclesDatasetConfig config, String clazz, String file, String normalizedName,
                                           MethodDeclaration testCase, int ordinal, Optional<Set<String>> newTests) {
         List<Statement> splitPoints = TestCaseSplitter.splitPoints(testCase, config);
         List<CensusRow> rows = new ArrayList<>();
         for (int index = 0; index < splitPoints.size(); index++) {
-            rows.add(row(clazz, file, testCase.getNameAsString(), ordinal, index, splitPoints.get(index), newTests));
+            rows.add(row(clazz, file, normalizedName, testCase.getNameAsString(), ordinal, index, splitPoints.get(index), newTests));
         }
         return rows;
     }
@@ -144,15 +146,19 @@ final class OracleCensus {
      * case ({@link JavaParserUtils#getLastAssertionInMethodDeclaration}), on a copy; none if it has no last assertion
      * (the datapoint step builds no datapoint then).
      */
-    private static List<CensusRow> rowOfWhole(String clazz, String file, MethodDeclaration testCase, int ordinal,
+    private static List<CensusRow> rowOfWhole(String clazz, String file, String normalizedName, MethodDeclaration testCase, int ordinal,
                                               Optional<Set<String>> newTests) {
         Optional<Statement> lastAssertion = JavaParserUtils.getLastAssertionInMethodDeclaration(testCase.clone());
-        return lastAssertion.map(assertion -> List.of(row(clazz, file, testCase.getNameAsString(), ordinal,
+        return lastAssertion.map(assertion -> List.of(row(clazz, file, normalizedName, testCase.getNameAsString(), ordinal,
                 CensusRow.WHOLE_TEST_CASE, assertion, newTests))).orElse(List.of());
     }
 
-    /** The row of a target statement, which belongs to a copy and is changed here. */
-    private static CensusRow row(String clazz, String file, String test, int ordinal, int index, Statement target,
+    /**
+     * The row of a target statement, which belongs to a copy and is changed here. The target is printed with the name
+     * of the split class where the assertion names its own test class (the split renames the class in its text); the
+     * group, the variant and the other fields come from the statement before the renaming.
+     */
+    private static CensusRow row(String clazz, String file, String normalizedName, String test, int ordinal, int index, Statement target,
                                  Optional<Set<String>> newTests) {
         boolean eligible = newTests.map(set -> set.contains(clazz + "#" + test)).orElse(true);
         // The same steps as the generation of the datapoints: comments out, assigned assertion, printing
@@ -160,7 +166,8 @@ final class OracleCensus {
         target.getOrphanComments().forEach(Node::remove);
         target.getComment().ifPresent(Node::remove);
         Statement assertion = AssignedAssertions.split(target).map(AssignedAssertions.Split::assertion).orElse(target);
-        return new CensusRow(clazz, file, test, ordinal, index, TestUtils.printTarget(assertion),
+        return new CensusRow(clazz, file, test, ordinal, index, TestUtils.renameTestClass(TestUtils.printTarget(assertion), normalizedName,
+                NamingConvention.TEST_SPLIT_CLASS),
                 AssertionKinds.group(assertion), AssertionKinds.variant(assertion), eligible, null, null, false);
     }
 
