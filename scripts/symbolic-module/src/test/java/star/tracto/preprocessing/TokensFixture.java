@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 final class TokensFixture {
 
     private static final Path COMMITTED_CONFIG = Path.of("src/main/resources/dataset/oracles-dataset_config.json");
+    private static final Path COMMITTED_SELECTION_CONFIG = Path.of("src/main/resources/dataset/oracles-dataset_config-selection.json");
     private static final String PROJECT = "fixture";
     private static final String UNEXPECTED_TOKEN = "Unexpected token";
     private static final int JAVA_VERSION = 21;
@@ -67,6 +68,25 @@ final class TokensFixture {
     /** Runs the tokens stage only, as {@link #generate()} does, on the output of {@link #generateOracles()}. */
     void generateTokens() throws IOException {
         generateTokens(Path.of("").toAbsolutePath());
+    }
+
+    /**
+     * Runs the oracles stage only, as {@link #generateOracles()} does, with the committed configuration of the selection
+     * and a file of new tests (lines {@code <qualified class>#<method>}): the oracles of those tests and no other.
+     */
+    void generateSelectedOracles(Path newTests) throws IOException {
+        OraclesDataset.generate(repoRoot, Optional.empty(), COMMITTED_SELECTION_CONFIG, outputPath, PROJECT,
+                classpath(Path.of("").toAbsolutePath()), Optional.of(newTests));
+    }
+
+    /** The root of the repository. */
+    Path repoRoot() {
+        return repoRoot;
+    }
+
+    /** The output folder of the stages. */
+    Path outputPath() {
+        return outputPath;
     }
 
     private void generateOracles(Path modulePath) throws IOException {
