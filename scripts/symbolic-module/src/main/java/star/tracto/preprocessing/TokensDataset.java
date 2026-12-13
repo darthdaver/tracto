@@ -79,7 +79,7 @@ public class TokensDataset {
                                 testClazzDatapoints = result.getValue0();
                                 errorsStatistics.put(testClazzDatapoints.testClass().filePath(), result.getValue1());
                             } catch (IllegalStateException | StackOverflowError e) {
-                                logger.error(e.getMessage());
+                                logger.error("Error while generating the tokens of test class {}: {}", testClazzDatapoint.testClass().filePath(), e.getMessage() != null ? e.getMessage() : e.toString());
                                 continue;
                             }
                             datapointsWriter.write(testClazzDatapoints);

@@ -195,7 +195,8 @@ public class OraclesDataset {
                 // Store the normalized test class path and the original test class path
                 normalizedTestFilePaths.add(new Pair<>(normalizedTestClassPath, testClassPath));
             } catch (Exception | StackOverflowError e) {
-                logger.error(e.getMessage());
+                logger.error("Error while normalizing test class: {}", testClassPath.toString().replace(repoRootPath.toString(), ""));
+                logger.error("Error message: {}", e.getMessage() != null ? e.getMessage() : e.toString());
             }
             // }
         }
@@ -250,7 +251,8 @@ public class OraclesDataset {
                     normalizedOfSplit.put(result.getValue0(), normalizedTestClassPath);
                 }
             } catch (Exception | StackOverflowError e) {
-                logger.error(e.getMessage());
+                logger.error("Error while splitting test class: {}", normalizedTestClassPath.toString().replace(repoRootPath.toString(), ""));
+                logger.error("Error message: {}", e.getMessage() != null ? e.getMessage() : e.toString());
                 if (selection != null) {
                     // The selected rows of the class have no datapoint: this is their reason
                     selection.classFailed(normalizedTestClassPath, failureMessage(e, repoRootPath));

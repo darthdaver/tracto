@@ -10,7 +10,12 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.invocation.InvocationOnMock;
 import org.mockito.stubbing.Answer;
+import com.fasterxml.jackson.databind.JavaType;
+import com.fasterxml.jackson.databind.MappingIterator;
 import star.tracto.lsp.antlr4.Antlr4Utils;
+import star.tracto.preprocessing.components.OracleDatapoint;
+import star.tracto.preprocessing.components.TestClazzDatapoints;
+import star.tracto.utils.FilesUtils;
 import star.tracto.preprocessing.OraclesDataset;
 import star.tracto.preprocessing.TokensDataset;
 import star.tracto.utils.JavaUtils;
@@ -215,9 +220,103 @@ class StackOverflowRecoveryTest {
                 messages.add(MAPPER.readTree(file.toFile()).toString());
             }
         }
-        String all = String.join("", messages);
-        assertTrue(all.contains("java.lang.StackOverflowError"), all);
-        assertFalse(all.contains("null"), all);
+        JsonNode oracle = null;
+        try (Stream<Path> files = Files.list(output.resolve("statistics-tokens-dataset-training"))) {
+            for (Path file : files.toList()) {
+                JsonNode found = findField(MAPPER.readTree(file.toFile()), "testAlphaTwice_split_0");
+                oracle = found != null ? found : oracle;
+            }
+        }
+        assertNotNull(oracle, String.join("", messages));
+        assertTrue(oracle.toString().contains("java.lang.StackOverflowError"), oracle.toString());
+        assertFalse(oracle.toString().contains("null"), oracle.toString());
+    }
+
+    @Test
+    void aStackOverflowOutsideTheOraclesOfOneTestClassSkipsTheClassAndTheStageGoesOn() throws IOException {
+        String classpath = classpath();
+        OraclesDataset.generate(repo, Optional.empty(), FixtureRepo.COMMITTED_CONFIG_PATH, output, PROJECT, classpath);
+
+        // The compilation unit of the test prefix class is read by generateTokenSteps itself, outside the try of each
+        // oracle; the same file is also read, from inside an oracle, to collect the classes of the package of another
+        // class (a call through sharedCompilationUnit): only the first read throws
+        try (MockedStatic<JavaParserUtils> ignored = Mockito.mockStatic(JavaParserUtils.class, throwsFor(inv ->
+                inv.getMethod().getName().equals("getCompilationUnit") && inv.getArguments().length == 1
+                        && inv.getArgument(0) instanceof Path path
+                        && path.getFileName().toString().startsWith("BetaTest")
+                        && path.getFileName().toString().contains("STARSplitTestPrefix")
+                        && !calledByMethod("sharedCompilationUnit")))) {
+            TokensDataset.generate(repo, output, "training", PROJECT, classpath);
+        }
+
+        Set<String> tokensDatapoints = tokensDatapointNames();
+        assertTrue(tokensDatapoints.containsAll(Set.of("testAlphaValue_split_0", "testAlphaValue_split_1", "testAlphaTwice_split_0")),
+                tokensDatapoints.toString());
+        assertTrue(tokensDatapoints.stream().noneMatch(name -> name.startsWith("testBeta")), tokensDatapoints.toString());
+    }
+
+    @Test
+    void aStackOverflowInTheNormalizationOfOneClassDropsOnlyThatClass() throws IOException {
+        try (MockedStatic<TestUtils> ignored = Mockito.mockStatic(TestUtils.class, throwsFor(inv ->
+                inv.getMethod().getName().equals("normalizeTest") && fileName(inv, 2).startsWith("BetaTest")))) {
+            generateOracles(selectionConfig());
+        }
+
+        assertEquals(Set.of("AlphaTestSTARSplitTest"), datapointClasses());
+        List<String> censusFiles = new ArrayList<>();
+        for (String line : Files.readAllLines(output.resolve("oracles-census/fixture/census-fixture.jsonl"))) {
+            censusFiles.add(MAPPER.readTree(line).get("file").asText());
+        }
+        assertFalse(censusFiles.isEmpty());
+        assertEquals(Set.of(ALPHA_FILE), new TreeSet<>(censusFiles));
+    }
+
+    @Test
+    void aStackOverflowInTheStepsOfAnOracleOfTheInferenceIsRecordedLikeAnException() throws Exception {
+        String classpath = classpath();
+        OraclesDataset.generate(repo, Optional.empty(), FixtureRepo.COMMITTED_CONFIG_PATH, output, PROJECT, classpath);
+        JavaType type = MAPPER.getTypeFactory()
+                .constructParametricType(TestClazzDatapoints.class, OracleDatapoint.class);
+        Path datapointsFile;
+        try (Stream<Path> files = Files.list(output.resolve("raw-oracles-dataset-training/fixture"))) {
+            datapointsFile = files.sorted().findFirst().orElseThrow();
+        }
+        TestClazzDatapoints<OracleDatapoint> alpha = null;
+        try (MappingIterator<TestClazzDatapoints<OracleDatapoint>> it =
+                     FilesUtils.readJSONArray(datapointsFile, type)) {
+            while (it.hasNextValue()) {
+                var testClass = it.nextValue();
+                if (testClass.testClass().identifier().startsWith("Alpha")) {
+                    alpha = testClass;
+                }
+            }
+        }
+        assertNotNull(alpha);
+        // A local server plays the model: it always answers the first token of an assertion (the first step of each
+        // oracle asks it); the next step tokenizes the partial snippet, where the stack overflow is thrown
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            byte[] body = "assertEquals".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try (MockedStatic<Antlr4Utils> ignored = Mockito.mockStatic(Antlr4Utils.class, throwsFor(inv ->
+                inv.getMethod().getName().equals("tokenizeSnippet") && inv.getArgument(0).equals("assertEquals")))) {
+            var result = TokensUtils.generateInference(repo, Files.createDirectories(tempDir.resolve("next-token")),
+                    "http://127.0.0.1:" + server.getAddress().getPort() + "/", alpha);
+
+            List<List<String>> rows = result.getValue0();
+            assertEquals(alpha.datapoints().size(), rows.size());
+            for (List<String> row : rows) {
+                assertEquals("ERROR", row.get(8), row.toString());
+                assertTrue(row.get(10).contains("java.lang.StackOverflowError"), row.toString());
+            }
+            assertTrue(result.getValue1().toString().contains("java.lang.StackOverflowError"), result.getValue1().toString());
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test
@@ -256,6 +355,10 @@ class StackOverflowRecoveryTest {
 
     private static boolean calledBy(String className) {
         return Stream.of(new Throwable().getStackTrace()).anyMatch(frame -> frame.getClassName().endsWith("." + className));
+    }
+
+    private static boolean calledByMethod(String methodName) {
+        return Stream.of(new Throwable().getStackTrace()).anyMatch(frame -> frame.getMethodName().equals(methodName));
     }
 
     private static String fileName(InvocationOnMock invocation, int argument) {
