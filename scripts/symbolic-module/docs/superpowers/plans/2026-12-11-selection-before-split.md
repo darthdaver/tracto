@@ -414,6 +414,252 @@ task and is reported with its output, it is not worked around.
 
 ---
 
+## Follow-up round after the corpus check (2026-12-13)
+
+Task 8 stopped on three results (ledger, "TASK 8: STOPPED"). The author decided on 2026-12-13: fix all three
+(spec, "Amendments after the corpus check", items 10–12). Tasks 9–11 are independent; Task 12 runs the checks again.
+For these tasks the constraint "with no `selection` key the module behaves exactly as today" reads: the oracles
+dataset has the same bytes; the tokens dataset changes only as item 12 of the spec says (Task 11).
+
+### Task 9: The census prints the target with the name of the split class
+
+**Files:**
+- Modify: `src/main/java/star/tracto/preprocessing/utils/TestUtils.java` (`refactorCompilationUnitModified`)
+- Modify: `src/main/java/star/tracto/preprocessing/utils/OracleCensus.java`
+- Test: `src/test/java/star/tracto/preprocessing/utils/OracleCensusTest.java`,
+  `src/test/java/star/tracto/preprocessing/utils/TestUtilsSplitTest.java`,
+  `src/test/java/star/tracto/preprocessing/OraclesDatasetSelectionTest.java`
+
+**Why:** an assertion can name its own test class. The normalized class is `CalcTestSTARNormalizedTest`; the split
+renames every occurrence of that name in the text of the class to `CalcTestSTARSplitTest`
+(`refactorCompilationUnitModified`, a regular expression on the printed compilation unit). The datapoint is built
+from the split class, so its target says `CalcTestSTARSplitTest.three()`; the census prints the statement of the
+normalized class, so its target says `CalcTestSTARNormalizedTest.three()`. On the corpus: 1 of 8,874 rows
+(vavr `RedBlackTreeTest`), reported by the statistic `targetMismatches`.
+
+**Interfaces:**
+- Produces: `static String TestUtils.renameTestClass(String text, String className, NamingConvention namingConvention)`
+  (package-private): the replacement that `refactorCompilationUnitModified` applies to `cu.toString()`, moved out of
+  it without any change of the regular expression or of the replacement; `refactorCompilationUnitModified` calls it.
+- `OracleCensus`: the `target` of every row (split rows and the row of a test case left whole, index −1) is
+  `TestUtils.renameTestClass(TestUtils.printTarget(assertion), <name of the primary type of the normalized class>, NamingConvention.TEST_SPLIT_CLASS)`.
+  `group`, `variant`, `key`, `rank`, `selected`, `eligible` of every row stay what they are today (they are computed
+  from the statement before the renaming).
+
+- [ ] **Step 1: the failing tests.**
+  - `OracleCensusTest`: `targetNamesTheSplitClassWhenTheAssertionNamesItsOwnTestClass`: a fixture test class
+    `CalcTest` with a static method `three()` and the test `assertEquals(3, CalcTest.three());` → the row's target
+    is `assertEquals(3, CalcTestSTARSplitTest.three());`. The same for a test case left whole (an `@Override` test
+    case with a parameter or a return value whose last assertion names the class): the row with index −1 has the
+    split name. A second assertion of the fixture that does not name the class keeps its target unchanged.
+  - `OracleCensusTest`: `renamingTheTargetChangesNoOtherField`: for the fixture above, group, variant and (after
+    ranking through `OracleSelection` or `OracleRanking`) key and rank of the row are equal to the ones of the same
+    fixture when the row is built from the statement without the renaming: assert the literal expected `group` and
+    `variant` strings, written out in the test.
+  - `TestUtilsSplitTest`: `renameTestClassIsTheRenamingOfTheSplit`: `renameTestClass` on four texts with the class
+    name `CalcTestSTARNormalizedTest` and `TEST_SPLIT_CLASS`: `CalcTestSTARNormalizedTest.three()` →
+    `CalcTestSTARSplitTest.three()`; `new CalcTestSTARNormalizedTest()` → `new CalcTestSTARSplitTest()`;
+    `OtherCalcTestSTARNormalizedTest.x()` unchanged; `com.acme.CalcTestSTARNormalizedTest.x()` unchanged (the name
+    after a dot is not renamed: the behaviour of the split today, kept).
+  - `OraclesDatasetSelectionTest`: `aTargetThatNamesItsOwnTestClassIsNotAMismatch`: the oracles stage with the
+    selection on that fixture writes the datapoint; the target of the datapoint equals the target of its census row
+    (read from the census file); the statistic `targetMismatches` is empty.
+- [ ] **Step 2:** run them: they fail (the census prints `…STARNormalizedTest`; `renameTestClass` does not exist).
+- [ ] **Step 3:** implement. No behaviour of the split may change: the existing tests of the split stay green
+  unchanged.
+- [ ] **Step 4:** the focused tests pass; then the whole suite: `mvn -q test` (655 tests before this task; never
+  fewer, none changed).
+- [ ] **Step 5:** commit
+  `[SYMBOLIC MODULE] Census: the target of an assertion that names its own test class has the name of the split class`.
+
+### Task 10: A stack overflow in one class, one test case or one oracle does not stop a stage
+
+**Files:**
+- Modify: `src/main/java/star/tracto/preprocessing/OraclesDataset.java`,
+  `src/main/java/star/tracto/preprocessing/utils/TestUtils.java`,
+  `src/main/java/star/tracto/preprocessing/utils/OracleCensus.java`,
+  `src/main/java/star/tracto/preprocessing/utils/TokensUtils.java`,
+  `src/main/java/star/tracto/preprocessing/TokensDataset.java`
+- Modify: `docs/oracles-dataset-config.md` (the description of `classFailures`: an exception or a stack overflow)
+- Test: `src/test/java/star/tracto/preprocessing/StackOverflowRecoveryTest.java` (new)
+
+**Why:** on apache/druid the oracles stage with the selection lists 51,479 assertions and selects 2,922, then dies
+with `java.lang.StackOverflowError` (JavaParser, `ResolvedReferenceType.compareConsideringTypeParameters` and
+`compareConsideringVariableTypeParameters` calling each other) while it builds the datapoints of one split class
+(`ProcessingBuffersSetTestSTARSplitTest`): 2,556 datapoints written, no statistics file, exit 1. The code base
+already catches `Exception | StackOverflowError` in ten places (`TestClassScope`, `StaticImports`, `VarTypes`,
+`JavaParserUtils`); the recovery points of the two stages catch exceptions only.
+
+**The rule:** wherever the oracles stage or the tokens stage catches an exception in order to drop ONE test case,
+ONE test class or ONE oracle and go on with the next, it catches `java.lang.StackOverflowError` in the same clause
+and records it in the same place. The recorded text is the message of the exception today; for a throwable without
+a message it is `toString()` (`java.lang.StackOverflowError`), never `null`. No other `Error` is caught
+(`OutOfMemoryError` must still stop the stage). With no error the outputs do not change by one byte.
+
+The recovery points, at least these (name in your report any other recovery point of the same kind you find on
+these paths, and apply the rule to it):
+1. `OraclesDataset.generate`: the loop that normalizes the test classes (`catch (Exception e)`: logged);
+2. `OraclesDataset.generate`: the loop that splits them (`catch (Exception e)`; with a selection
+   `selection.classFailed(...)`: `failureMessage` takes the throwable);
+3. `OraclesDataset.generate`: the loop that builds the datapoints of each split class (the same);
+4. `TestUtils.processSplitTestClass`: the `catch (RuntimeException e)` of one split test case (the message goes in
+   the errors statistics of the class);
+5. `TestUtils.splitTest`: the `catch (Exception e)` of one test case ("Error splitting test case");
+6. `OracleCensus.list`: the catch of one test case (`testCasesNotListed`) and of one class (`classesNotListed`);
+7. `TokensUtils.generateTokenSteps`: the `catch (Exception e)` of one oracle (the message goes in the errors
+   statistics of the oracle); `TokensUtils.generateInference` if it has the same catch for one oracle;
+8. `TokensDataset.generate`: the `catch (IllegalStateException e)` of one test class (logged with the file of the
+   class and the throwable; the class is not written, as today for the exception).
+
+- [ ] **Step 1: the failing tests** (`StackOverflowRecoveryTest`, end to end on a `FixtureRepo` with two test
+  classes with source classes, as `OraclesDatasetSelectionTest` builds them). The error must be thrown
+  deterministically: Mockito's static mocking is available (`pom.xml`, Mockito 5.2;
+  `Mockito.mockStatic(X.class, Mockito.CALLS_REAL_METHODS)` and one static step that throws
+  `new StackOverflowError()` for one class or one test case only). Never rely on a deep input and the size of the
+  stack: such a test is not deterministic.
+  - `aStackOverflowInTheDatapointsOfOneClassIsAClassFailure` (with the selection): `TestUtils.processSplitTestClass`
+    throws for one class → `generate` returns normally; the datapoints of the other class are in the oracles
+    dataset; the statistics file exists; `classFailures` has the file of the failed class (as the census writes
+    it) with a text that contains `java.lang.StackOverflowError`; the selected rows of that class are in
+    `selectedWithoutDatapoint`.
+  - `aStackOverflowInTheDatapointsOfOneClassWithoutASelection`: the same without the selection: `generate` returns
+    normally, the other class is written, the statistics file exists.
+  - `aStackOverflowInOneSplitTestCaseDropsOnlyItsDatapoint`: a static step called for one split test case inside
+    `processSplitTestClass` throws → the other datapoints of the class are written; the errors statistics of the
+    class name the test case with a text that contains `StackOverflowError`.
+  - `aStackOverflowInTheSplitOfOneClassIsAClassFailure` (with the selection): `TestUtils.splitTest` throws for one
+    class → `classFailures` names it; the other class has its datapoints.
+  - `aStackOverflowWhileListingOneTestCase`: `TestCaseSplitter.splitPoints` throws for one test case → the census
+    is written, the test case is in `testCasesNotListed`, the other rows are listed.
+  - `aStackOverflowInTheTokenStepsOfOneOracle` (tokens stage on the oracles dataset of the fixture): a static step
+    of the token steps throws for one oracle → the stage returns normally; the other oracles of the class have
+    their tokens datapoints; the errors statistics of the tokens stage have, for that oracle, a text that contains
+    `StackOverflowError` (not `null`).
+  - `anotherErrorStillStopsTheStage`: the same static step throws `new InternalError("x")` →
+    `assertThrows(InternalError.class, ...)` on the stage.
+- [ ] **Step 2:** run them: they fail with `StackOverflowError` (the last one passes already: say so).
+- [ ] **Step 3:** implement the rule at the recovery points. Keep each change inside its catch clause: no
+  restructuring.
+- [ ] **Step 4:** focused tests green; whole suite green.
+- [ ] **Step 5:** commit
+  `[SYMBOLIC MODULE] A stack overflow in one test class, one test case or one oracle is recorded and the stage goes on`.
+
+### Task 11: The class names offered at a token step: alphabetical order, no generated class
+
+**Files:**
+- Modify: `src/main/java/star/tracto/preprocessing/utils/TokensUtils.java` (the two places where
+  `classPathIdentifiers.keySet()` is added to the candidates, in `generateTokenSteps` and in `generateInference`;
+  the branch "The name of a package, in a fully qualified class name", which reads
+  `PackageIndex.publicClassesOf`)
+- Create: `src/test/java/star/tracto/preprocessing/ClassCandidatesOrderTokensTest.java`
+- Create: `tools/gen/candidates_check.py`, `tools/gen/test_candidates_check.py`
+- Create: `docs/fixes/step-55-class-candidates-order.md` (the format of `docs/fixes/step-54-anonymous-class-members.md`)
+- Modify: `docs/resume.md` (the row of Step 55 in the table of the steps, like the row of Step 54)
+- Modify: existing tests whose expected lists pin the old order of the class names (only the expected order).
+
+**Why:** corpus check of 2026-12-11, 33 projects, jar of commit 35470776: of the 2,820 selected oracles that have a
+tokens datapoint, 7 differ from the full run of the same jar, all in `nextPossibleProjectTokens`:
+- 6 (spring-addons 1, vavr 4, endive 1): the same class names in another order. The class names of a step are
+  `classPathIdentifiers.keySet()`, a `HashMap`; the names of one bucket come out in the order of their insertion
+  and removal. The generated classes of the package of the test class (`XSTARSplitTest`, `XSTARSplitTestPrefix`,
+  `XSTARNormalizedTest`, three per test class that was split) are put in the map and removed at the end
+  (`updateHashMapOfRootClassIdentifiers`), so the order depends on which of them exist: with a selection fewer
+  classes are split.
+- 1 (jctools): after `org.jctools.queues.` the full run also offers `MpscCompoundQueueTestSTARSplitTest` and
+  `MpscCompoundQueueTestSTARSplitTestPrefix`: the classes of a package named in the oracle
+  (`PackageIndex.publicClassesOf`, Step 44) are not cleaned of the generated classes, as the class names of the
+  root are since Step 26 (`isGeneratedClassName`).
+Steps 24 and 51 met the same map before and fixed the order of insertion; this step ends the dependence.
+
+**The two rules** (spec, amendment 12), in the dataset (`generateTokenSteps`) and at inference
+(`generateInference`):
+1. At a token step, the class names offered (the block that `classPathIdentifiers.keySet()` adds to
+   `nextPossibleProjectTokens`) are in ascending order of `String.compareTo`. Nothing else in the list moves: the
+   packages, the methods, the constructors, the fields, the parameters, the lambda names and the enum constants
+   stay where and as they are.
+2. After the name of a package, a class for which `isGeneratedClassName` is true is not offered.
+Not changed: the own split class of an oracle stays not offered (Step 26); the contextual information.
+
+**Interfaces:**
+- Produces: `tools/gen/candidates_check.py <old tokens dataset folder> <new tokens dataset folder>`: compares two
+  tokens datasets of one project (`*.json` or `*.json.zst` files of test class records, as `selection_check.py`
+  reads them; reuse its reading functions by import, do not copy them). A datapoint is
+  `(testClass.filePath, testPrefix.identifier)`; several datapoints with one name are compared in their order.
+  For each pair, every field of the datapoint and of each token step must be equal, except
+  `nextPossibleProjectTokens`, for which the allowed difference is: let `old'` be the old list without the names
+  that end with `STARSplitTestPrefix`, `STARSplitTest` or `STARNormalizedTest`; `new` contains none of those names;
+  with `s` the length of the longest common suffix of `old'` and `new` and `k = len(new) - s`:
+  `len(old') == len(new)` and `new[:k]` is `old'[:k]` sorted in the order of `String.compareTo` (UTF-16 code
+  units: sort by `x.encode('utf-16-be')`). Output: one line of counts — datapoints compared, identical, changed as
+  allowed (with the number of steps changed and of generated names removed), OTHER differences, only in the old
+  folder, only in the new folder — and for each of the first 10 other differences the datapoint, the step, the
+  field. Exit status 0 only when there is no other difference and no datapoint in one folder only; 1 otherwise; 2
+  on a usage error or an unreadable folder. An empty or missing folder is an error (exit 2), never a pass.
+
+- [ ] **Step 1: the failing tests.**
+  - `ClassCandidatesOrderTokensTest` (end to end with `TokensFixture`, see `ClassNamesTokensTest` and
+    `ImportedPackageOrderTokensTest`):
+    - `theClassNamesOfAStepAreInAlphabeticalOrder`: at a step that offers class names (for example after
+      `assertThrows(`), the candidates up to the first one that is not a class name are in ascending
+      `String.compareTo` order, and they contain the classes of `java.lang`, the imported classes and the classes
+      of the package that the fixture declares (assert the exact expected sub-list for the fixture's own classes
+      and at least `ArithmeticException`, `Integer`, `String`).
+    - `theSameAtInference`: the same list through `generateInference` for the same partial oracle.
+    - `noGeneratedClassAfterAPackageName`: an oracle that names a class by its fully qualified name
+      (`com.acme.Names.…`), in a repository where the test folder of `com.acme` holds the generated classes of
+      another test class: after `com.acme.` no candidate ends with `STARSplitTest`, `STARSplitTestPrefix` or
+      `STARNormalizedTest`, and `Names` is offered.
+    - `theTokenStepsOfAnOracleDoNotDependOnTheOtherSplitClasses`: two test classes `ATest` and `BTest` in one
+      package, with source classes; run 1: the oracles stage without a selection, then the tokens stage; run 2 (a
+      fresh copy of the repository): the oracles stage with the selection and a new-tests file that names only the
+      tests of `ATest` (so `BTest` is not split), then the tokens stage. Every tokens datapoint of `ATest` in run
+      2 is equal, as a JSON tree, to the datapoint of the same name in run 1. `ATest` has at least one oracle
+      with a fully qualified class name of its package and one `assertThrows`.
+  - `tools/gen/test_candidates_check.py` (`python3 -m unittest`, as `test_selection_check.py`): identical datasets
+    → exit 0; a step whose class block is reordered as the rule says → exit 0 and counted as allowed; generated
+    names removed → exit 0 and counted; a candidate removed that is not a generated name → exit 1; a candidate
+    after the class block moved → exit 1; another field of a step changed → exit 1; a datapoint only in one folder
+    → exit 1; an empty folder → exit 2; two datapoints with one name compared in order.
+- [ ] **Step 2:** run them: the Java tests fail on the order and on the generated classes (keep the output); the
+  Python tests fail (no tool).
+- [ ] **Step 3:** implement the two rules and the tool. One helper for the ordered class names, used by both
+  places; no other change of `TokensUtils`.
+- [ ] **Step 4:** the existing tests that fail because they pin the old order of the class names: change only the
+  order of the expected names, and list each one in the report (file, test, old expected list, new expected list).
+  No assertion is removed or made weaker; a test that fails for another reason is a finding to report, not to
+  adapt.
+- [ ] **Step 5:** focused tests green; whole suite green; `python3 -m unittest discover -s tools/gen -p 'test_*.py'`
+  green.
+- [ ] **Step 6:** the fix document (problem with the numbers above, the two rules, the tests, "A/B on the corpus:
+  `docs/issta2027-dataset-numbers.md`, section 8"), the row in `docs/resume.md`.
+- [ ] **Step 7:** commit
+  `[SYMBOLIC MODULE] Step 55: the class names offered at a token step are in alphabetical order, and no generated class is offered after the name of a package`.
+
+### Task 12: The checks on the corpus again, and their record
+
+Run by the controller, as Task 8, on the jar of the commit after Task 11 (`tmp/gen/ab/sel2.jar`), 33 projects (the
+29 of `tmp/gen/ab/corpus.csv` and 3265795, 95043105, 3621, 69931485), constant hash unless said. Same conditions as
+Task 8 (AC power, more than 300 GiB free). A failing check stops the task and is reported.
+
+- [ ] **Step 1:** `mvn clean package` with the tests; the jar, its sha256.
+- [ ] **Step 2 (nothing else changes without the selection), label `sel2-off`:** every file of the oracles dataset
+  byte-identical to `tmp/gen/ab/cand5h2`; every tokens dataset compared with the one of `cand5h2` by
+  `tools/gen/candidates_check.py`: exit 0 on every project; record the counts.
+- [ ] **Step 3, label `sel2-on`:** `selection_check.py` on each project with
+  `--reference tmp/gen/ab/sel2-off/<id>/output` (the full run of the same jar; its oracles dataset is the one of
+  the first pass by step 2). Expected: every check PASS, 0 targets that differ, every selected tokens datapoint
+  equal to the full run. And: every census file byte-identical to the one of `sel1-on`, except the one row of
+  vavr whose target changes.
+- [ ] **Step 4, labels `sel2-on-b` and `sel2-on-default`:** the same again and the default hash: census and
+  datasets byte-identical to `sel2-on`.
+- [ ] **Step 5:** apache/druid (258737) with the selection: both stages end with exit 0; the statistics file
+  exists; record `classFailures`, `selectedWithoutDatapoint`, the datapoints, the seconds. firebase (3271196) with
+  its new tests, and with every row eligible, as in Task 8.
+- [ ] **Step 6:** the numbers document (the subsection of Task 8 updated with the results of the new jar and what
+  became of the three open results); commit.
+
+---
+
 ## Notes for the executor
 
 - The identifiers of the first pass: a datapoint is `(file of the test class, test prefix identifier)`; the test
