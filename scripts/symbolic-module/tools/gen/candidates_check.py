@@ -5,25 +5,29 @@ order, no generated class after the name of a package).
 Usage: candidates_check.py <old tokens dataset folder> <new tokens dataset folder> [--jar <jar with Jackson>]
 
 A folder holds the `*.json` or `*.json.zst` files of test class records of one project (for example
-`output/raw-tokens-dataset-training/<id>`); a file `x.json.zst` is the file `x.json` of the other folder. The datasets
-are never loaded: each file goes as a stream through `CandidateLists.java` (run as `selection_check.py` runs
-`DatapointHashes.java`), which prints one line per datapoint and one per test class record. The two streams of a file
-are read side by side, one test class at a time: the two folders must hold the same files, and each file the same test
-classes in the same order (a difference there is reported, the rest of that file is not compared, and the exit status
-is 1). Nothing is sorted or kept in memory beyond one test class.
+`output/raw-tokens-dataset-training/<id>`); a file `x.json.zst` is the file `x.json` of the other folder (one folder
+with both forms of a file is an error). The datasets are never loaded: each file goes as a stream through
+`CandidateLists.java` (run as `selection_check.py` runs `DatapointHashes.java`), which prints one line per datapoint and
+one per test class record. The two streams of a file are read side by side, one test class at a time: the two folders
+must hold the same files, and each file the same test classes in the same order (a difference there is reported, the
+rest of that file is not compared, and the exit status is 1). Nothing is sorted or kept in memory beyond one test
+class.
 
 A datapoint is (testClass.filePath, testPrefix.identifier); several datapoints with one name are compared in their
-order. Every field of the datapoint and of each token step must be equal, except `nextPossibleProjectTokens`, which
-may differ as Step 55 allows: with `old'` the old list without the generated names (ending with `STARSplitTestPrefix`,
-`STARSplitTest` or `STARNormalizedTest`), `new` has no generated name, `len(old') == len(new)` and, with `s` the length
-of the longest common suffix of `old'` and `new` and `k = len(new) - s`, `new[:k]` is `old'[:k]` in the order of
-`String.compareTo` (UTF-16 code units).
+order, and the datapoints of a test class that both folders have must come in the same order (another order is another
+difference of the class). Every field of the datapoint and of each token step must be equal, except
+`nextPossibleProjectTokens`, which may differ as Step 55 allows: with `old'` the old list without the generated names
+(ending with `STARSplitTestPrefix`, `STARSplitTest` or `STARNormalizedTest`), `new` has no generated name,
+`len(old') == len(new)` and, with `s` the length of the longest common suffix of `old'` and `new` and
+`k = len(new) - s`, `new[:k]` is `old'[:k]` in the order of `String.compareTo` (UTF-16 code units).
 
 Prints one line of counts (datapoints compared, identical, changed as allowed with the number of steps changed and of
-generated names removed, other differences, only in the old folder, only in the new folder), then the problems of
-structure, the first 10 other differences (datapoint, step, field) and the first 10 datapoints of one folder only.
+generated names removed, other differences (of datapoints, and of test classes whose datapoints come in another order),
+only in the old folder, only in the new folder), then the problems of structure, the first 10 other differences
+(datapoint or test class, step, field) and the first 10 datapoints of one folder only.
 Exit status: 0 when there is no other difference, no datapoint in one folder only and no problem of structure; 1
-otherwise; 2 on a usage error or an unreadable, missing or empty folder.
+otherwise; 2 on a usage error, an unreadable, missing or empty folder, a failed decompression, or when nothing was
+compared (no datapoint in either folder and nothing to report).
 """
 import argparse
 import collections
@@ -130,6 +134,12 @@ class Counts:
                 if len(self.differences) < SHOWN:
                     self.differences.append((name, step, field))
 
+    def class_difference(self, file, field):
+        """Counts another difference of a test class (not of one of its datapoints), shown as the step `-`."""
+        self.other += 1
+        if len(self.differences) < SHOWN:
+            self.differences.append((file, '-', field))
+
     def only_in(self, folder, names):
         """Counts the datapoints of one folder only (`old` or `new`), by name."""
         if folder == 'old':
@@ -142,8 +152,15 @@ class Counts:
     def problem(self, text):
         self.problems.append(text)
 
+    def nothing_compared(self):
+        """Whether no datapoint was compared and there is no difference to report (nothing was judged)."""
+        return self.compared == 0 and not (self.other or self.only_old_count or self.only_new_count or self.problems)
+
     def exit_status(self):
-        """0 without another difference, a datapoint of one folder only or a problem of structure, 1 otherwise."""
+        """2 when nothing was compared; 0 without another difference, a datapoint of one folder only or a problem of
+        structure; 1 otherwise."""
+        if self.nothing_compared():
+            return 2
         return 1 if self.other or self.only_old_count or self.only_new_count or self.problems else 0
 
     def report(self):
@@ -151,6 +168,8 @@ class Counts:
         lines = [f'compared {self.compared}, identical {self.identical}, changed as allowed {self.allowed} '
                  f'({self.steps_changed} steps changed, {self.removed} generated names removed), other differences '
                  f'{self.other}, only in the old folder {self.only_old_count}, only in the new folder {self.only_new_count}']
+        if self.nothing_compared():
+            lines.append('error: nothing was compared (no datapoint in either folder)')
         lines += [f'problem: {text}' for text in self.problems]
         lines += [f'other difference: {name} step {step} field {field}' for name, step, field in self.differences]
         lines += [f'only in the old folder: {name}' for name in self.only_old]
@@ -169,10 +188,27 @@ def _by_identifier(datapoints):
     return groups
 
 
+def _common_sequence(datapoints, other_groups):
+    """The (identifier, occurrence) of the datapoints, in their order, that the other folder has too."""
+    seen, sequence = collections.Counter(), []
+    for identifier, _ in datapoints:
+        if seen[identifier] < len(other_groups.get(identifier, [])):
+            sequence.append((identifier, seen[identifier]))
+        seen[identifier] += 1
+    return sequence
+
+
 def compare_class(file, old_datapoints, new_datapoints, counts):
     """Compares the datapoints of one test class, given as (identifier, line) in their order: the datapoints with one
-    name are compared in their order, the ones beyond the number of the other folder are in one folder only."""
+    name are compared in their order, the ones beyond the number of the other folder are in one folder only. The
+    datapoints that both folders have must come in the same order: another order is another difference of the class."""
     old_groups, new_groups = _by_identifier(old_datapoints), _by_identifier(new_datapoints)
+    old_sequence, new_sequence = _common_sequence(old_datapoints, new_groups), _common_sequence(new_datapoints, old_groups)
+    if old_sequence != new_sequence:
+        position = next(n for n, (old, new) in enumerate(zip(old_sequence, new_sequence)) if old != new)
+        counts.class_difference(file, f'the order of the datapoints (datapoint {position} of both folders: '
+                                      f'{_name(file, *old_sequence[position])} in the old folder, '
+                                      f'{_name(file, *new_sequence[position])} in the new folder)')
     for identifier in _union(old_groups, new_groups):
         olds, news = old_groups.get(identifier, []), new_groups.get(identifier, [])
         for occurrence, (old, new) in enumerate(zip(olds, news)):
@@ -226,15 +262,21 @@ def compare_streams(name, old_lines, new_lines, counts):
 # ------------------------------------------------------------------------------------------------------ the files
 
 def folder_files(folder):
-    """The dataset files of a folder (`*.json`, `*.json.zst`) by name without `.zst`."""
-    paths = glob.glob(os.path.join(folder, '*.json')) + glob.glob(os.path.join(folder, '*.json.zst'))
-    return {os.path.basename(path).removesuffix('.zst'): path for path in paths}
+    """The dataset files of a folder (`*.json`, `*.json.zst`) by name without `.zst`. Raises ValueError for a file that
+    the folder has in both forms (`x.json` and `x.json.zst`)."""
+    files = {}
+    for path in sorted(glob.glob(os.path.join(folder, '*.json')) + glob.glob(os.path.join(folder, '*.json.zst'))):
+        name = os.path.basename(path).removesuffix('.zst')
+        if name in files:
+            raise ValueError(f'{folder} has both {name} and {name}.zst')
+        files[name] = path
+    return files
 
 
 @contextlib.contextmanager
 def candidate_lines(path, jar):
     """The lines of `CandidateLists.java` on a dataset file (a pipe: the file is never loaded). Raises RuntimeError if
-    the program fails on a file read to its end."""
+    the decompression (`zstd`) or the program fails on a file read to its end."""
     process, stream = _open_stream(path)
     with stream:
         reader = subprocess.Popen([JAVA, '-Xmx2g', '-cp', jar, SOURCE], stdin=stream, stdout=subprocess.PIPE)
@@ -254,8 +296,9 @@ def candidate_lines(path, jar):
                 process.kill()
         reader.stdout.close()
         status = reader.wait()
-        if process:
-            process.wait()
+        decompression = process.wait() if process else 0
+    if complete[0] and decompression != 0:
+        raise RuntimeError(f'zstd failed on {path} (status {decompression})')
     if complete[0] and status != 0:
         raise RuntimeError(f'CandidateLists failed on {path}')
 
@@ -267,7 +310,11 @@ def run(old_folder, new_folder, jar, out=print):
         if not os.path.isdir(folder):
             out(f'error: no folder {folder}')
             return 2
-        files[folder] = folder_files(folder)
+        try:
+            files[folder] = folder_files(folder)
+        except ValueError as e:
+            out(f'error: {e}')
+            return 2
         if not files[folder]:
             out(f'error: no tokens dataset file (*.json, *.json.zst) in {folder}')
             return 2

@@ -85,14 +85,16 @@ printed by the test). With the fix all pass. Each part checked by a mutation: th
 fail). The fourth test fails on the package branch, not on the order: in its small fixture the root map gives the same
 order in both runs.
 
-`tools/gen/test_candidates_check.py` (33 tests): the order of `String.compareTo` (a supplementary character before
+`tools/gen/test_candidates_check.py` (42 tests): the order of `String.compareTo` (a supplementary character before
 U+FF5E, unlike the code points), the rule on parsed lines (sorted class names, generated names removed, a name removed
 that is not generated, a name added, a generated name kept, a candidate after the class names moved), the other fields
 of a datapoint and of a step, two datapoints with one name compared in their order, a datapoint or a test class of one
-folder only, test classes in another order, another class record; and the whole tool with `CandidateLists.java` on
+folder only, test classes in another order, the datapoints of a class in another order, another class record, nothing
+compared; and the whole tool with `CandidateLists.java` on
 dataset folders written by the test (identical, changed as allowed, another field of a step, a candidate removed, a
 candidate after the class names moved, a datapoint of one folder only, a `.json.zst` against a `.json`, an empty or
-missing folder, a file of one folder only).
+missing folder, a file of one folder only, two folders of files `[]`, the datapoints of a class in another order, a
+`.zst` whose decompression fails after its whole output, a file both plain and compressed in one folder).
 
 ## The comparison tool
 
@@ -102,14 +104,17 @@ project without loading them: each file goes as a stream through `CandidateLists
 datapoint (the file of the test class, the test prefix identifier, the md5 of the datapoint with the
 `nextPossibleProjectTokens` of every step replaced by an empty array, the md5 of each other field of the datapoint and
 of each step, so that a difference is named by its step and field, and the `nextPossibleProjectTokens` of every step)
-and one line per test class record. The two streams are read side by side, one test class at a time. Every field must be
+and one line per test class record. The two streams are read side by side, one test class at a time; the datapoints of
+a test class that both folders have must come in the same order (another order is another difference of the class).
+Every field must be
 equal except `nextPossibleProjectTokens`, which may differ only as this step allows: with `old'` the old list without
 the generated names, `new` has none, `len(old') == len(new)` and, with `s` the longest common suffix of `old'` and
 `new` and `k = len(new) - s`, `new[:k]` is `old'[:k]` sorted in the order of `String.compareTo`. Output: one line of
 counts (compared, identical, changed as allowed with the steps changed and the generated names removed, other
 differences, only in the old folder, only in the new folder), the problems of structure, the first 10 other differences
 (datapoint, step, field). Exit status 0 only without another difference, a datapoint of one folder only or a problem of
-structure; 2 on a usage error or an unreadable, missing or empty folder.
+structure; 2 on a usage error, an unreadable, missing or empty folder, a file both plain and compressed in one folder, a
+failed decompression (the status of `zstd` is checked), or when nothing was compared (never a pass on nothing).
 
 A limit of the rule: the data do not tell where the class block ends, so the rule accepts any prefix of the list sorted
 (the longest common suffix grows shorter when names after the class block move): a list sorted beyond the class block,
@@ -122,7 +127,7 @@ Sanity run on real data: `tmp/gen/ab/cand5h2/897128/output/raw-tokens-dataset-tr
 ## Verification
 
 675 Java tests pass (`mvn test`); the Python tests of the selection tools, one file at a time: `test_candidates_check.py`
-33, `test_selection_check.py` 52, `test_new_tests.py` 4.
+42, `test_selection_check.py` 52, `test_new_tests.py` 4.
 
 A/B on the corpus: `docs/issta2027-dataset-numbers.md`, section 8. The expected results of the regression corpus
 (`tools/ab/corpus.py`) hold the old order: every step that offers class names changes order there.

@@ -3,6 +3,7 @@
 
 The rule is tested on parsed lines; the tests of the whole tool run CandidateLists.java on dataset folders they write
 (they need jackson-core in ~/.m2, present after any build of the module: they fail without it)."""
+import contextlib
 import copy
 import io
 import json
@@ -130,6 +131,43 @@ class CompareClassTest(unittest.TestCase):
                          [('t_split_0', line(dp)), ('t_split_0', line(dp))], counts)
         self.assertEqual((1, 1), (counts.compared, counts.identical))
         self.assertEqual(([FILE + '#u_split_0'], [FILE + '#t_split_0[1]']), (counts.only_old, counts.only_new))
+        self.assertEqual(1, counts.exit_status())
+
+
+class DatapointOrderTest(unittest.TestCase):
+    def test_the_same_datapoints_in_another_order_are_another_difference_of_the_class(self):
+        a, b = datapoint([['A']], 'a_split_0'), datapoint([['A']], 'b_split_0')
+        counts = cc.Counts()
+        cc.compare_class(FILE, [('a_split_0', line(a)), ('b_split_0', line(b))],
+                         [('b_split_0', line(b)), ('a_split_0', line(a))], counts)
+        self.assertEqual((2, 2, 1), (counts.compared, counts.identical, counts.other))
+        self.assertEqual((FILE, '-'), counts.differences[0][:2])
+        self.assertIn('order of the datapoints', counts.differences[0][2])
+        self.assertEqual(1, counts.exit_status())
+
+    def test_a_datapoint_of_one_folder_only_is_not_an_order_difference(self):
+        a, b, c = (datapoint([['A']], name) for name in ('a_split_0', 'b_split_0', 'c_split_0'))
+        counts = cc.Counts()
+        cc.compare_class(FILE, [('a_split_0', line(a)), ('b_split_0', line(b)), ('c_split_0', line(c))],
+                         [('a_split_0', line(a)), ('c_split_0', line(c))], counts)
+        self.assertEqual((2, 2, 0, [FILE + '#b_split_0']), (counts.compared, counts.identical, counts.other, counts.only_old))
+        self.assertEqual([], counts.differences)
+
+    def test_two_datapoints_with_one_name_in_their_order_are_not_an_order_difference(self):
+        t, u = datapoint([['A']]), datapoint([['A']], 'u_split_0')
+        counts = cc.Counts()
+        cc.compare_class(FILE, [('t_split_0', line(t)), ('u_split_0', line(u)), ('t_split_0', line(t))],
+                         [('t_split_0', line(t)), ('u_split_0', line(u)), ('t_split_0', line(t))], counts)
+        self.assertEqual((3, 3, 0), (counts.compared, counts.identical, counts.other))
+
+
+class NothingComparedTest(unittest.TestCase):
+    def test_nothing_compared_and_nothing_to_report_is_an_error(self):
+        self.assertEqual(2, cc.Counts().exit_status())
+
+    def test_a_datapoint_of_one_folder_only_without_a_comparison_stays_a_difference(self):
+        counts = cc.Counts()
+        counts.only_in('old', [FILE + '#t_split_0'])
         self.assertEqual(1, counts.exit_status())
 
 
@@ -315,6 +353,69 @@ class WholeToolTest(unittest.TestCase):
         status, out = self.run_tool(old, self.dataset('new', self.two_datapoints(self.OLD_STEPS)))
         self.assertEqual(1, status, out)
         self.assertIn('oracles-datapoints-1-1.json', out)
+
+    def test_nothing_compared_is_an_error(self):
+        old, new = self.dataset('old', []), self.dataset('new', [])
+        self.dataset('old', [], file='oracles-datapoints-1-1.json')
+        self.dataset('new', [], file='oracles-datapoints-1-1.json')
+        status, out = self.run_tool(old, new)
+        self.assertEqual(2, status, out)
+        self.assertIn('nothing was compared', out)
+
+    def test_the_same_datapoints_of_a_class_in_another_order(self):
+        steps = self.OLD_STEPS
+        old = self.dataset('old', [class_record('ATest', [tokens_datapoint('t_split_0', steps),
+                                                          tokens_datapoint('v_split_0', copy.deepcopy(steps))])])
+        new = self.dataset('new', [class_record('ATest', [tokens_datapoint('v_split_0', copy.deepcopy(steps)),
+                                                          tokens_datapoint('t_split_0', copy.deepcopy(steps))])])
+        status, out = self.run_tool(old, new)
+        self.assertEqual(1, status, out)
+        self.assertIn('compared 2, identical 2', out)
+        self.assertIn('other difference: /src/test/java/p/ATestSTARSplitTest.java step - field the order of the datapoints', out)
+
+    def test_a_decompression_that_fails_after_its_output(self):
+        if not shutil.which('zstd'):
+            self.fail('no zstd')
+        old = self.dataset('old', self.two_datapoints(self.OLD_STEPS))
+        new = self.dataset('new', self.two_datapoints(self.OLD_STEPS))
+        path = os.path.join(new, 'oracles-datapoints-1-0.json')
+        subprocess.run(['zstd', '-q', '--rm', path], check=True)
+        # a whole zstd frame, then bytes that are not one: zstd writes the whole dataset, then fails (status 1)
+        with open(path + '.zst', 'ab') as f:
+            f.write(b'garbage!')
+        with stderr_of_children() as stderr:
+            status, out = self.run_tool(old, new)
+        self.assertEqual(2, status, out)
+        self.assertIn('zstd failed', out)
+        self.assertIn('oracles-datapoints-1-0.json.zst', out)
+        self.assertIn(b'zstd', stderr.getvalue())
+
+    def test_a_file_both_plain_and_compressed_in_one_folder(self):
+        if not shutil.which('zstd'):
+            self.fail('no zstd')
+        old = self.dataset('old', self.two_datapoints(self.OLD_STEPS))
+        path = os.path.join(old, 'oracles-datapoints-1-0.json')
+        subprocess.run(['zstd', '-q', '-k', path], check=True)
+        status, out = self.run_tool(old, self.dataset('new', self.two_datapoints(self.OLD_STEPS)))
+        self.assertEqual(2, status, out)
+        self.assertIn('oracles-datapoints-1-0.json', out)
+        self.assertIn('oracles-datapoints-1-0.json.zst', out)
+
+
+@contextlib.contextmanager
+def stderr_of_children():
+    """Redirects the file descriptor 2 (the standard error of the child processes, zstd) to a buffer for the block."""
+    saved = os.dup(2)
+    buffer = io.BytesIO()
+    with tempfile.TemporaryFile() as f:
+        os.dup2(f.fileno(), 2)
+        try:
+            yield buffer
+        finally:
+            os.dup2(saved, 2)
+            os.close(saved)
+            f.seek(0)
+            buffer.write(f.read())
 
 
 if __name__ == '__main__':
