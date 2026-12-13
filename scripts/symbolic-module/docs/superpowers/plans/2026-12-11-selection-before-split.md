@@ -552,7 +552,7 @@ these paths, and apply the rule to it):
   the branch "The name of a package, in a fully qualified class name", which reads
   `PackageIndex.publicClassesOf`)
 - Create: `src/test/java/star/tracto/preprocessing/ClassCandidatesOrderTokensTest.java`
-- Create: `tools/gen/candidates_check.py`, `tools/gen/test_candidates_check.py`
+- Create: `tools/gen/candidates_check.py`, `tools/gen/CandidateLists.java`, `tools/gen/test_candidates_check.py`
 - Create: `docs/fixes/step-55-class-candidates-order.md` (the format of `docs/fixes/step-54-anonymous-class-members.md`)
 - Modify: `docs/resume.md` (the row of Step 55 in the table of the steps, like the row of Step 54)
 - Modify: existing tests whose expected lists pin the old order of the class names (only the expected order).
@@ -583,7 +583,16 @@ Not changed: the own split class of an oracle stays not offered (Step 26); the c
 **Interfaces:**
 - Produces: `tools/gen/candidates_check.py <old tokens dataset folder> <new tokens dataset folder>`: compares two
   tokens datasets of one project (`*.json` or `*.json.zst` files of test class records, as `selection_check.py`
-  reads them; reuse its reading functions by import, do not copy them). A datapoint is
+  reads them; reuse its reading functions by import, do not copy them). The datasets are never loaded (one project
+  has up to 11 GB of tokens JSON, one test class record can exceed 1 GB): each file goes as a stream through
+  `tools/gen/CandidateLists.java`, a single-file program run as `selection_check.py` runs `DatapointHashes.java`
+  (`java -cp <jar with Jackson> CandidateLists.java`, option `--jar`, default `tmp/gen/ab/cand5.jar`), which
+  prints one JSON line per datapoint — the file of the test class, the test prefix identifier, the md5 of the
+  datapoint with the `nextPossibleProjectTokens` of every step replaced by an empty array, and the
+  `nextPossibleProjectTokens` of every step — and one line per test class record (as `DatapointHashes.java` does,
+  for the class records). The Python tool reads the two streams side by side, one test class at a time: the two
+  folders must hold the same files and the same test classes in the same order (a difference there is reported and
+  is exit 1; nothing is sorted or kept in memory beyond one test class). A datapoint is
   `(testClass.filePath, testPrefix.identifier)`; several datapoints with one name are compared in their order.
   For each pair, every field of the datapoint and of each token step must be equal, except
   `nextPossibleProjectTokens`, for which the allowed difference is: let `old'` be the old list without the names
@@ -619,7 +628,10 @@ Not changed: the own split class of an oracle stays not offered (Step 26); the c
     → exit 0; a step whose class block is reordered as the rule says → exit 0 and counted as allowed; generated
     names removed → exit 0 and counted; a candidate removed that is not a generated name → exit 1; a candidate
     after the class block moved → exit 1; another field of a step changed → exit 1; a datapoint only in one folder
-    → exit 1; an empty folder → exit 2; two datapoints with one name compared in order.
+    → exit 1; an empty folder → exit 2; two datapoints with one name compared in order. The rule is tested on
+    parsed lines (pure functions); at least one test runs the whole tool, `CandidateLists.java` included, on two
+    small dataset folders that the test writes (the Jackson jar: `jackson-core` in `~/.m2`, present after any build
+    of the module; the test fails, it does not skip, when no jar is found).
 - [ ] **Step 2:** run them: the Java tests fail on the order and on the generated classes (keep the output); the
   Python tests fail (no tool).
 - [ ] **Step 3:** implement the two rules and the tool. One helper for the ordered class names, used by both
