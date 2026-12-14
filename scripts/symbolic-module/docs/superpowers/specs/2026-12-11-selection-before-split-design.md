@@ -390,9 +390,60 @@ decided on 2026-12-13 to follow my three recommendations. They change this docum
     tokens datasets accordingly: without the selection against the first pass with this rule
     (`tools/gen/candidates_check.py`), with the selection against a full run of the same jar, byte for byte.
 
-Known limit, not changed: an oracle that names its own test class has, at that token, a target that is not among
+Known limit on 2026-12-13 (settled on 2026-12-14, items 13–16 below): an oracle that names its own test class has, at that token, a target that is not among
 the candidates (the generated classes are never offered, Step 26). On the corpus: 1 oracle. In my message of
 2026-12-11 I wrote that the class "must stay a candidate for its own oracles": that was wrong, it is not one today.
+
+## Amendments of 2026-12-14: the test's own class
+
+The author asked on 2026-12-14 to treat the oracle that names its own test class as a bug to manage properly. What
+the checks of that day showed (first pass, 270,529 oracles, 23,088 split classes; ledger of the plan):
+
+- 252 oracles name a generated class: 175 in code (fine-tuning 135, experiment 29, validation 11; 20 projects, 110
+  of them in yegor256/takes), 77 only inside a string literal;
+- such a datapoint is kept, and at the token of the class name its target is not among the candidates;
+- the class cannot simply be added to the candidates: after the name of a class the tokens stage describes that
+  class in the context of the next steps, with the body of every method, and the generated class holds every split
+  test with its assertion;
+- the **original** test class is a candidate today for its own split tests (it is a class of the package): chosen at
+  inference, it would be described with the bodies of the original tests;
+- the split renames the class with a regular expression on the printed text: also inside string literals (75
+  literals in 28 classes: names of resource files, expected values) and comments, and not when the name is a type
+  argument (2 classes);
+- one datapoint names its test class in two ways: `…STARSplitTest` in the prefix, the target and the class record,
+  `…STARSplitTestPrefix` in the bodies of the helper methods written into the context of the token steps.
+
+The author decided on 2026-12-14: these oracles are ignored for the training and for the experiments, and reported
+(the original name must not be offered either: it would show the model the original tests). Items 13–15 follow
+from it; item 16 waits for the author's choice of the word.
+
+13. **An oracle that names its own test class is not generated.** A row of the census is *excluded* when its target,
+    outside string literals, character literals, text blocks and comments, contains an identifier equal to a form of
+    the name of its test class: the original name, or that name followed by one of the suffixes of the generated
+    classes. An excluded row stays in the census with `"excluded": "names-own-test-class"`, is not eligible, has no
+    key and no rank, and is never selected, in a fine-tuning project and in an experiment or validation project
+    alike; every other row has `"excluded": null`. The statistics count the rows the exclusion removed from the
+    eligible ones (`assertionsExcluded`, by reason). The check is by name: an identifier that only has the name of
+    the test class (another class of that name, a variable) is excluded too.
+14. **The split renames names, not text.** The renaming of the test class (`TestUtils.renameTestClass`, used for the
+    normalized class, the split class, the prefix class and the target of a census row) applies to the code of the
+    text only, not to its string literals, character literals, text blocks and comments, and to whole identifiers:
+    an identifier equal to the name, not preceded by a dot. So a type argument (`Consumer<CalcTest>`) is renamed,
+    `"CalcTest.json"` is not, and a name after a dot stays as today.
+15. **A split test never meets its own test class in the tokens stage.** For the datapoints of a test class, in the
+    dataset and at inference: no form of that class is offered as a class name (at the start of an expression and
+    after the name of its package); wherever the members of a form of that class are listed or the class is
+    described, its test methods are left out; and no text of a datapoint names the prefix class: a record taken
+    from the prefix class file names the class as the split class does (the only place left is `prefixFilePath`).
+16. **The label of the generated classes** (`STAR`): the author does not like it and asked my opinion (2026-12-14).
+    Mine: replace it before the final run (`_NormalizedTest`, `_SplitTest`, `_SplitTestPrefix`, with a report of any
+    project that already has a class of such a name). Not decided yet.
+
+The constraint "with the selection switched off the module behaves exactly as today" now reads, against the jar of
+2026-12-13 (`sel2.jar`): the oracles dataset has the same bytes except in a class whose text has the name of the
+class in a string literal, a comment or a position the old renaming missed; a tokens datapoint differs only by the
+name of its own original test class, which is no longer among the class names, and by the name of the prefix
+class, replaced with the name of the split class. Both are checked by rule, not assumed.
 
 ## Decisions and who made them
 
@@ -411,6 +462,13 @@ the candidates (the generated classes are never offered, Step 26). On the corpus
   between the dataset and the inference); only the class names are sorted (the other candidates have had a fixed
   order since Steps 21, 24 and 51); only `StackOverflowError` is caught; the own split class of an oracle stays
   not offered.
+- The author (2026-12-14): the class names in alphabetical order are fine (the list can be shuffled when the prompt
+  is built); the oracles that name their own test class are ignored for the training and the experiments, and
+  reported; the original name must not be offered.
+- My calls on 2026-12-14, for the author to check: the exclusion happens in the census (the row stays, with its
+  reason); it is decided by name, not by resolving the name; the original test class is no longer a candidate for
+  its own split tests; the split no longer renames inside string literals and comments, and renames whole
+  identifiers; the context names the class as the split class does.
 - From the author's earlier decisions (2026-11-30, 2026-12-03/04), as I read them, for the author to check: no limit
   for the experiment and validation projects at generation time; every oracle of their new tests is generated and
   the choice is made at evaluation time. (On 2026-12-11 I had first proposed the ranks 1–10 among their targets; the

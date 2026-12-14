@@ -681,6 +681,230 @@ Task 8 (AC power, more than 300 GiB free). A failing check stops the task and is
 
 ---
 
+## Second follow-up round: the test's own class (2026-12-14)
+
+The author decided on 2026-12-14 that an oracle that names its own test class is ignored and reported (spec,
+"Amendments of 2026-12-14", items 13–16). Tasks 13, 14 and 15 are built in this order (14 uses a class of 13; 15
+relies on 13: no remaining target names the class). Task 16 waits for the author's choice of the word. Task 17
+runs the checks again. Jar before this round: `tmp/gen/ab/sel2.jar` (code of 23d1e6ce); 675 Java tests.
+
+### Task 13: An oracle that names its own test class is excluded in the census
+
+**Files:**
+- Create: `src/main/java/star/tracto/preprocessing/utils/JavaLexicalText.java`,
+  `src/main/java/star/tracto/preprocessing/utils/OwnTestClass.java`
+- Modify: `src/main/java/star/tracto/preprocessing/utils/CensusRow.java`, `OracleCensus.java`, `OracleRanking.java`
+  (only if it builds rows), `OracleSelection.java` (statistics)
+- Modify: `tools/gen/selection_check.py`, `docs/oracles-dataset-config.md` (the census row and the statistics)
+- Test: `JavaLexicalTextTest.java`, `OwnTestClassTest.java` (new, same package under `src/test/java`),
+  `OracleCensusTest.java`, `OracleRankingTest.java` or `OracleSelectionTest.java` (where the ranking of rows is
+  tested today), `OraclesDatasetSelectionTest.java`, `tools/gen/test_selection_check.py`
+
+**Why:** spec item 13. First pass: 175 of 270,529 oracles name their own test class in code; at the token of the
+name their target is not among the candidates, and the class cannot be offered without showing the split tests.
+
+**Interfaces (all package-private, final classes with a private constructor):**
+- `JavaLexicalText`: `record Segment(boolean code, String text)`;
+  `static List<Segment> segments(String text)`: the text cut into code and non-code segments, in order; the
+  concatenation of the segment texts is the input, always. Non-code: a string literal (`"…"`, with `\"` and `\\`
+  inside), a character literal (`'"'`, `'\''`), a text block (`"""…"""`), a line comment (`//` to the end of the
+  line, the line break is code), a block comment (`/*…*/`, Javadoc included). A literal or comment that does not
+  end takes the rest of the text. No other lexical rule (no unicode escapes).
+- `OwnTestClass`: `static final String REASON = "names-own-test-class"`;
+  `static String original(String name)`: the name without the suffix of a generated class (`NamingConvention`
+  `NORMALIZED_TEST_CLASS`, `TEST_SPLIT_CLASS`, `TEST_PREFIX_SPLIT_CLASS`; the longest matching suffix), or the name
+  itself; `static Set<String> forms(String name)`: `original(name)` and `original(name)` followed by each of the
+  three suffixes; `static boolean namedIn(String javaText, String name)`: whether a code segment of the text
+  contains an identifier (a maximal run of `Character.isJavaIdentifierPart` characters) equal to a form.
+- `CensusRow`: a new component `@JsonProperty("excluded") String excluded` right after `eligible` (so the line reads
+  `…,"eligible":false,"excluded":"names-own-test-class","key":null,"rank":null,"selected":false`); `null` for a row
+  that is not excluded, written as `"excluded":null`.
+- `OracleCensus`: every row (split rows and the row of a test case left whole) gets
+  `excluded = OwnTestClass.namedIn(<its target, as printed in the row>, <normalized name>) ? REASON : null` and
+  `eligible = <today's rule> && excluded == null`.
+- Statistics of the oracles stage: `assertionsExcluded`: a map reason → number of excluded rows that today's rule
+  alone would make eligible (every excluded row of a fine-tuning project; with a "new tests" file, the excluded
+  rows of the new tests). Always present with a selection (`{}` when none).
+- `selection_check.py`: a new line `excluded`: for every row, the tool decides from `class` and `target` alone
+  whether the target names the test class (its own implementation of the rule above, the generated suffixes written
+  in the tool) and compares with the row: `PASS <id> <label> excluded: <n> rows, <k> excluded, 0 with another
+  value`, `FAIL` with the first rows otherwise; and an excluded row that is eligible, ranked or selected is a
+  `FAIL`. The check `new tests` no longer counts as missing a reference datapoint whose row is excluded, and says
+  how many it left out for that reason. No other line changes meaning.
+
+- [ ] **Step 1: the failing tests.**
+  - `JavaLexicalTextTest`: `theSegmentsAlwaysGiveBackTheText` (ten texts, the ones below included, also `""`,
+    an unterminated `"abc` and an unterminated `/* x`); `aStringLiteralIsNotCode` (`a("x\"y", b)` → code `a(`,
+    non-code `"x\"y"`, code `, b)`); `aCharacterLiteralIsNotCode` (`f('"', '\'', x)`: `x` is code, the quotes are
+    not the start of a string); `aTextBlockIsNotCode` (`s = """\n a "b" c\n """; t`); `aLineCommentEndsAtTheLineBreak`
+    (`a // b "c\nd` → `d` is code); `aBlockCommentIsNotCode` (`a /* b "c */ d` and a Javadoc).
+  - `OwnTestClassTest`: `theFormsOfAName` (`CalcTest`, `CalcTestSTARNormalizedTest`, `CalcTestSTARSplitTest`,
+    `CalcTestSTARSplitTestPrefix` all give the same four forms; `original` of each is `CalcTest`);
+    `namedInCode` — true for `assertEquals(3, CalcTestSTARSplitTest.three());`, `new CalcTestSTARSplitTest()`,
+    `CalcTestSTARSplitTest::three`, `(CalcTestSTARSplitTest) x`, `List<CalcTestSTARSplitTest>`,
+    `CalcTestSTARSplitTest.class`, `com.acme.CalcTest.three()` (the original name, after a dot) and
+    `Consumer<CalcTest>`; false for `assertEquals("CalcTestSTARSplitTest.json", name)`,
+    `assertTrue(s.contains("CalcTest"))`, `OtherCalcTest.three()`, `CalcTestSTARSplitTestHelper.x()`,
+    `calcTest.three()`, and for a target with the name only in a `/* comment */`.
+  - `OracleCensusTest`: `aRowThatNamesItsOwnTestClassIsExcluded`: the fixture of
+    `targetNamesTheSplitClassWhenTheAssertionNamesItsOwnTestClass`: the row of `assertEquals(3, CalcTest.three())`
+    has `excluded` = `names-own-test-class`, `eligible` false; the other rows have `excluded` null and `eligible`
+    true; the same for the row of a test case left whole; with a "new tests" set that holds the test, the row is
+    still not eligible. `aNameInsideAStringDoesNotExclude`: `assertEquals("CalcTest", name())` → not excluded.
+    `theFileHasOneLinePerRowAndReadsBack` extended: the line of an excluded row holds
+    `"eligible":false,"excluded":"names-own-test-class","key":null,"rank":null,"selected":false`, a normal line holds
+    `"excluded":null`.
+  - Ranking (where `OracleRanking.rank` is tested): `anExcludedRowHasNoRankAndFreesItsPlace`: a group of three rows
+    with the same group, the first by key excluded and not eligible: it gets no key, no rank, not selected; the two
+    others get ranks 1 and 2.
+  - `OraclesDatasetSelectionTest`: `anOracleThatNamesItsOwnTestClassIsNotGenerated`: the oracles stage with the
+    selection on a class with one such assertion and one normal assertion in the same test: one datapoint (the
+    normal one); the statistics hold `assertionsExcluded` = `{"names-own-test-class": 1}`, `assertionsEligible` 1,
+    `assertionsListed` 2, `selectedWithoutDatapoint` empty, `targetMismatches` empty.
+    `aTargetThatNamesItsOwnTestClassIsNotAMismatch` (Task 9) is rewritten for the new behaviour or removed, with a
+    note in the report saying which and why.
+  - `test_selection_check.py`: the rule in Python on the same true and false targets as `OwnTestClassTest`
+    (kept in step with it by hand); `excluded` line: PASS on a consistent census, FAIL when an excluded row is
+    eligible, when a row that names its class is not excluded, and when a row is excluded without naming it; the
+    `new tests` check with an excluded row whose datapoint the reference has: not missing, counted as left out.
+- [ ] **Step 2:** run them: they fail.
+- [ ] **Step 3:** implement.
+- [ ] **Step 4:** the focused tests, then the whole suite (`mvn test 2>&1 | tail -30`: 675 before this task, never
+  fewer) and the Python tests one file at a time.
+- [ ] **Step 5:** commit
+  `[SYMBOLIC MODULE] Census: an oracle that names its own test class is excluded, with its reason`.
+
+### Task 14: The split renames whole identifiers in code, nothing else
+
+**Files:**
+- Modify: `src/main/java/star/tracto/preprocessing/utils/TestUtils.java` (`renameTestClass`)
+- Test: `src/test/java/star/tracto/preprocessing/utils/TestUtilsSplitTest.java`
+
+**Why:** spec item 14. The regular expression runs on the printed text of the class: it renames inside string
+literals (first pass: 75 literals in 28 classes of 23 projects, such as
+`"./src/test/resources/JsonMergeUtilsTestSTARSplitTest.json"`) and comments, and misses a name followed by `>`
+(`Consumer<EventProcessorTest>`, 2 classes).
+
+**Interfaces:**
+- Consumes: `JavaLexicalText.segments` (Task 13).
+- `TestUtils.renameTestClass(String text, String className, NamingConvention namingConvention)` keeps its signature
+  and its replacement; it replaces, in the code segments of the text only, every identifier equal to `className`
+  that is not preceded by a dot: the pattern is
+  `(?<![\p{javaJavaIdentifierPart}.])` + `Pattern.quote(className)` + `(?!\p{javaJavaIdentifierPart})`, applied to
+  each code segment (the replacement through `Matcher.quoteReplacement`). The non-code segments are copied.
+
+- [ ] **Step 1: the failing tests** in `TestUtilsSplitTest` (class name `CalcTestSTARNormalizedTest`,
+  `TEST_SPLIT_CLASS`, unless said otherwise):
+  - `aNameInsideAStringLiteralIsNotRenamed`: `load("CalcTestSTARNormalizedTest.json"); CalcTestSTARNormalizedTest.x();`
+    → the string unchanged, the call renamed; the same with a text block and with `'"'` before the call.
+  - `aNameInsideACommentIsNotRenamed`: a line comment, a block comment and a Javadoc with `{@link CalcTestSTARNormalizedTest}`.
+  - `aNameIsRenamedWhateverFollowsIt`: `Consumer<CalcTestSTARNormalizedTest> c`, `CalcTestSTARNormalizedTest[] a`,
+    `CalcTestSTARNormalizedTest<T> g`, `(CalcTestSTARNormalizedTest) o`, `CalcTestSTARNormalizedTest::m`,
+    `x instanceof CalcTestSTARNormalizedTest`, and the name as the last characters of the text.
+  - `onlyAWholeIdentifierIsRenamed`: `OtherCalcTestSTARNormalizedTest.x()`, `My_CalcTestSTARNormalizedTest.x()`,
+    `CalcTestSTARNormalizedTestHelper.x()` and `com.acme.CalcTestSTARNormalizedTest.x()` unchanged.
+  - `aNameWithADollarIsRenamedLiterally`: class name `Calc$TestSTARNormalizedTest`.
+  - `renameTestClassIsTheRenamingOfTheSplit` (Task 9) stays green unchanged.
+  - A split of a fixture class (through `TestUtils.splitTest` or the stage, as the other tests of this file do)
+    whose test loads `"CalcTest.json"` and declares `Consumer<CalcTest> c`: the split class and the prefix class
+    hold `"CalcTest.json"` and `Consumer<CalcTestSTARSplitTest>` / `Consumer<CalcTestSTARSplitTestPrefix>`.
+- [ ] **Step 2:** run them: they fail.
+- [ ] **Step 3:** implement.
+- [ ] **Step 4:** the focused tests, then the whole suite. An existing test that fails because it expected a name
+  renamed inside a string or a comment is corrected and listed in the report with its old and new expectation; no
+  other existing test changes.
+- [ ] **Step 5:** commit `[SYMBOLIC MODULE] Split: the test class is renamed as an identifier in code, not as text`.
+
+### Task 15: A split test never meets its own test class in the tokens stage (Step 56)
+
+**Files:**
+- Modify: `src/main/java/star/tracto/preprocessing/utils/TokensUtils.java` (and `TestUtils.java`, `TestClassScope.java`
+  only where the rules below need it)
+- Modify: `tools/gen/candidates_check.py`, `tools/gen/CandidateLists.java`, `tools/gen/test_candidates_check.py`
+- Create: `docs/fixes/step-56-own-test-class.md`; modify `docs/resume.md` (the row of Step 56)
+- Test: `src/test/java/star/tracto/preprocessing/utils/OwnTestClassTokensTest.java` (new; `TokensFixture`)
+
+**Why:** spec item 15. Today the original test class is a class candidate for its own split tests (vavr:
+`RedBlackTreeTest` among the 248 class names of a step of `RedBlackTreeTestSTARSplitTest`); after a class name the
+stage describes the class with the body of every method (`TestUtils.processTypeDeclarationForContextualInfo`), so
+the original tests would be in the context. And the bodies of the helper methods written into the context come
+from the prefix class file and say `…STARSplitTestPrefix`, while the prefix, the target and the class record of
+the same datapoint say `…STARSplitTest` (takes, first pass: `…STARSplitTestPrefix.CONTENT_LENGTH` 948 times).
+
+**Rules (the dataset and the inference alike; "form" = `OwnTestClass.forms` of the test class of the datapoint):**
+1. No form of the test class is offered as a class name: not among the class names of a step
+   (`classNameCandidates`), not after the name of its package. Another test class of the package is offered as
+   today.
+2. Wherever the stage lists the members of a class that is a form of the test class, or writes its record into the
+   contextual information (reached through `this`, a variable, a field, a parameter or a return value of that
+   type), the test methods (`TestClassScope.isTestMethod`) are left out, as they are today for a call without a
+   receiver.
+3. No string of a tokens datapoint contains the name of the prefix class of its test class, except the value of
+   `prefixFilePath`: where a record comes from the prefix class file, the name of the prefix class is written as
+   the name of the split class.
+
+- [ ] **Step 1: the failing tests** (`OwnTestClassTokensTest`, each on the dataset; rules 1 and 3 also at inference):
+  - `noFormOfTheOwnTestClassIsOfferedAsAClassName`: a fixture with `CalcTest` and `OtherTest` in one package: for
+    every step of every oracle of `CalcTest`, none of the four forms is in `nextPossibleProjectTokens`; `OtherTest`
+    is, at the steps that offer class names; after the name of the package (`assertEquals(1, com.acme.Calc.one())`
+    style target) the candidates hold `OtherTest` and no form of `CalcTest`.
+  - `theTestMethodsOfTheOwnClassAreNeverOfferedNorDescribed`: a fixture whose test declares
+    `CalcTest other = new CalcTest();` and asserts `assertEquals(1, other.helper());`, plus a second test with two
+    assertions: for every step of every oracle, no candidate and no record of the contextual information is a
+    method named `…_split_<n>` or a test method of a form of the class, and no `body` in the contextual
+    information contains the text of the target of the datapoint or of another datapoint of the class.
+    (If the census excludes this oracle because `CalcTest` is named in the prefix only, it is still generated: the
+    exclusion looks at the target.)
+  - `noTextOfADatapointNamesThePrefixClass`: a fixture whose helper method uses `CalcTest.LIMIT`: the serialized
+    datapoint contains `CalcTestSTARSplitTest.LIMIT` in the body of the helper in the contextual information, and
+    the string `STARSplitTestPrefix` only in `prefixFilePath`.
+  - `ClassCandidatesOrderTokensTest` (Step 55) stays green; a test of it that expected the original test class
+    among the candidates is corrected and listed in the report.
+  - `test_candidates_check.py`: the tool accepts, as allowed differences between an old and a new tokens folder,
+    (a) the original name of the datapoint's own test class missing from the new candidate lists, and (b) the name
+    of the prefix class in the old strings where the new ones have the name of the split class; it counts both; any
+    other difference is still reported and fails; a new list that still holds a form of its own test class fails.
+- [ ] **Step 2:** run them: they fail. Record in the report, for the fixture of the second test, what the stage did
+  before (whether the test methods were offered or described).
+- [ ] **Step 3:** implement. Say in the report where each rule is enforced and why no other path can offer or
+  describe the class.
+- [ ] **Step 4:** the focused tests, the whole suite, the Python tests one file at a time.
+- [ ] **Step 5:** `docs/fixes/step-56-own-test-class.md` and the row of `docs/resume.md`; commit
+  `[SYMBOLIC MODULE] Step 56: a split test is never offered its own test class, nor shown its test methods; the context names the class as the split does`.
+
+### Task 16: The label of the generated classes
+
+Waits for the author (spec item 16). If the word changes: `NamingConvention` and every place that writes the
+suffixes (17 source files, 12 tools, and the author's `rqs/utils/extract_test_classes_fqn.py`,
+`rqs/RQ1_RQ2_llm_effectiveness_claude_sonnet.py`, `rqs/bash/rq2_correctness_all.sh`,
+`rqs/bash/rq2_correctness_successful.sh`, `scripts/neural-module/finetune_json.py`), a report of a project that
+already has a class with such a name, and the check: the output of the jar before, with the names replaced, equals
+the output of the new jar byte for byte. To be written as a task when the word is known.
+
+### Task 17: The checks on the corpus again, and their record
+
+Run by the controller, as Tasks 8 and 12. Jar `tmp/gen/ab/sel3.jar` (after Tasks 13–15; `sel4.jar` after Task 16),
+constant identity hash, labels `sel3-*`.
+
+- [ ] **Step 1:** `mvn clean package`; the whole suite green; the sha256 of the jar in the ledger.
+- [ ] **Step 2 (regression corpus of the tokens stage):** `corpus.py prepare` again (the oracles stage changed),
+  then `corpus.py check` with `sel2.jar` and with `sel3.jar`: no oracle worse; `candidates_check.py` between the
+  two: only the allowed differences. Then `corpus.py accept`, commit `expected.json`.
+- [ ] **Step 3 (without the selection, 33 projects, against `sel2-off`):** oracles datasets: byte-identical, except
+  the classes listed by a scan of the `sel2-off` split files for the name of the class in a string literal, a
+  comment or a position the old renaming missed; each of those compared by hand or by rule and listed. Tokens:
+  `candidates_check.py` exit 0 on every project.
+- [ ] **Step 4 (with the selection, reference = `sel3-off`):** every line of `selection_check.py` as in Task 12,
+  plus `excluded`. The census against `sel2-on`: the same rows; differences only in excluded rows and in the ranks
+  of their groups.
+- [ ] **Step 5 (projects that hold the cases):** the corpus has one such oracle (vavr). Add yegor256/takes
+  (1567862, 110 oracles of this kind), kiegroup or the project 94602013 (`AppPathsTest`, names in strings),
+  3263525 (`JsonMergeUtilsTest`, a resource file) and 6368482 (`EventProcessorTest`, the type argument), each
+  without and with the selection: the excluded rows are the ones the first pass shows; the string literals are the
+  ones of the source; no context holds a split test method (scratch scan of 14 Dec, to be kept as a check).
+- [ ] **Step 6:** the same again (second run, default hash); druid and firebase as in Task 12.
+- [ ] **Step 7:** the numbers document; commit.
+
 ## Notes for the executor
 
 - The identifiers of the first pass: a datapoint is `(file of the test class, test prefix identifier)`; the test
