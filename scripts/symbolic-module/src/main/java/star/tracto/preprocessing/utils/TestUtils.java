@@ -433,11 +433,12 @@ public class TestUtils {
     }
 
     /**
-     * Renames the occurrences of a test class name in a text, as the split does: a regular expression that keeps the
-     * name when a letter, a digit or a dot comes before it and requires a separator after it (so {@code
-     * Other<name>.x()} and {@code com.acme.<name>.x()} are not renamed). For the split naming conventions the new name
-     * is the name without the normalized convention, followed by the convention; for the others, the name followed by
-     * the convention.
+     * Renames the occurrences of a test class name in a text, as the split does: every identifier equal to the name,
+     * in the code of the text only (the string literals, character literals, text blocks and comments are copied as
+     * they are, see {@link JavaLexicalText}). An identifier is a whole name: it is not part of a longer one (a Java
+     * identifier character before or after it) and it does not come after a dot (so {@code Other<name>.x()} and
+     * {@code com.acme.<name>.x()} are not renamed). For the split naming conventions the new name is the name without
+     * the normalized convention, followed by the convention; for the others, the name followed by the convention.
      *
      * @param text             the text (for example the printed compilation unit, or one statement)
      * @param className        the name of the test class as it is in the text
@@ -445,17 +446,20 @@ public class TestUtils {
      * @return the text with the renamed occurrences
      */
     static String renameTestClass(String text, String className, NamingConvention namingConvention) {
-        // Regex pattern with capturing groups
-        String regex = "(?<![\\dA-Za-z\\.])(" + className + ")(?=[\\s.,:;{}()]+)";
-        // Replacement string
+        Pattern pattern = Pattern.compile("(?<![\\p{javaJavaIdentifierPart}.])" + Pattern.quote(className)
+                + "(?!\\p{javaJavaIdentifierPart})");
         String replacement = className;
         if (namingConvention == NamingConvention.TEST_SPLIT_CLASS || namingConvention == NamingConvention.TEST_PREFIX_SPLIT_CLASS) {
             replacement = replacement.replace(NamingConvention.NORMALIZED_TEST_CLASS.getConventionName(), "") + namingConvention.getConventionName();
         } else {
             replacement += namingConvention.getConventionName();
         }
-        // Replace all occurrences
-        return text.replaceAll(regex, replacement);
+        String quoted = Matcher.quoteReplacement(replacement);
+        StringBuilder renamed = new StringBuilder(text.length());
+        for (JavaLexicalText.Segment segment : JavaLexicalText.segments(text)) {
+            renamed.append(segment.code() ? pattern.matcher(segment.text()).replaceAll(quoted) : segment.text());
+        }
+        return renamed.toString();
     }
 
     /**

@@ -1013,4 +1013,81 @@ class TestUtilsSplitTest {
         // the name after a dot is not renamed: the behaviour of the split
         assertEquals("com.acme.CalcTestSTARNormalizedTest.x()", TestUtils.renameTestClass("com.acme.CalcTestSTARNormalizedTest.x()", name, split));
     }
+
+    private static final String NORMALIZED = "CalcTestSTARNormalizedTest";
+
+    private static String rename(String text) {
+        return TestUtils.renameTestClass(text, NORMALIZED, NamingConvention.TEST_SPLIT_CLASS);
+    }
+
+    @Test
+    void aNameInsideAStringLiteralIsNotRenamed() {
+        assertEquals("load(\"CalcTestSTARNormalizedTest.json\"); CalcTestSTARSplitTest.x();",
+                rename("load(\"CalcTestSTARNormalizedTest.json\"); CalcTestSTARNormalizedTest.x();"));
+        assertEquals("load(\"\"\"\n CalcTestSTARNormalizedTest.json\n\"\"\"); CalcTestSTARSplitTest.x();",
+                rename("load(\"\"\"\n CalcTestSTARNormalizedTest.json\n\"\"\"); CalcTestSTARNormalizedTest.x();"));
+        assertEquals("f('\"'); load(\"CalcTestSTARNormalizedTest\"); CalcTestSTARSplitTest.x();",
+                rename("f('\"'); load(\"CalcTestSTARNormalizedTest\"); CalcTestSTARNormalizedTest.x();"));
+    }
+
+    @Test
+    void aNameInsideACommentIsNotRenamed() {
+        assertEquals("a(); // CalcTestSTARNormalizedTest\nCalcTestSTARSplitTest.x();",
+                rename("a(); // CalcTestSTARNormalizedTest\nCalcTestSTARNormalizedTest.x();"));
+        assertEquals("a(/* CalcTestSTARNormalizedTest */); CalcTestSTARSplitTest.x();",
+                rename("a(/* CalcTestSTARNormalizedTest */); CalcTestSTARNormalizedTest.x();"));
+        assertEquals("/** See {@link CalcTestSTARNormalizedTest} */\nCalcTestSTARSplitTest.x();",
+                rename("/** See {@link CalcTestSTARNormalizedTest} */\nCalcTestSTARNormalizedTest.x();"));
+    }
+
+    @Test
+    void aNameIsRenamedWhateverFollowsIt() {
+        for (String shape : new String[]{"Consumer<%s> c", "%s[] a", "%s<T> g", "(%s) o", "%s::m",
+                "x instanceof %s", "y = %s"}) {
+            assertEquals(shape.formatted("CalcTestSTARSplitTest"), rename(shape.formatted(NORMALIZED)), shape);
+        }
+    }
+
+    @Test
+    void onlyAWholeIdentifierIsRenamed() {
+        for (String text : new String[]{"OtherCalcTestSTARNormalizedTest.x()", "My_CalcTestSTARNormalizedTest.x()",
+                "CalcTestSTARNormalizedTestHelper.x()", "com.acme.CalcTestSTARNormalizedTest.x()"}) {
+            assertEquals(text, rename(text), text);
+        }
+    }
+
+    @Test
+    void aNameWithADollarIsRenamedLiterally() {
+        assertEquals("Calc$TestSTARSplitTest.x(); Calc$TestSTARSplitTest y;",
+                TestUtils.renameTestClass("Calc$TestSTARNormalizedTest.x(); Calc$TestSTARNormalizedTest y;",
+                        "Calc$TestSTARNormalizedTest", NamingConvention.TEST_SPLIT_CLASS));
+    }
+
+    @Test
+    void theSplitAndThePrefixKeepTheNameInAStringAndRenameItInAGenericType() throws IOException {
+        Path normalizedFile = repo.writeTestClass("com/acme/CalcTestSTARNormalizedTest.java", """
+                package com.acme;
+
+                import java.util.function.Consumer;
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTestSTARNormalizedTest {
+                    @Test
+                    public void testLoad() {
+                        Consumer<CalcTestSTARNormalizedTest> c = null;
+                        String s = "CalcTest.json";
+                        assertEquals("CalcTest.json", s);
+                    }
+                }
+                """);
+
+        Pair<Path, Path> result = assertDoesNotThrow(
+                () -> TestUtils.splitTest(FixtureRepo.CONFIG, repo.root, normalizedFile, repo.output));
+
+        String split = Files.readString(result.getValue0());
+        String prefix = Files.readString(result.getValue1());
+        assertTrue(split.contains("\"CalcTest.json\"") && split.contains("Consumer<CalcTestSTARSplitTest>"), split);
+        assertTrue(prefix.contains("\"CalcTest.json\"") && prefix.contains("Consumer<CalcTestSTARSplitTestPrefix>"), prefix);
+    }
 }
