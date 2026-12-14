@@ -17,12 +17,14 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
  * @param group       the group of the assertion (see {@link AssertionKinds})
  * @param variant     the variant of the assertion (see {@link AssertionKinds})
  * @param eligible    whether the row takes part in the ranking
+ * @param excluded    the reason why the row can never be selected ({@link OwnTestClass#REASON}); {@code null} when the
+ *                    row is not excluded. An excluded row is not eligible
  * @param key         the seeded key of the row; {@code null} when the row is not eligible
  * @param rank        the rank of the row in its group, from 1; {@code null} when the row is not eligible
  * @param selected    whether the row is selected for the split
  */
 @JsonPropertyOrder({"class", "file", "test", "testOrdinal", "index", "target", "group", "variant", "eligible",
-        "key", "rank", "selected"})
+        "excluded", "key", "rank", "selected"})
 record CensusRow(
         @JsonProperty("class") String clazz,
         @JsonProperty("file") String file,
@@ -33,6 +35,7 @@ record CensusRow(
         @JsonProperty("group") String group,
         @JsonProperty("variant") String variant,
         @JsonProperty("eligible") boolean eligible,
+        @JsonProperty("excluded") String excluded,
         @JsonProperty("key") String key,
         @JsonProperty("rank") Integer rank,
         @JsonProperty("selected") boolean selected

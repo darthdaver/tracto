@@ -8,6 +8,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -23,7 +24,7 @@ class OracleRankingTest {
 
     private static CensusRow row(String file, String clazz, String test, int index, String group, String variant,
                                  boolean eligible) {
-        return new CensusRow(clazz, file, test, 0, index, "assertTrue(x)", group, variant, eligible, null, null, false);
+        return new CensusRow(clazz, file, test, 0, index, "assertTrue(x)", group, variant, eligible, null, null, null, false);
     }
 
     private static CensusRow row(int index, String group, String variant) {
@@ -159,14 +160,30 @@ class OracleRankingTest {
     }
 
     @Test
-    void theRowIsWrittenWithTheTwelveNamesInOrderAndReadBack() throws Exception {
+    void theRowIsWrittenWithTheThirteenNamesInOrderAndReadBack() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
-        CensusRow absent = new CensusRow("a.T", "a/T.java", "t", 2, 3, "assertTrue(x)", "g", "v", false, null, null, false);
+        CensusRow absent = new CensusRow("a.T", "a/T.java", "t", 2, 3, "assertTrue(x)", "g", "v", false, null, null, null, false);
         assertEquals("{\"class\":\"a.T\",\"file\":\"a/T.java\",\"test\":\"t\",\"testOrdinal\":2,\"index\":3,"
-                + "\"target\":\"assertTrue(x)\",\"group\":\"g\",\"variant\":\"v\",\"eligible\":false,\"key\":null,"
+                + "\"target\":\"assertTrue(x)\",\"group\":\"g\",\"variant\":\"v\",\"eligible\":false,\"excluded\":null,\"key\":null,"
                 + "\"rank\":null,\"selected\":false}", mapper.writeValueAsString(absent));
         assertEquals(absent, mapper.readValue(mapper.writeValueAsString(absent), CensusRow.class));
-        CensusRow present = new CensusRow("a.T", "a/T.java", "t", 2, 3, "assertTrue(x)", "g", "v", true, "ab", 4, true);
+        CensusRow present = new CensusRow("a.T", "a/T.java", "t", 2, 3, "assertTrue(x)", "g", "v", true, null, "ab", 4, true);
         assertEquals(present, mapper.readValue(mapper.writeValueAsString(present), CensusRow.class));
+    }
+
+    @Test
+    void anExcludedRowHasNoRankAndFreesItsPlace() {
+        CensusRow first = row("a.T", "t", 0, "g", "A", false);
+        CensusRow excluded = new CensusRow(first.clazz(), first.file(), first.test(), 0, 0, "assertTrue(T.x())", "g", "A",
+                false, OwnTestClass.REASON, null, null, false);
+        List<CensusRow> rows = List.of(excluded, row(1, "g", "A"), row(2, "g", "A"));
+
+        List<CensusRow> ranked = OracleRanking.rank(rows, SEED, PROJECT, null);
+
+        assertEquals(excluded, ranked.get(0));
+        assertNull(ranked.get(0).key());
+        assertNull(ranked.get(0).rank());
+        assertFalse(ranked.get(0).selected());
+        assertEquals(Set.of(1, 2), Set.of(ranked.get(1).rank(), ranked.get(2).rank()));
     }
 }

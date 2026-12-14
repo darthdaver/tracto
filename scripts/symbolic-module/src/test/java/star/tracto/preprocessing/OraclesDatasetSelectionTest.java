@@ -61,7 +61,8 @@ class OraclesDatasetSelectionTest {
 
         assertFalse(Files.exists(today.output().resolve("oracles-census")), "No census without a selection");
         JsonNode statistics = readJson(today.statistics());
-        for (String key : List.of("selection", "assertionsListed", "assertionsEligible", "groups", "assertionsSelected",
+        for (String key : List.of("selection", "assertionsListed", "assertionsEligible", "assertionsExcluded", "groups",
+                "assertionsSelected",
                 "testCasesNotListed", "testCasesNotListedNames", "newTestsGiven", "newTestsNotListed", "classesNotListed",
                 "selectedWithoutDatapoint", "datapointsNotSelected", "targetMismatches", "classFailures")) {
             assertFalse(statistics.has(key), "Key " + key + " only with a selection");
@@ -123,7 +124,7 @@ class OraclesDatasetSelectionTest {
     }
 
     @Test
-    void aTargetThatNamesItsOwnTestClassIsNotAMismatch() throws IOException {
+    void anOracleThatNamesItsOwnTestClassIsNotGenerated() throws IOException {
         Run run = run("run", config("all", 1000), Optional.empty(), repo -> {
             write(repo, "src/main/java/com/acme/Counter.java", """
                     package com.acme;
@@ -149,19 +150,28 @@ class OraclesDatasetSelectionTest {
                         public void testValue() {
                             Counter counter = new Counter();
                             assertEquals(3, CounterTest.three());
+                            assertEquals(3, counter.value());
                         }
                     }
                     """);
         });
 
-        String name = "com.acme.CounterTest#testValue_split_0";
-        String censusTarget = readCensus(run).stream().filter(row -> name(row).equals(name))
-                .map(row -> row.get("target").asText()).findFirst().orElseThrow();
-        assertEquals("assertEquals(3, CounterTestSTARSplitTest.three());", censusTarget);
-        JsonNode datapoint = datapoints(run).get(name);
-        assertNotNull(datapoint, "The datapoint is written");
-        assertEquals(censusTarget, datapoint.get("target").asText());
-        assertEquals(0, readJson(run.statistics()).get("targetMismatches").size());
+        // The old test of this place (the target of an oracle that names its own test class is not a mismatch) described
+        // the behaviour before the exclusion: such an oracle was generated. It is replaced by this one.
+        assertEquals(Set.of("com.acme.CounterTest#testValue_split_1"),
+                datapointNames(run).stream().filter(name -> name.startsWith("com.acme.CounterTest#")).collect(Collectors.toSet()));
+        JsonNode excluded = readCensus(run).stream().filter(row -> name(row).equals("com.acme.CounterTest#testValue_split_0"))
+                .findFirst().orElseThrow();
+        assertEquals("names-own-test-class", excluded.get("excluded").asText());
+        assertFalse(excluded.get("eligible").asBoolean());
+        JsonNode statistics = readJson(run.statistics());
+        assertEquals(1, statistics.get("assertionsExcluded").get("names-own-test-class").asInt());
+        assertEquals(1, statistics.get("assertionsExcluded").size());
+        // The fixture has 22 other assertions, all eligible (see theStatisticsCountTheSelection)
+        assertEquals(23, statistics.get("assertionsEligible").asInt());
+        assertEquals(24, statistics.get("assertionsListed").asInt());
+        assertEquals(0, statistics.get("selectedWithoutDatapoint").size());
+        assertEquals(0, statistics.get("targetMismatches").size());
     }
 
     @Test

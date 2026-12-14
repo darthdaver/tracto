@@ -390,5 +390,83 @@ class HashLinesTest(unittest.TestCase):
         self.assertEqual(['m/A.java#getX'], unknown)
 
 
+TRUE_TARGETS = ['assertEquals(3, CalcTestSTARSplitTest.three());', 'new CalcTestSTARSplitTest()',
+                'CalcTestSTARSplitTest::three', '(CalcTestSTARSplitTest) x', 'List<CalcTestSTARSplitTest>',
+                'CalcTestSTARSplitTest.class', 'com.acme.CalcTest.three()', 'Consumer<CalcTest>',
+                'f(CalcTestSTARNormalizedTest.x, "a")', 'g(CalcTestSTARSplitTestPrefix.y)',
+                'assertEquals("a", CalcTest.s("b")); // c', 'h("""\n x\n""", CalcTest.z)']
+FALSE_TARGETS = ['assertEquals("CalcTestSTARSplitTest.json", name)', 'assertTrue(s.contains("CalcTest"))',
+                 'OtherCalcTest.three()', 'CalcTestSTARSplitTestHelper.x()', 'calcTest.three()',
+                 'assertTrue(x /* CalcTest */)', 'assertTrue(x); // CalcTest', "f('\"', \"CalcTest\")",
+                 'h("""\n CalcTest \"""", y)']
+
+
+class NamesOwnTestClassTest(unittest.TestCase):
+    """Kept in step by hand with OwnTestClassTest.java (the same targets)."""
+
+    def test_a_target_that_names_its_class_in_code(self):
+        for target in TRUE_TARGETS:
+            self.assertTrue(sc.names_own_test_class('com.acme.CalcTest', target), target)
+
+    def test_a_target_that_does_not(self):
+        for target in FALSE_TARGETS:
+            self.assertFalse(sc.names_own_test_class('com.acme.CalcTest', target), target)
+
+    def test_a_class_without_a_package(self):
+        self.assertTrue(sc.names_own_test_class('CalcTest', 'CalcTest.x()'))
+
+
+def excluded_row(clazz, test, index, target, excluded=None, **fields):
+    r = dict(row(clazz, test, index, target=target), excluded=excluded)
+    if excluded:
+        r.update(eligible=False, key=None, rank=None, selected=False)
+    r.update(fields)
+    return r
+
+
+class ExcludedTest(unittest.TestCase):
+    NAMING = 'assertEquals(3, CalcTest.three());'
+
+    def test_a_consistent_census(self):
+        rows = [excluded_row('p.CalcTest', 't', 0, self.NAMING, sc.OWN_TEST_CLASS),
+                excluded_row('p.CalcTest', 't', 1, 'assertTrue(x);')]
+        self.assertEqual(([], []), (sc.excluded_differ(rows), sc.excluded_inconsistent(rows)))
+        self.assertEqual('PASS', sc.excluded_verdict(2, 0, 0))
+
+    def test_a_row_that_names_its_class_and_is_not_excluded(self):
+        rows = [excluded_row('p.CalcTest', 't', 0, self.NAMING)]
+        self.assertEqual(rows, sc.excluded_differ(rows))
+        self.assertEqual('FAIL', sc.excluded_verdict(1, 1, 0))
+
+    def test_a_row_excluded_without_naming_its_class(self):
+        rows = [excluded_row('p.CalcTest', 't', 0, 'assertTrue(x);', sc.OWN_TEST_CLASS)]
+        self.assertEqual(rows, sc.excluded_differ(rows))
+
+    def test_an_excluded_row_that_is_eligible_ranked_or_selected(self):
+        for field, value in (('eligible', True), ('rank', 1), ('selected', True), ('key', 'k')):
+            rows = [excluded_row('p.CalcTest', 't', 0, self.NAMING, sc.OWN_TEST_CLASS, **{field: value})]
+            self.assertEqual(rows, sc.excluded_inconsistent(rows), field)
+            self.assertEqual([], sc.excluded_differ(rows))
+            self.assertEqual('FAIL', sc.excluded_verdict(1, 0, 1))
+
+    def test_a_row_without_the_field_is_read_as_not_excluded(self):
+        rows = [row('p.CalcTest', 't', 0, target='assertTrue(x);')]
+        self.assertEqual([], sc.excluded_differ(rows))
+
+    def test_empty(self):
+        self.assertEqual('EMPTY', sc.excluded_verdict(0, 0, 0))
+
+
+class NewTestsExcludedTest(unittest.TestCase):
+    def test_a_reference_datapoint_of_an_excluded_row_is_not_missing(self):
+        reference = [('p.A', 't', 0), ('p.A', 't', 1)]
+        here = [('p.A', 't', 1)]
+        excluded = {('p.A', 't', 0)}
+        self.assertEqual([], sc.new_tests_missing(reference, here, {'p.A#t'}, excluded))
+        self.assertEqual([('p.A', 't', 0)], sc.new_tests_missing(reference, here, {'p.A#t'}))
+        self.assertEqual(1, sc.new_tests_left_out(reference, here, {'p.A#t'}, excluded))
+        self.assertEqual(0, sc.new_tests_left_out(reference, here, {'p.A#u'}, excluded))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -196,7 +196,7 @@ public final class OracleSelection {
 
     /**
      * The numbers of the selection, for the statistics of the stage: the selection itself, the assertions listed,
-     * eligible and selected, the groups of the eligible ones, the test cases not listed (with their names), the new
+     * eligible, excluded (by reason, those that today's rule alone would make eligible) and selected, the groups of the eligible ones, the test cases not listed (with their names), the new
      * tests given (with a "new tests" file only) and not listed, and the classes the census could not read.
      */
     public Map<String, Object> statistics() {
@@ -220,6 +220,7 @@ public final class OracleSelection {
         statistics.put("selection", selectionStatistics);
         statistics.put("assertionsListed", rows.size());
         statistics.put("assertionsEligible", eligible);
+        statistics.put("assertionsExcluded", new TreeMap<>(census.assertionsExcluded()));
         statistics.put("groups", groups.size());
         statistics.put("assertionsSelected", selected);
         statistics.put("testCasesNotListed", census.testCasesNotListed().size());

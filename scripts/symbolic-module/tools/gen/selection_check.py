@@ -25,11 +25,14 @@ Checks (spec "Verification" 3, 4 and 7, and the amendments of the design):
   selected without datapoint  the list `selectedWithoutDatapoint` of the statistics of this generation is the list of
                            the selected rows minus the datapoints here, by file (`<file>#<identifier>`, as many times
                            as missing), computed here;
+  excluded                 the field `excluded` of every row is `names-own-test-class` exactly when the target names the
+                           test class of the row in code (decided here from `class` and `target` alone), and an
+                           excluded row is not eligible, has no key and no rank and is not selected;
   identifiers <kind>       every datapoint identifier, here and in the reference, is a split test case or the name of
                            a census row of a test case left whole of its file;
   only selected            no datapoint here belongs to a row that is not selected;
   new tests                (with --new-tests) no datapoint of another test, and every reference datapoint of a new
-                           test is generated.
+                           test is generated, except the one of a row that is excluded (their number is on the line).
 
 A datapoint is identified as the first pass does: the file of its test class and its test prefix identifier
 (`<test>_split_<index>`, or `<test>` for a test case that the split leaves whole: its census row has the index -1).
@@ -56,6 +59,13 @@ DEFAULT_SEED = 20261211
 DEFAULT_MAX_RANK = 10
 WHOLE = -1
 SPLIT_SUFFIX = 'STARSplitTest'
+GENERATED_SUFFIXES = ('STARNormalizedTest', 'STARSplitTest', 'STARSplitTestPrefix')
+OWN_TEST_CLASS = 'names-own-test-class'
+# What is not code in Java text: a text block, a string literal, a character literal, a line comment, a block comment
+# (an unfinished one takes the rest of the text)
+NON_CODE = re.compile(r'"""(?:\\.|(?!""").)*(?:"""|\Z)|"(?:\\.|[^"\\])*(?:"|\Z)|\'(?:\\.|[^\'\\])*(?:\'|\Z)'
+                      r'|//[^\r\n]*|/\*.*?(?:\*/|\Z)', re.DOTALL)
+IDENTIFIER = re.compile(r'[\w$]+')
 KINDS = ('oracles', 'tokens')
 PACKAGE = re.compile(r'^\s*package\s+([\w.]+)\s*;', re.MULTILINE)
 SPLIT_CASE = re.compile(r'\bvoid\s+(\w+)_split_(\d+)\s*\(')
@@ -262,6 +272,32 @@ def ranks_verdict(eligible, different):
     return 'FAIL' if different else 'EMPTY' if eligible == 0 else 'PASS'
 
 
+def names_own_test_class(clazz, target):
+    """Whether the code of `target` (not a literal, not a comment) holds an identifier equal to the simple name of
+    `clazz` (the original class) or to that name followed by a suffix of a generated class. Whole identifiers only."""
+    simple = clazz.rpartition('.')[2]
+    forms = {simple} | {simple + suffix for suffix in GENERATED_SUFFIXES}
+    return any(name in forms for name in IDENTIFIER.findall(NON_CODE.sub(' ', target)))
+
+
+def excluded_differ(census_rows):
+    """The rows whose `excluded` is not what the rule gives: `names-own-test-class` when the target names the class,
+    `None` (also a missing field) otherwise."""
+    return [r for r in census_rows
+            if r.get('excluded') != (OWN_TEST_CLASS if names_own_test_class(r['class'], r['target']) else None)]
+
+
+def excluded_inconsistent(census_rows):
+    """The excluded rows that are eligible, have a key or a rank, or are selected."""
+    return [r for r in census_rows if r.get('excluded') is not None
+            and (r['eligible'] or r['key'] is not None or r['rank'] is not None or r['selected'])]
+
+
+def excluded_verdict(rows, different, inconsistent):
+    """`FAIL` for a row with another value or an excluded row that is eligible, ranked or selected; `EMPTY` with no row."""
+    return 'FAIL' if different or inconsistent else 'EMPTY' if rows == 0 else 'PASS'
+
+
 def selected_without_datapoint(census_rows, datapoint_keys):
     """The names `<file key>#<identifier>` of the selected rows minus the datapoints, per (file, identifier), as many
     times as the selected rows exceed the datapoints; sorted. `datapoint_keys` maps (file key, identifier) to the
@@ -288,10 +324,19 @@ def only_new_tests(datapoints, new_tests):
     return [d for d in datapoints if f'{d[0]}#{d[1]}' not in new_tests]
 
 
-def new_tests_missing(reference_datapoints, datapoints, new_tests):
-    """The reference datapoints of a new test that are not in `datapoints`."""
+def new_tests_missing(reference_datapoints, datapoints, new_tests, excluded=frozenset()):
+    """The reference datapoints of a new test that are not in `datapoints`, except those in `excluded` (the cases of
+    the excluded rows, which are never generated)."""
     here = set(datapoints)
-    return [d for d in reference_datapoints if f'{d[0]}#{d[1]}' in new_tests and d not in here]
+    return [d for d in reference_datapoints
+            if f'{d[0]}#{d[1]}' in new_tests and d not in here and d not in excluded]
+
+
+def new_tests_left_out(reference_datapoints, datapoints, new_tests, excluded):
+    """The number of reference datapoints of a new test that are not in `datapoints` and are left out of the check
+    because their row is in `excluded`."""
+    here = set(datapoints)
+    return sum(1 for d in reference_datapoints if f'{d[0]}#{d[1]}' in new_tests and d not in here and d in excluded)
 
 
 def unselected_generated(census_rows, datapoints):
@@ -484,6 +529,14 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
          f'{eligible} eligible rows (seed {seed}, max rank {"none" if limit is None else limit}), {len(differ)} with '
          f'another key, rank or selected' + _sample([_case_of(r) for r in differ]))
 
+    different_excluded = excluded_differ(rows)
+    inconsistent = excluded_inconsistent(rows)
+    excluded_cases = {_case(r) for r in rows if r.get('excluded') is not None}
+    line(excluded_verdict(len(rows), len(different_excluded), len(inconsistent)), 'excluded',
+         f'{len(rows)} rows, {len(excluded_cases)} excluded, {len(different_excluded)} with another value, '
+         f'{len(inconsistent)} excluded rows eligible, ranked or selected'
+         + _sample([_case_of(r) for r in different_excluded + inconsistent]))
+
     split = os.path.join(reference, 'test-split', project, 'regular')
     if os.path.isdir(split):
         missing, extra = census_complete(rows, reference_split_cases(split))
@@ -562,11 +615,13 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
              f'{len(here_kind)} datapoints, {len(unselected)} of a row that is not selected' + _sample(unselected))
         if new_tests is not None:
             other = only_new_tests(here_kind, new_tests)
-            missing = new_tests_missing(reference_kind, here_kind, new_tests)
+            missing = new_tests_missing(reference_kind, here_kind, new_tests, excluded_cases)
+            left_out = new_tests_left_out(reference_kind, here_kind, new_tests, excluded_cases)
             reference_new = sum(1 for d in reference_kind if f'{d[0]}#{d[1]}' in new_tests)
             line(new_tests_verdict(len(other), len(missing), reference_new, len(here_kind)), f'new tests {kind}',
                  f'{len(here_kind)} datapoints here: {len(other)} of another test, {len(missing)} of the '
-                 f'{reference_new} reference datapoints of a new test not generated' + _sample(other)
+                 f'{reference_new} reference datapoints of a new test not generated, {left_out} left out because their row is '
+                 f'excluded' + _sample(other)
                  + _sample(missing))
     return failures[0]
 

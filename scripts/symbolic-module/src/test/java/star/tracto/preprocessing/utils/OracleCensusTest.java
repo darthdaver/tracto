@@ -240,9 +240,11 @@ class OracleCensusTest {
     void theFileHasOneLinePerRowAndReadsBack() throws IOException {
         List<CensusRow> rows = List.of(
                 new CensusRow("pkg.A", "/src/test/java/pkg/A.java", "t", 0, 0,
-                        "assertEquals(\"a\\nb é \\\"q\\\"\", x);", "g", "v", true, null, null, false),
+                        "assertEquals(\"a\\nb é \\\"q\\\"\", x);", "g", "v", true, null, null, null, false),
                 new CensusRow("pkg.A", "/src/test/java/pkg/A.java", "t", 0, 1,
-                        "assertEquals(\"a\nb\", x);", "g", "v", true, "abc", 1, true));
+                        "assertEquals(\"a\nb\", x);", "g", "v", true, null, "abc", 1, true),
+                new CensusRow("pkg.A", "/src/test/java/pkg/A.java", "t", 0, 2,
+                        "assertEquals(3, A.three());", "g", "v", false, OwnTestClass.REASON, null, null, false));
         Path file = tempDir.resolve("census/census-x.jsonl");
 
         OracleCensus.write(file, rows);
@@ -254,6 +256,9 @@ class OracleCensusTest {
             assertEquals(rows.get(i), mapper.readValue(lines.get(i), CensusRow.class));
         }
         assertFalse(Files.readString(file).contains("\r"));
+        assertTrue(lines.get(2).contains("\"eligible\":false,\"excluded\":\"names-own-test-class\",\"key\":null,"
+                + "\"rank\":null,\"selected\":false"), lines.get(2));
+        assertTrue(lines.get(0).contains("\"excluded\":null"), lines.get(0));
     }
 
     @Test
@@ -317,6 +322,61 @@ class OracleCensusTest {
     }
 
     @Test
+    void aRowThatNamesItsOwnTestClassIsExcluded() throws IOException {
+        String members = """
+                static int three() {
+                    return 3;
+                }
+
+                @Test
+                public void testThree() {
+                    assertEquals(3, CalcTest.three());
+                    assertTrue(CalcTest.three() > 0);
+                    assertNotNull(new Object());
+                }
+
+                @Override
+                public void onValue(int value) {
+                    assertEquals(3, CalcTest.three());
+                }
+                """;
+        Pair<Path, Path> pair = normalized(members);
+
+        List<CensusRow> rows = list(FixtureRepo.CONFIG, pair, Optional.empty()).rows();
+
+        assertEquals(4, rows.size(), rows.toString());
+        // Every row that names the class (the first, the second and the one left whole) is excluded; the third is not
+        assertEquals(List.of(OwnTestClass.REASON, OwnTestClass.REASON, "-", OwnTestClass.REASON),
+                rows.stream().map(r -> r.excluded() == null ? "-" : r.excluded()).toList());
+        assertEquals(List.of(false, false, true, false), rows.stream().map(CensusRow::eligible).toList());
+
+        OracleCensus.Census withNewTests = list(FixtureRepo.CONFIG, pair,
+                Optional.of(Set.of("pkg.CalcTest#testThree", "pkg.CalcTest#onValue")));
+        assertEquals(List.of(false, false, true, false), withNewTests.rows().stream().map(CensusRow::eligible).toList());
+        assertEquals(Map.of(OwnTestClass.REASON, 3), withNewTests.assertionsExcluded());
+        assertEquals(Map.of(OwnTestClass.REASON, 3), list(members).assertionsExcluded());
+        assertEquals(Map.of(), list(FixtureRepo.CONFIG, pair, Optional.of(Set.of("pkg.CalcTest#other"))).assertionsExcluded());
+    }
+
+    @Test
+    void aNameInsideAStringDoesNotExclude() throws IOException {
+        List<CensusRow> rows = list("""
+                static String name() {
+                    return "x";
+                }
+
+                @Test
+                public void testName() {
+                    assertEquals("CalcTest", name());
+                }
+                """).rows();
+
+        assertEquals(1, rows.size());
+        assertNull(rows.get(0).excluded());
+        assertTrue(rows.get(0).eligible());
+    }
+
+    @Test
     void renamingTheTargetChangesNoOtherField() throws IOException {
         OracleCensus.Census census = list("""
                 static int three() {
@@ -329,14 +389,16 @@ class OracleCensusTest {
                 }
                 """);
 
+        // The row names its own test class, so it is excluded (and has no key); the renaming changed nothing else
         CensusRow row = OracleRanking.rank(census.rows(), 7L, "p", 10).get(0);
         assertEquals("assertEquals(3, CalcTestSTARSplitTest.three());", row.target());
         assertEquals("assertEquals(<number>, <obj>.<call>)", row.group());
         assertEquals("assertEquals(<number>, <name>.three())", row.variant());
-        assertEquals(OracleRanking.key(7L, "p", row.file(), "pkg.CalcTest", 0, "testThree", 0), row.key());
-        assertEquals(1, row.rank());
-        assertTrue(row.selected());
-        assertTrue(row.eligible());
+        assertEquals("names-own-test-class", row.excluded());
+        assertNull(row.key());
+        assertNull(row.rank());
+        assertFalse(row.selected());
+        assertFalse(row.eligible());
     }
 
     @Test
@@ -437,6 +499,6 @@ class OracleCensusTest {
     }
 
     private static CensusRow row(String clazz, String file, String test, int ordinal, int index, boolean selected) {
-        return new CensusRow(clazz, file, test, ordinal, index, "t", "g", "v", true, "k", 1, selected);
+        return new CensusRow(clazz, file, test, ordinal, index, "t", "g", "v", true, null, "k", 1, selected);
     }
 }

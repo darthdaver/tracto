@@ -203,7 +203,7 @@ class OracleSelectionTest {
     }
 
     private static CensusRow row(String test, int ordinal, int index, String target, boolean selected) {
-        return new CensusRow("pkg.A", FILE, test, ordinal, index, target, "g", "v", true, "k", 1, selected);
+        return new CensusRow("pkg.A", FILE, test, ordinal, index, target, "g", "v", true, null, "k", 1, selected);
     }
 
     private static OracleDatapoint datapoint(String identifier, String target) {

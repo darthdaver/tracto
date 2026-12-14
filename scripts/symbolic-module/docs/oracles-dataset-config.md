@@ -307,10 +307,16 @@ selected (`max-rank` is not used). The file is refused without a `selection`, an
 object per line, UTF-8, one row per assertion for which a full run would try to build a datapoint, sorted by file,
 test position and index. Its fields: `class`, `file` (the path in the repository, with a leading `/`), `test`,
 `testOrdinal` (the position of the test case in its class: it tells two test cases with one name apart), `index` (the
-N of `<test>_split_N`), `target`, `group`, `variant`, `eligible`, `key`, `rank`, `selected`. An ignored test case
+N of `<test>_split_N`), `target`, `group`, `variant`, `eligible`, `excluded`, `key`, `rank`, `selected`. An ignored test case
 (`@Ignore`, `@Disabled`) has no row. A test case annotated with `@Override` that is not `void` or has parameters is
 not split: a full run builds one datapoint for its last assertion, named `<test>`; the census lists that assertion as
 one row with the index `-1`, ranked and selected like any other.
+
+An assertion that names its own test class in code is excluded: its `excluded` is `names-own-test-class` (otherwise
+`null`), it is not eligible and has no key and no rank, so it is never selected and no datapoint is built for it. The
+rule looks at the target as the row prints it: an identifier equal to the name of the test class, or to that name
+followed by the suffix of a normalized, split or split prefix class, counts; the same text inside a string, a character
+literal, a text block or a comment does not, and neither does a longer identifier that only contains the name.
 
 **The rank.** The key of an eligible row is the SHA-256 (lowercase hexadecimal) of the seed, the project id, the file,
 the class, the test position, the test name and the index, separated by line feeds. Inside a group the eligible rows
@@ -325,6 +331,7 @@ eligible row).
 |-----|---------|
 | `selection` | `seed`, `maxRank` (`null` with new tests), `rules` |
 | `assertionsListed`, `assertionsEligible`, `assertionsSelected` | numbers of rows |
+| `assertionsExcluded` | by reason, the number of excluded rows that would be eligible otherwise (with new tests: the excluded rows of the new tests); `{}` when none |
 | `groups` | the number of groups of the eligible rows |
 | `testCasesNotListed`, `testCasesNotListedNames` | the test cases the census could not read (for example refused by the splitter): their number, and their names `<file>#<test>` |
 | `newTestsGiven` | the number of new tests given (the distinct lines of the file); absent without a file |

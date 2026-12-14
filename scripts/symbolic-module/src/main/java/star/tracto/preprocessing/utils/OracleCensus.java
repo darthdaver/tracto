@@ -34,7 +34,8 @@ import java.util.TreeSet;
  * cases are read with the treatment of the split ({@link TestCaseSplitter#treatmentOf}): an ignored test case gives no
  * row; a split test case gives one row per split point ({@link TestCaseSplitter#splitPoints}), printed as the split
  * does; a test case left whole gives one row for its last assertion, found and printed as the datapoint step does
- * ({@code TestUtils.processSplitTestClass}), with the index {@link CensusRow#WHOLE_TEST_CASE}.
+ * ({@code TestUtils.processSplitTestClass}), with the index {@link CensusRow#WHOLE_TEST_CASE}. A row whose target names
+ * the test class of its own is excluded ({@link OwnTestClass}) and not eligible.
  */
 final class OracleCensus {
 
@@ -51,12 +52,15 @@ final class OracleCensus {
      * @param testCasesNotListed  the test cases that gave no row because of an error (for example the splitter refuses
      *                            them), named {@code <file>#<test>}; sorted
      * @param newTestsNotListed   the lines of the "new tests" that gave no row, sorted
+     * @param assertionsExcluded  by reason, the number of excluded rows that today's rule alone would make eligible
+     *                            (every excluded row without a "new tests" file; with one, the excluded rows of its test
+     *                            cases); empty when no row is excluded
      * @param classesNotListed    the original files of the classes the census could not read (all their assertions are
      *                            missing), written like the {@code file} of a row; sorted, without duplicates. A class
      *                            read normally that has no assertion is not in the list
      */
     record Census(List<CensusRow> rows, List<String> testCasesNotListed, Set<String> newTestsNotListed,
-                  List<String> classesNotListed) {
+                  Map<String, Integer> assertionsExcluded, List<String> classesNotListed) {
     }
 
     /**
@@ -116,8 +120,20 @@ final class OracleCensus {
         for (CensusRow row : rows) {
             notListedNewTests.remove(row.clazz() + "#" + row.test());
         }
+        Map<String, Integer> excluded = new TreeMap<>();
+        for (CensusRow row : rows) {
+            if (row.excluded() != null && inNewTests(newTests, row.clazz(), row.test())) {
+                excluded.merge(row.excluded(), 1, Integer::sum);
+            }
+        }
         notListed.sort(null);
-        return new Census(List.copyOf(rows), List.copyOf(notListed), notListedNewTests, List.copyOf(classesNotListed));
+        return new Census(List.copyOf(rows), List.copyOf(notListed), notListedNewTests, Map.copyOf(excluded),
+                List.copyOf(classesNotListed));
+    }
+
+    /** Today's rule of eligibility: every test case without a "new tests" file, otherwise the test cases listed in it. */
+    private static boolean inNewTests(Optional<Set<String>> newTests, String clazz, String test) {
+        return newTests.map(set -> set.contains(clazz + "#" + test)).orElse(true);
     }
 
     /**
@@ -160,15 +176,18 @@ final class OracleCensus {
      */
     private static CensusRow row(String clazz, String file, String normalizedName, String test, int ordinal, int index, Statement target,
                                  Optional<Set<String>> newTests) {
-        boolean eligible = newTests.map(set -> set.contains(clazz + "#" + test)).orElse(true);
         // The same steps as the generation of the datapoints: comments out, assigned assertion, printing
         target.getAllContainedComments().forEach(Node::remove);
         target.getOrphanComments().forEach(Node::remove);
         target.getComment().ifPresent(Node::remove);
         Statement assertion = AssignedAssertions.split(target).map(AssignedAssertions.Split::assertion).orElse(target);
-        return new CensusRow(clazz, file, test, ordinal, index, TestUtils.renameTestClass(TestUtils.printTarget(assertion), normalizedName,
-                NamingConvention.TEST_SPLIT_CLASS),
-                AssertionKinds.group(assertion), AssertionKinds.variant(assertion), eligible, null, null, false);
+        String printed = TestUtils.renameTestClass(TestUtils.printTarget(assertion), normalizedName,
+                NamingConvention.TEST_SPLIT_CLASS);
+        // An assertion that names its own test class is excluded: it can never be selected (see OwnTestClass)
+        String excluded = OwnTestClass.namedIn(printed, normalizedName) ? OwnTestClass.REASON : null;
+        boolean eligible = inNewTests(newTests, clazz, test) && excluded == null;
+        return new CensusRow(clazz, file, test, ordinal, index, printed,
+                AssertionKinds.group(assertion), AssertionKinds.variant(assertion), eligible, excluded, null, null, false);
     }
 
     /**
