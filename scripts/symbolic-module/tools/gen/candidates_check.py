@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Compares two tokens datasets of one project under the rule of Step 55 (the class names of a step in alphabetical
-order, no generated class after the name of a package).
+"""Compares two tokens datasets of one project under the rules of Step 55 (the class names of a step in alphabetical
+order, no generated class after the name of a package) and Step 56 (a split test never meets its own test class: its
+original name is not a candidate, the context names the prefix class as the split class).
 
 Usage: candidates_check.py <old tokens dataset folder> <new tokens dataset folder> [--jar <jar with Jackson>]
 
@@ -15,16 +16,27 @@ class.
 
 A datapoint is (testClass.filePath, testPrefix.identifier); several datapoints with one name are compared in their
 order, and the datapoints of a test class that both folders have must come in the same order (another order is another
-difference of the class). Every field of the datapoint and of each token step must be equal, except
-`nextPossibleProjectTokens`, which may differ as Step 55 allows: with `old'` the old list without the generated names
-(ending with `STARSplitTestPrefix`, `STARSplitTest` or `STARNormalizedTest`), `new` has no generated name,
-`len(old') == len(new)` and, with `s` the length of the longest common suffix of `old'` and `new` and
-`k = len(new) - s`, `new[:k]` is `old'[:k]` in the order of `String.compareTo` (UTF-16 code units).
+difference of the class). The own test class of a datapoint is the identifier of its test class record without the
+suffix of a generated class (`ATest` for `ATestSTARSplitTest`); its forms are that name and that name followed by each
+generated suffix. Every field of the datapoint and of each token step must be equal, except:
+
+- `nextPossibleProjectTokens`, which may differ as Steps 55 and 56 allow: with `old'` the old list without the
+  generated names (ending with `STARSplitTestPrefix`, `STARSplitTest` or `STARNormalizedTest`) and without the own test
+  class, `new` has no generated name and no form of the own test class, `len(old') == len(new)` and, with `s` the length
+  of the longest common suffix of `old'` and `new` and `k = len(new) - s`, `new[:k]` is `old'[:k]` in the order of
+  `String.compareTo` (UTF-16 code units). A new list that holds a form of the own test class is another difference,
+  also when it equals the old one;
+- the strings of the old datapoint are compared with the name of the prefix class of the own test class
+  (`ATestSTARSplitTestPrefix`, a whole identifier) replaced by the name of its split class (`ATestSTARSplitTest`), but
+  the values of the fields `prefixFilePath` (`CandidateLists.java --rename-prefix-class`, Step 56). A new string that
+  still holds the name of the prefix class where the old one has it is another difference.
 
 Prints one line of counts (datapoints compared, identical, changed as allowed with the number of steps changed and of
 generated names removed, other differences (of datapoints, and of test classes whose datapoints come in another order),
-only in the old folder, only in the new folder), then the problems of structure, the first 10 other differences
-(datapoint or test class, step, field) and the first 10 datapoints of one folder only.
+only in the old folder, only in the new folder), one line of Step 56 (the names of the own test class removed from the
+candidates of the datapoints changed as allowed, and the datapoints compared whose old strings named the prefix class,
+whatever their status), then the problems of structure, the first 10 other differences (datapoint or test class, step,
+field) and the first 10 datapoints of one folder only.
 Exit status: 0 when there is no other difference, no datapoint in one folder only and no problem of structure; 1
 otherwise; 2 on a usage error, an unreadable, missing or empty folder, a failed decompression, or when nothing was
 compared (no datapoint in either folder and nothing to report).
@@ -46,7 +58,7 @@ GENERATED_SUFFIXES = ('STARSplitTestPrefix', 'STARSplitTest', 'STARNormalizedTes
 SHOWN = 10
 SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'CandidateLists.java')
 
-Comparison = collections.namedtuple('Comparison', 'status steps_changed removed differences')
+Comparison = collections.namedtuple('Comparison', 'status steps_changed removed differences own_removed renamed')
 
 
 # ---------------------------------------------------------------------------------------------------- pure functions
@@ -56,24 +68,30 @@ def is_generated(name):
     return name.endswith(GENERATED_SUFFIXES)
 
 
+def own_forms(own):
+    """The forms of the own test class `own` (its original name): the name and the name followed by each generated
+    suffix; none without a name."""
+    return set() if own is None else {own} | {own + suffix for suffix in GENERATED_SUFFIXES}
+
+
 def java_sorted(names):
     """The names in the order of Java's `String.compareTo`: by UTF-16 code units."""
     return sorted(names, key=lambda name: name.encode('utf-16-be'))
 
 
-def allowed_change(old, new):
-    """The number of generated names removed if `new` is `old` changed as Step 55 allows (the class names sorted, the
-    generated names removed, nothing else moved), None otherwise."""
-    if any(is_generated(name) for name in new):
+def allowed_change(old, new, own=None):
+    """The number of generated names removed if `new` is `old` changed as Steps 55 and 56 allow (the class names sorted,
+    the generated names and the own test class `own` removed, nothing else moved), None otherwise."""
+    if any(is_generated(name) or name == own for name in new):
         return None
-    kept = [name for name in old if not is_generated(name)]
+    kept = [name for name in old if not is_generated(name) and name != own]
     if len(kept) != len(new):
         return None
     suffix = 0
     while suffix < len(new) and kept[-1 - suffix] == new[-1 - suffix]:
         suffix += 1
     k = len(new) - suffix
-    return len(old) - len(kept) if new[:k] == java_sorted(kept[:k]) else None
+    return sum(1 for name in old if is_generated(name)) if new[:k] == java_sorted(kept[:k]) else None
 
 
 def _union(first, second):
@@ -82,32 +100,40 @@ def _union(first, second):
 
 
 def compare_datapoints(old, new):
-    """The comparison of two parsed datapoint lines of `CandidateLists.java`: `status` (`identical`, `allowed` or
-    `other`), the number of steps whose candidates changed as allowed, the number of generated names removed, and the
-    other differences as (step, field), the step `-` for a field of the datapoint."""
+    """The comparison of two parsed datapoint lines of `CandidateLists.java` (the old one with the prefix class
+    renamed): `status` (`identical`, `allowed` or `other`), the number of steps whose candidates changed as allowed, the
+    number of generated names removed, the other differences as (step, field), the step `-` for a field of the
+    datapoint, the number of names of the own test class removed from the candidates and whether the old strings named
+    the prefix class (the line's `renamed`)."""
+    own = new.get('ownClass', old.get('ownClass'))
+    forms = own_forms(own)
     differences = []
     for field in _union(old['fields'], new['fields']):
         if old['fields'].get(field) != new['fields'].get(field):
             differences.append(('-', field))
     if len(old['steps']) != len(new['steps']):
         differences.append(('-', f"tokenSteps ({len(old['steps'])} steps in the old folder, {len(new['steps'])} in the new)"))
-    steps_changed = removed = 0
+    steps_changed = removed = own_removed = 0
     for step, (old_step, new_step, old_candidates, new_candidates) in enumerate(
             zip(old['steps'], new['steps'], old['candidates'], new['candidates'])):
         for field in _union(old_step, new_step):
             if old_step.get(field) != new_step.get(field):
                 differences.append((step, field))
-        if old_candidates != new_candidates:
-            n = None if old_candidates is None or new_candidates is None else allowed_change(old_candidates, new_candidates)
+        if new_candidates is not None and forms.intersection(new_candidates):
+            differences.append((step, f'{CANDIDATES} (a form of the own test class {own})'))
+        elif old_candidates != new_candidates:
+            n = None if old_candidates is None or new_candidates is None else allowed_change(old_candidates, new_candidates, own)
             if n is None:
                 differences.append((step, CANDIDATES))
             else:
                 steps_changed += 1
                 removed += n
+                own_removed += old_candidates.count(own) if own is not None else 0
     if not differences and old['md5'] != new['md5']:
         differences.append(('-', 'md5 (the same fields in another order)'))
-    status = 'other' if differences else 'allowed' if steps_changed else 'identical'
-    return Comparison(status, steps_changed, removed, differences)
+    renamed = old.get('renamed', 0) > 0
+    status = 'other' if differences else 'allowed' if steps_changed or renamed else 'identical'
+    return Comparison(status, steps_changed, removed, differences, own_removed, renamed)
 
 
 class Counts:
@@ -115,19 +141,22 @@ class Counts:
 
     def __init__(self):
         self.compared = self.identical = self.allowed = self.steps_changed = self.removed = self.other = 0
+        self.own_removed = self.renamed = 0
         self.only_old_count = self.only_new_count = 0
         self.only_old, self.only_new, self.differences, self.problems = [], [], [], []
 
     def add(self, name, comparison):
         """Counts a datapoint compared; the steps changed and the names removed are those of the datapoints changed as
-        allowed."""
+        allowed, the datapoints whose old strings named the prefix class are counted whatever their status."""
         self.compared += 1
+        self.renamed += comparison.renamed
         if comparison.status == 'identical':
             self.identical += 1
         elif comparison.status == 'allowed':
             self.allowed += 1
             self.steps_changed += comparison.steps_changed
             self.removed += comparison.removed
+            self.own_removed += comparison.own_removed
         else:
             self.other += 1
             for step, field in comparison.differences:
@@ -167,7 +196,9 @@ class Counts:
         """The lines of the report: the counts, then the problems, the other differences, the datapoints of one folder."""
         lines = [f'compared {self.compared}, identical {self.identical}, changed as allowed {self.allowed} '
                  f'({self.steps_changed} steps changed, {self.removed} generated names removed), other differences '
-                 f'{self.other}, only in the old folder {self.only_old_count}, only in the new folder {self.only_new_count}']
+                 f'{self.other}, only in the old folder {self.only_old_count}, only in the new folder {self.only_new_count}',
+                 f'own test class (Step 56): {self.own_removed} names removed from the candidates, the prefix class '
+                 f'renamed in {self.renamed} old datapoints']
         if self.nothing_compared():
             lines.append('error: nothing was compared (no datapoint in either folder)')
         lines += [f'problem: {text}' for text in self.problems]
@@ -274,12 +305,14 @@ def folder_files(folder):
 
 
 @contextlib.contextmanager
-def candidate_lines(path, jar):
-    """The lines of `CandidateLists.java` on a dataset file (a pipe: the file is never loaded). Raises RuntimeError if
-    the decompression (`zstd`) or the program fails on a file read to its end."""
+def candidate_lines(path, jar, rename_prefix_class=False):
+    """The lines of `CandidateLists.java` on a dataset file (a pipe: the file is never loaded), with the prefix class
+    renamed in the strings of the datapoints if asked (the old folder). Raises RuntimeError if the decompression
+    (`zstd`) or the program fails on a file read to its end."""
     process, stream = _open_stream(path)
+    option = ['--rename-prefix-class'] if rename_prefix_class else []
     with stream:
-        reader = subprocess.Popen([JAVA, '-Xmx2g', '-cp', jar, SOURCE], stdin=stream, stdout=subprocess.PIPE)
+        reader = subprocess.Popen([JAVA, '-Xmx2g', '-cp', jar, SOURCE] + option, stdin=stream, stdout=subprocess.PIPE)
     complete = [False]
 
     def lines():
@@ -325,7 +358,8 @@ def run(old_folder, new_folder, jar, out=print):
             if name not in new_files or name not in old_files:
                 counts.problem(f"{name}: only in the {'old' if name in old_files else 'new'} folder (not compared)")
                 continue
-            with candidate_lines(old_files[name], jar) as old_lines, candidate_lines(new_files[name], jar) as new_lines:
+            with candidate_lines(old_files[name], jar, rename_prefix_class=True) as old_lines, \
+                    candidate_lines(new_files[name], jar) as new_lines:
                 compare_streams(name, old_lines, new_lines, counts)
     except (OSError, RuntimeError, ValueError) as e:
         out(f'error: {e}')
@@ -336,7 +370,7 @@ def run(old_folder, new_folder, jar, out=print):
 
 
 def main(argv, out=print):
-    parser = argparse.ArgumentParser(description='Compares two tokens datasets of one project under the rule of Step 55.')
+    parser = argparse.ArgumentParser(description='Compares two tokens datasets of one project under the rules of Steps 55 and 56.')
     parser.add_argument('old', help='the old tokens dataset folder')
     parser.add_argument('new', help='the new tokens dataset folder')
     parser.add_argument('--jar', default=DEFAULT_JAR, help='a jar with Jackson, for CandidateLists.java')

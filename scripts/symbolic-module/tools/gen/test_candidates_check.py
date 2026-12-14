@@ -72,16 +72,80 @@ class AllowedChangeTest(unittest.TestCase):
         self.assertIsNone(cc.allowed_change(['A', 'B', 'C', 'com'], ['B', 'A', 'C', 'com']))
 
 
+class OwnTestClassTest(unittest.TestCase):
+    """The rule of Step 56 on the candidates and on the strings of a datapoint."""
+
+    def test_the_forms_of_the_own_test_class(self):
+        self.assertEqual({'ATest', 'ATestSTARSplitTest', 'ATestSTARSplitTestPrefix', 'ATestSTARNormalizedTest'},
+                         cc.own_forms('ATest'))
+        self.assertEqual(set(), cc.own_forms(None))
+
+    def test_the_own_test_class_removed(self):
+        self.assertEqual(0, cc.allowed_change(['ATest', 'Apple', 'BTest', 'com'], ['Apple', 'BTest', 'com'], 'ATest'))
+
+    def test_the_own_test_class_and_its_generated_classes_removed_and_the_names_sorted(self):
+        old = ['Zebra', 'ATestSTARSplitTest', 'ATest', 'Apple', 'ATestSTARSplitTestPrefix', 'com']
+        self.assertEqual(2, cc.allowed_change(old, ['Apple', 'Zebra', 'com'], 'ATest'))
+
+    def test_another_test_class_removed(self):
+        self.assertIsNone(cc.allowed_change(['ATest', 'Apple', 'BTest', 'com'], ['Apple', 'com'], 'ATest'))
+
+    def test_the_own_test_class_kept_in_a_changed_list(self):
+        self.assertIsNone(cc.allowed_change(['B', 'A', 'ATest', 'com'], ['A', 'ATest', 'B', 'com'], 'ATest'))
+
+    def test_without_an_own_test_class_its_name_is_not_allowed_to_go(self):
+        self.assertIsNone(cc.allowed_change(['ATest', 'Apple', 'com'], ['Apple', 'com']))
+
+    def test_the_own_test_class_removed_from_the_candidates(self):
+        old = dict(datapoint([[], ['ATest', 'Apple', 'BTest', 'com'], ['ATest', 'x']]), ownClass='ATest')
+        new = dict(datapoint([[], ['Apple', 'BTest', 'com'], ['x']]), ownClass='ATest')
+        self.assertEqual(('allowed', 2, 0, [], 2, False), cc.compare_datapoints(old, new))
+
+    def test_a_new_list_that_holds_a_form_of_the_own_test_class(self):
+        for form in ('ATest', 'ATestSTARSplitTest', 'ATestSTARSplitTestPrefix', 'ATestSTARNormalizedTest'):
+            old = dict(datapoint([['B', 'A', form]]), ownClass='ATest')
+            new = dict(datapoint([['A', 'B', form]]), ownClass='ATest')
+            result = cc.compare_datapoints(old, new)
+            self.assertEqual('other', result.status, form)
+            self.assertIn('a form of the own test class ATest', result.differences[0][1])
+
+    def test_a_new_list_equal_to_the_old_one_that_holds_the_own_test_class(self):
+        old = dict(datapoint([['A', 'ATest', 'B']]), ownClass='ATest')
+        result = cc.compare_datapoints(old, copy.deepcopy(old))
+        self.assertEqual(('other', [(0, 'nextPossibleProjectTokens (a form of the own test class ATest)')]),
+                         (result.status, result.differences))
+
+    def test_the_prefix_class_renamed_in_the_old_strings(self):
+        old = dict(datapoint([['A']]), ownClass='ATest', renamed=3)
+        new = dict(datapoint([['A']]), ownClass='ATest', renamed=0)
+        self.assertEqual(('allowed', 0, 0, [], 0, True), cc.compare_datapoints(old, new))
+
+    def test_the_prefix_class_renamed_with_another_difference(self):
+        old = dict(datapoint([['A']]), ownClass='ATest', renamed=1)
+        new = dict(datapoint([['A']], fields={'testPrefix': 'p', 'target': 'x'}), ownClass='ATest')
+        result = cc.compare_datapoints(old, new)
+        self.assertEqual(('other', True), (result.status, result.renamed))
+
+    def test_the_counts(self):
+        counts = cc.Counts()
+        counts.add('a', cc.Comparison('allowed', 1, 0, [], 1, True))
+        counts.add('b', cc.Comparison('allowed', 0, 0, [], 0, True))
+        counts.add('c', cc.Comparison('other', 1, 0, [('-', 'target')], 1, True))
+        self.assertEqual((2, 1, 3), (counts.allowed, counts.own_removed, counts.renamed))
+        self.assertEqual('own test class (Step 56): 1 names removed from the candidates, the prefix class renamed in 3 '
+                         'old datapoints', counts.report()[1])
+
+
 class CompareDatapointsTest(unittest.TestCase):
     def test_identical(self):
         old = datapoint([[], ['A', 'B', 'com']])
         result = cc.compare_datapoints(old, copy.deepcopy(old))
-        self.assertEqual(('identical', 0, 0, []), result)
+        self.assertEqual(('identical', 0, 0, [], 0, False), result)
 
     def test_changed_as_allowed(self):
         old = datapoint([[], ['B', 'ATestSTARSplitTest', 'A', 'com'], ['C', 'A', 'x']])
         new = datapoint([[], ['A', 'B', 'com'], ['A', 'C', 'x']])
-        self.assertEqual(('allowed', 2, 1, []), cc.compare_datapoints(old, new))
+        self.assertEqual(('allowed', 2, 1, [], 0, False), cc.compare_datapoints(old, new))
 
     def test_a_candidate_removed_that_is_not_generated(self):
         result = cc.compare_datapoints(datapoint([['B', 'A', 'com']]), datapoint([['A', 'com']]))
@@ -236,7 +300,8 @@ def step(partial, candidates, target='IDENTIFIER:x'):
 def class_record(name, datapoints):
     return {'junitVersion': '5',
             'testClass': {'identifier': name + 'STARSplitTest', 'packageIdentifier': 'p',
-                          'filePath': f'/src/test/java/p/{name}STARSplitTest.java', 'testCases': [{'identifier': 'x'}]},
+                          'filePath': f'/src/test/java/p/{name}STARSplitTest.java',
+                          'prefixFilePath': f'/src/test/java/p/{name}STARSplitTestPrefix.java', 'testCases': [{'identifier': 'x'}]},
             'focalClass': {'identifier': name[:-4], 'filePath': f'/src/main/java/p/{name[:-4]}.java'},
             'datapoints': datapoints}
 
@@ -248,8 +313,10 @@ def tokens_datapoint(identifier, steps, target='assertTrue(x);'):
 class WholeToolTest(unittest.TestCase):
     """The tool with CandidateLists.java on two dataset folders."""
 
+    # The generated classes of another test class of the package: a new list that holds a form of the own test class of
+    # its datapoint (ATest, BTest) fails, also when it equals the old one (Step 56)
     OLD_STEPS = [step('', []),
-                 step('assertTrue(', ['Zebra', 'ATestSTARSplitTest', 'Apple', 'ATestSTARNormalizedTest', 'com', 'x'])]
+                 step('assertTrue(', ['Zebra', 'ZooTestSTARSplitTest', 'Apple', 'ZooTestSTARNormalizedTest', 'com', 'x'])]
     NEW_STEPS = [step('', []), step('assertTrue(', ['Apple', 'Zebra', 'com', 'x'])]
 
     def setUp(self):
@@ -327,6 +394,83 @@ class WholeToolTest(unittest.TestCase):
         self.assertEqual(1, status, out)
         self.assertIn('compared 2, identical 2', out)
         self.assertIn('only in the old folder 1, only in the new folder 0', out)
+
+    # Step 56: the own test class of a datapoint
+
+    @staticmethod
+    def own_class_steps(candidates, body):
+        """The steps of a datapoint of ATest whose second step offers `candidates` and describes a helper `body`."""
+        steps = [step('', []), step('assertTrue(', candidates)]
+        steps[1]['contextualInfos'][0]['invokedMethods'] = [{'identifier': 'limit', 'signature': 'int limit()', 'body': body}]
+        return steps
+
+    OLD_OWN = ['ATest', 'ATestSTARSplitTest', 'Apple', 'BTest', 'Zebra', 'com', 'x']
+    NEW_OWN = ['Apple', 'BTest', 'Zebra', 'com', 'x']
+    OLD_BODY = '{ return ATestSTARSplitTestPrefix.LIMIT + ATestSTARSplitTestPrefix.LIMIT; }'
+    NEW_BODY = '{ return ATestSTARSplitTest.LIMIT + ATestSTARSplitTest.LIMIT; }'
+
+    def own_class_dataset(self, name, candidates, body):
+        return self.dataset(name, [class_record('ATest', [tokens_datapoint('t_split_0', self.own_class_steps(candidates, body)),
+                                                          tokens_datapoint('u_split_0', self.own_class_steps(candidates, 'x'))])])
+
+    def test_the_own_test_class_removed_and_the_prefix_class_renamed(self):
+        old = self.own_class_dataset('old', self.OLD_OWN, self.OLD_BODY)
+        status, out = self.run_tool(old, self.own_class_dataset('new', self.NEW_OWN, self.NEW_BODY))
+        self.assertEqual(0, status, out)
+        self.assertIn('compared 2, identical 0, changed as allowed 2 (2 steps changed, 2 generated names removed), '
+                      'other differences 0', out)
+        self.assertIn('own test class (Step 56): 2 names removed from the candidates, the prefix class renamed in 1 '
+                      'old datapoints', out)
+
+    def test_identical_datasets_of_step_56(self):
+        old = self.own_class_dataset('old', self.NEW_OWN, self.NEW_BODY)
+        status, out = self.run_tool(old, self.own_class_dataset('new', self.NEW_OWN, self.NEW_BODY))
+        self.assertEqual(0, status, out)
+        self.assertIn('compared 2, identical 2', out)
+        self.assertIn('the prefix class renamed in 0 old datapoints', out)
+
+    def test_a_new_string_that_still_names_the_prefix_class(self):
+        old = self.own_class_dataset('old', self.OLD_OWN, self.OLD_BODY)
+        status, out = self.run_tool(old, self.own_class_dataset('new', self.NEW_OWN, self.OLD_BODY))
+        self.assertEqual(1, status, out)
+        self.assertIn('other differences 1', out)
+        self.assertIn('the prefix class renamed in 1 old datapoints', out)
+        self.assertIn('#t_split_0 step 1 field contextualInfos', out)
+
+    def test_another_change_of_a_string_than_the_name_of_the_prefix_class(self):
+        old = self.own_class_dataset('old', self.OLD_OWN, self.OLD_BODY)
+        status, out = self.run_tool(old, self.own_class_dataset('new', self.NEW_OWN, self.NEW_BODY.replace('+', '-')))
+        self.assertEqual(1, status, out)
+        self.assertIn('#t_split_0 step 1 field contextualInfos', out)
+
+    def test_the_prefix_class_of_another_test_class_is_not_renamed(self):
+        old = self.own_class_dataset('old', self.NEW_OWN, '{ return BTestSTARSplitTestPrefix.LIMIT; }')
+        status, out = self.run_tool(old, self.own_class_dataset('new', self.NEW_OWN, '{ return BTestSTARSplitTest.LIMIT; }'))
+        self.assertEqual(1, status, out)
+        self.assertIn('#t_split_0 step 1 field contextualInfos', out)
+
+    def test_a_longer_name_that_starts_with_the_prefix_class_is_not_renamed(self):
+        old = self.own_class_dataset('old', self.NEW_OWN, '{ return ATestSTARSplitTestPrefixes.LIMIT; }')
+        status, out = self.run_tool(old, self.own_class_dataset('new', self.NEW_OWN, '{ return ATestSTARSplitTestes.LIMIT; }'))
+        self.assertEqual(1, status, out)
+
+    def test_a_prefix_file_path_in_a_datapoint_is_not_renamed(self):
+        classes = []
+        for _ in range(2):
+            datapoint_ = tokens_datapoint('t_split_0', self.own_class_steps(self.NEW_OWN, self.NEW_BODY))
+            datapoint_['testPrefix']['prefixFilePath'] = '/src/test/java/p/ATestSTARSplitTestPrefix.java'
+            classes.append([class_record('ATest', [datapoint_])])
+        status, out = self.run_tool(self.dataset('old', classes[0]), self.dataset('new', classes[1]))
+        self.assertEqual(0, status, out)
+        self.assertIn('compared 1, identical 1', out)
+
+    def test_a_new_list_that_still_holds_the_own_test_class(self):
+        old = self.own_class_dataset('old', self.OLD_OWN, self.NEW_BODY)
+        new_own = ['ATest', 'Apple', 'BTest', 'Zebra', 'com', 'x']
+        status, out = self.run_tool(old, self.own_class_dataset('new', new_own, self.NEW_BODY))
+        self.assertEqual(1, status, out)
+        self.assertIn('other differences 2', out)
+        self.assertIn('field nextPossibleProjectTokens (a form of the own test class ATest)', out)
 
     def test_a_compressed_dataset_against_a_plain_one(self):
         if not shutil.which('zstd'):

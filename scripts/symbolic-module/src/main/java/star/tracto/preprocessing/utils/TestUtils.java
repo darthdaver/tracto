@@ -47,6 +47,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -2265,6 +2267,12 @@ public class TestUtils {
 
     /** The record of a class given as context to a token step, kept on its declaration while the parsed files are shared. */
     private static final DataKey<Clazz> CONTEXT_CLASS_RECORD = new DataKey<>() { };
+    /**
+     * The record of a test class given as context to the token steps of its own split tests, without its test methods
+     * (Step 56), kept on its declaration as {@link #CONTEXT_CLASS_RECORD}: the same declaration (the original test class)
+     * is described with all its methods to the split tests of another test class.
+     */
+    private static final DataKey<Clazz> CONTEXT_TEST_CLASS_RECORD = new DataKey<>() { };
     /** The record of a called method or constructor, kept on its declaration while the parsed files are shared. */
     private static final DataKey<Callable> CALLED_CALLABLE_RECORD = new DataKey<>() { };
 
@@ -2276,11 +2284,34 @@ public class TestUtils {
      * @return the {@link TestClazz} object generated from the type declaration
      */
     public static Clazz processTypeDeclarationForContextualInfo(TypeDeclaration typeDeclaration) {
+        return contextualInfoClass(typeDeclaration, true, CONTEXT_CLASS_RECORD);
+    }
+
+    /**
+     * The record of a form of the test class of a datapoint (its original class, its normalized, split or prefix class)
+     * for the contextual information of the datapoint's own token steps (Step 56): as
+     * {@link #processTypeDeclarationForContextualInfo}, without the test methods ({@link TestClassScope#isTestMethod}),
+     * whose bodies hold the targets of the split tests (the split class), the statements before them (the prefix
+     * class) or the original tests.
+     *
+     * @param typeDeclaration the declaration of a form of the test class
+     * @return the record of the class without its test methods
+     */
+    public static Clazz processTestClassForContextualInfo(TypeDeclaration typeDeclaration) {
+        return contextualInfoClass(typeDeclaration, false, CONTEXT_TEST_CLASS_RECORD);
+    }
+
+    /**
+     * The record of a class for the contextual information, with or without its test methods, kept on its declaration
+     * under the given key while the parsed files are shared. A record built from the file of a prefix class names the
+     * class as its split class does ({@link #prefixClassRenaming(Node)}).
+     */
+    private static Clazz contextualInfoClass(TypeDeclaration typeDeclaration, boolean testMethods, DataKey<Clazz> recordKey) {
         // While the parsed files are shared (the tokens stage: the trees are not modified), the record of a
         // declaration is built once and kept on its node: every token step gets the same record
         boolean shared = JavaParserUtils.parsedFilesShared();
-        if (shared && typeDeclaration.containsData(CONTEXT_CLASS_RECORD)) {
-            return (Clazz) typeDeclaration.getData(CONTEXT_CLASS_RECORD);
+        if (shared && typeDeclaration.containsData(recordKey)) {
+            return (Clazz) typeDeclaration.getData(recordKey);
         }
         ClazzBuilder focalClazzBuilder = new ClazzBuilder();
         // Set test class identifier (name)
@@ -2303,12 +2334,100 @@ public class TestUtils {
         //       version the invoked methods are set to null.
         focalClazzBuilder.setConstructors(constructors.stream().map(m -> processCallable(typeDeclaration, m, null, true)).collect(Collectors.toList()));
         List<MethodDeclaration> methods = typeDeclaration.getMethods();
-        focalClazzBuilder.setMethods(methods.stream().map(m -> processCallable(typeDeclaration, m, null, true)).collect(Collectors.toList()));
-        Clazz clazz = focalClazzBuilder.build();
+        focalClazzBuilder.setMethods(methods.stream()
+                .filter(m -> testMethods || !TestClassScope.isTestMethod(m))
+                .map(m -> processCallable(typeDeclaration, m, null, true)).collect(Collectors.toList()));
+        Clazz built = focalClazzBuilder.build();
+        Clazz clazz = prefixClassRenaming(typeDeclaration).map(names -> renamed(built, names)).orElse(built);
         if (shared) {
-            typeDeclaration.setData(CONTEXT_CLASS_RECORD, clazz);
+            typeDeclaration.setData(recordKey, clazz);
         }
         return clazz;
+    }
+
+    /**
+     * The renaming of the strings of a record built from a node of the file of a prefix class (Step 56): the name of
+     * the prefix class becomes the name of its split class, as in the test prefix, the target and the test class record
+     * of a datapoint. Every identifier of the code equal to the name is renamed (a qualified one too, as in a signature
+     * built from the resolved types), not the literals and comments. The two classes are printed from the same text,
+     * renamed in the same places ({@link #renameTestClass}), so the renamed text of the prefix class is the text of the
+     * split class. Before, the bodies of the helper methods given as context named the prefix class
+     * ({@code …STARSplitTestPrefix.LIMIT}). Empty for a node of any other file (the renaming depends on the node only,
+     * so a record kept on its node stays right for every datapoint).
+     *
+     * @param node a declaration
+     * @return the renaming of the strings of its record, if it is in the file of a prefix class
+     */
+    static Optional<UnaryOperator<String>> prefixClassRenaming(Node node) {
+        String prefixSuffix = NamingConvention.TEST_PREFIX_SPLIT_CLASS.getConventionName();
+        Optional<String> fileClass = node.findCompilationUnit().flatMap(cu -> cu.getPrimaryTypeName().or(() -> outermostTypeName(node)));
+        if (fileClass.isEmpty() || !fileClass.get().endsWith(prefixSuffix) || fileClass.get().equals(prefixSuffix)) {
+            return Optional.empty();
+        }
+        String prefixClass = fileClass.get();
+        String splitClass = OwnTestClass.original(prefixClass) + NamingConvention.TEST_SPLIT_CLASS.getConventionName();
+        Pattern name = Pattern.compile("(?<!\\p{javaJavaIdentifierPart})" + Pattern.quote(prefixClass) + "(?!\\p{javaJavaIdentifierPart})");
+        String quoted = Matcher.quoteReplacement(splitClass);
+        return Optional.of(text -> {
+            if (text == null || !text.contains(prefixClass)) {
+                return text;
+            }
+            StringBuilder renamed = new StringBuilder(text.length());
+            for (JavaLexicalText.Segment segment : JavaLexicalText.segments(text)) {
+                renamed.append(segment.code() ? name.matcher(segment.text()).replaceAll(quoted) : segment.text());
+            }
+            return renamed.toString();
+        });
+    }
+
+    /**
+     * The renaming of the strings of a record built without a declaration (a default constructor, a method the symbol
+     * solver adds), from its declaring type ({@link #prefixClassRenaming(Node)}). A declaring type that cannot be found
+     * is not a class of the repository: no renaming.
+     */
+    private static Optional<UnaryOperator<String>> prefixClassRenaming(Supplier<ResolvedReferenceTypeDeclaration> declaringType) {
+        try {
+            return declaringType.get().toAst().flatMap(TestUtils::prefixClassRenaming);
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** The name of the outermost type declaration that contains a node (for a tree parsed without a file). */
+    private static Optional<String> outermostTypeName(Node node) {
+        String name = null;
+        for (Node current = node; current != null; current = current.getParentNode().orElse(null)) {
+            if (current instanceof TypeDeclaration<?> type) {
+                name = type.getNameAsString();
+            }
+        }
+        return Optional.ofNullable(name);
+    }
+
+    /** A class record of the contextual information with its strings renamed (a record there has no types). */
+    private static Clazz renamed(Clazz clazz, UnaryOperator<String> names) {
+        return new Clazz(names.apply(clazz.identifier()), names.apply(clazz.packageIdentifier()), renamed(clazz.superclasses(), names),
+                renamed(clazz.interfaces(), names), names.apply(clazz.filePath()),
+                clazz.fields() == null ? null : clazz.fields().stream()
+                        .map(f -> new Field(names.apply(f.identifier()), names.apply(f.fullSignature()), names.apply(f.declarator()),
+                                renamed(f.modifiers(), names), f.type()))
+                        .collect(Collectors.toList()),
+                clazz.constructors() == null ? null : clazz.constructors().stream().map(c -> renamed(c, names)).collect(Collectors.toList()),
+                clazz.methods() == null ? null : clazz.methods().stream().map(m -> renamed(m, names)).collect(Collectors.toList()));
+    }
+
+    /**
+     * A method or constructor record of the contextual information with its strings renamed (its parameters, return
+     * type and invoked methods are not filled there).
+     */
+    private static Callable renamed(Callable callable, UnaryOperator<String> names) {
+        return new Callable(names.apply(callable.identifier()), renamed(callable.annotations(), names), renamed(callable.modifiers(), names),
+                names.apply(callable.signature()), renamed(callable.thrownExceptions(), names), callable.parameters(),
+                callable.returnType(), names.apply(callable.javadoc()), names.apply(callable.body()), callable.invokedMethods());
+    }
+
+    private static List<String> renamed(List<String> texts, UnaryOperator<String> names) {
+        return texts == null ? null : texts.stream().map(names).collect(Collectors.toList());
     }
 
     /**
@@ -2768,8 +2887,9 @@ public class TestUtils {
             }
             // Process the parameters of the method
             callableBuilder.setParameters(new ArrayList<>());
-            // Build the method and return it
-            Callable callable = callableBuilder.build();
+            // Build the method and return it (named as the split class does, if declared in a prefix class, Step 56)
+            Callable built = callableBuilder.build();
+            Callable callable = prefixClassRenaming(callableDeclaration).map(names -> renamed(built, names)).orElse(built);
             if (shared) {
                 callableDeclaration.setData(CALLED_CALLABLE_RECORD, callable);
             }
@@ -2789,8 +2909,9 @@ public class TestUtils {
             callableBuilder.setInvokedMethods(new ArrayList<>());
             // Process the parameters of the method
             callableBuilder.setParameters(new ArrayList<>());
-            // Build the method and return it
-            return callableBuilder.build();
+            // Build the method and return it (named as the split class does, if of a prefix class, Step 56)
+            Callable built = callableBuilder.build();
+            return prefixClassRenaming(methodUsage::declaringType).map(names -> renamed(built, names)).orElse(built);
         }
     }
 
@@ -2826,8 +2947,9 @@ public class TestUtils {
             callableBuilder.setReturnType(null);
             // Process the parameters of the method
             callableBuilder.setParameters(new ArrayList<>());
-            // Build the method and return it
-            Callable callable = callableBuilder.build();
+            // Build the constructor and return it (named as the split class does, if declared in a prefix class, Step 56)
+            Callable built = callableBuilder.build();
+            Callable callable = prefixClassRenaming(callableDeclaration).map(names -> renamed(built, names)).orElse(built);
             if (shared) {
                 callableDeclaration.setData(CALLED_CALLABLE_RECORD, callable);
             }
@@ -2848,8 +2970,10 @@ public class TestUtils {
             callableBuilder.setReturnType(null);
             // Process the parameters of the method
             callableBuilder.setParameters(new ArrayList<>());
-            // Build the method and return it
-            return callableBuilder.build();
+            // Build the constructor and return it (named as the split class does, if of a prefix class: its default
+            // constructor, Step 56)
+            Callable built = callableBuilder.build();
+            return prefixClassRenaming(resolvedConstructorDeclaration::declaringType).map(names -> renamed(built, names)).orElse(built);
         }
 
     }

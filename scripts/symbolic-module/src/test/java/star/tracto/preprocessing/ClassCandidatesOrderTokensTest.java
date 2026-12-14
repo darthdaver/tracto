@@ -47,8 +47,11 @@ class ClassCandidatesOrderTokensTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final List<String> GENERATED_SUFFIXES = List.of("STARSplitTestPrefix", "STARSplitTest", "STARNormalizedTest");
-    /** The classes of the package of the fixture, in the order of {@code String.compareTo} ({@code ZOO} before {@code Zebra}). */
-    private static final List<String> PACKAGE_CLASSES = List.of("Apple", "Mango", "Names", "NamesTest", "ZOO", "Zebra", "ZooTest");
+    /**
+     * The classes of the package of the fixture offered to the split tests of {@code NamesTest}, in the order of
+     * {@code String.compareTo} ({@code ZOO} before {@code Zebra}): not {@code NamesTest}, their own test class (Step 56).
+     */
+    private static final List<String> PACKAGE_CLASSES = List.of("Apple", "Mango", "Names", "ZOO", "Zebra", "ZooTest");
 
     @TempDir
     Path tempDir;
@@ -154,7 +157,8 @@ class ClassCandidatesOrderTokensTest {
         assertEquals(Map.of(), fixture.unexpectedTokens());
         List<String> candidates = candidatesAfter(fixture.tokensDatapoints().get("testQualified_split_0"), "assertEquals(\"a\",com.acme.");
         assertTrue(candidates.contains("Names"), candidates.toString());
-        assertTrue(candidates.containsAll(List.of("Apple", "NamesTest", "ZooTest")), candidates.toString());
+        assertTrue(candidates.containsAll(List.of("Apple", "ZooTest")), candidates.toString());
+        assertFalse(candidates.contains("NamesTest"), "the own test class of the oracle (Step 56): " + candidates);
         for (String candidate : candidates) {
             assertTrue(GENERATED_SUFFIXES.stream().noneMatch(candidate::endsWith), candidate + " in " + candidates);
         }
@@ -207,6 +211,7 @@ class ClassCandidatesOrderTokensTest {
         assertEquals(sorted, classNames);
         assertTrue(classNames.containsAll(List.of("ArithmeticException", "Integer", "String", "List")), classNames.toString());
         assertEquals(PACKAGE_CLASSES, classNames.stream().filter(PACKAGE_CLASSES::contains).toList());
+        assertFalse(classNames.contains("NamesTest"), "the own test class of the oracle (Step 56): " + classNames);
         assertTrue(classNames.stream().noneMatch(name -> GENERATED_SUFFIXES.stream().anyMatch(name::endsWith)), classNames.toString());
     }
 

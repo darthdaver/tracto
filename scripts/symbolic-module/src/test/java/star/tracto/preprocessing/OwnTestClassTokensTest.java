@@ -1,0 +1,533 @@
+package star.tracto.preprocessing;
+
+import com.fasterxml.jackson.databind.JavaType;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.MappingIterator;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import star.tracto.lsp.antlr4.Antlr4Utils;
+import star.tracto.preprocessing.components.OracleDatapoint;
+import star.tracto.preprocessing.components.TestClazzDatapoints;
+import star.tracto.preprocessing.utils.TokensUtils;
+import star.tracto.utils.FilesUtils;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static star.tracto.preprocessing.TokensFixture.candidatesAfter;
+
+/**
+ * End-to-end test of Step 56: a split test never meets its own test class in the tokens stage, in the dataset and at
+ * inference. The forms of the test class {@code CalcTest} are its original name and that name followed by the suffix of
+ * each class the pipeline generates from it. Before: the original test class was a class of the package, so it was
+ * offered as a class name to its own split tests; a value of a form of the class (a local variable of the prefix class,
+ * the result of a helper method) wrote into the contextual information the record of that class with the body of every
+ * method, the test methods included; and the records built from the prefix class file named the class
+ * {@code CalcTestSTARSplitTestPrefix}, while the prefix, the target and the class record of the same datapoint name it
+ * {@code CalcTestSTARSplitTest}.
+ */
+class OwnTestClassTokensTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    /** The forms of the test class {@code CalcTest}: the original name and the names of the classes generated from it. */
+    private static final List<String> CALC_TEST_FORMS = List.of("CalcTest", "CalcTestSTARNormalizedTest", "CalcTestSTARSplitTest",
+            "CalcTestSTARSplitTestPrefix");
+    /** The name of a test method of a split class or of a prefix class. */
+    private static final Pattern SPLIT_METHOD = Pattern.compile(".*_split_\\d+");
+    private static final String PREFIX_SUFFIX = "STARSplitTestPrefix";
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void noFormOfTheOwnTestClassIsOfferedAsAClassName() throws Exception {
+        TokensFixture fixture = calcAndOtherTest();
+        fixture.generate();
+
+        assertEquals(Map.of(), fixture.unexpectedTokens());
+        Map<String, JsonNode> entries = testClassEntries(fixture);
+        assertEquals(Set.of("CalcTestSTARSplitTest", "OtherTestSTARSplitTest"), entries.keySet());
+        int classNameSteps = 0;
+        for (JsonNode datapoint : entries.get("CalcTestSTARSplitTest").get("datapoints")) {
+            for (JsonNode step : datapoint.get("tokenSteps")) {
+                List<String> candidates = texts(step.get("nextPossibleProjectTokens"));
+                assertNoFormOfCalcTest(candidates, step.get("partialSnippet").asText());
+                if (candidates.contains("Calc")) {
+                    classNameSteps++;
+                    assertTrue(candidates.contains("OtherTest"), "another test class of the package is offered");
+                }
+            }
+        }
+        assertTrue(classNameSteps > 0, "no step of CalcTest offers class names");
+        // The split tests of another test class are offered CalcTest, as before, and not their own class
+        int otherClassNameSteps = 0;
+        for (JsonNode datapoint : entries.get("OtherTestSTARSplitTest").get("datapoints")) {
+            for (JsonNode step : datapoint.get("tokenSteps")) {
+                List<String> candidates = texts(step.get("nextPossibleProjectTokens"));
+                if (candidates.contains("Calc")) {
+                    otherClassNameSteps++;
+                    assertTrue(candidates.contains("CalcTest"), "CalcTest not offered after " + step.get("partialSnippet"));
+                    assertFalse(candidates.contains("OtherTest"), "OtherTest offered after " + step.get("partialSnippet"));
+                }
+            }
+        }
+        assertTrue(otherClassNameSteps > 0, "no step of OtherTest offers class names");
+        // After the name of the package
+        List<String> afterPackage = candidatesAfter(datapoint(entries, "CalcTestSTARSplitTest", "testQualified_split_0"),
+                "assertEquals(1,com.acme.");
+        assertTrue(afterPackage.containsAll(List.of("Calc", "OtherTest")), afterPackage.toString());
+        assertNoFormOfCalcTest(afterPackage, "assertEquals(1,com.acme.");
+        // After the name of a class, its member types
+        List<String> afterClass = candidatesAfter(datapoint(entries, "CalcTestSTARSplitTest", "testQualified_split_0"),
+                "assertEquals(1,com.acme.Calc.");
+        assertTrue(afterClass.contains("Part"), afterClass.toString());
+        assertNoFormOfCalcTest(afterClass, "assertEquals(1,com.acme.Calc.");
+    }
+
+    @Test
+    void noFormOfTheOwnTestClassIsOfferedAsAClassNameAtInference() throws Exception {
+        TokensFixture fixture = calcAndOtherTest();
+        fixture.generate();
+
+        List<JsonNode> steps = inferenceSteps(fixture, "CalcTestSTARSplitTest", "testQualified_split_0");
+
+        int classNameSteps = 0;
+        boolean afterPackage = false;
+        for (JsonNode file : steps) {
+            JsonNode step = file.get(0).get("datapoints").get(0).get("tokenSteps").get(0);
+            List<String> candidates = texts(step.get("nextPossibleProjectTokens"));
+            assertNoFormOfCalcTest(candidates, step.get("partialSnippet").asText());
+            if (candidates.contains("Calc")) {
+                classNameSteps++;
+                assertTrue(candidates.contains("OtherTest"), "OtherTest not offered after " + step.get("partialSnippet"));
+            }
+            afterPackage |= step.get("partialSnippet").asText().equals("assertEquals(1,com.acme.");
+        }
+        assertTrue(classNameSteps > 1, "the steps after assertEquals( and after com.acme. offer class names");
+        assertTrue(afterPackage, "no step of the inference after com.acme.");
+    }
+
+    @Test
+    void theTestMethodsOfTheOwnClassAreNeverOfferedNorDescribed() throws Exception {
+        TokensFixture fixture = calcTestWithAValueOfItsOwnClass();
+        fixture.generate();
+
+        assertEquals(Map.of(), fixture.unexpectedTokens());
+        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
+        Set<String> testMethods = Set.of("testOther", "testTwo", "testCopy", "testOriginal");
+        List<String> targets = new ArrayList<>();
+        for (JsonNode datapoint : entry.get("datapoints")) {
+            targets.add(code(datapoint.get("target").asText()));
+        }
+        assertEquals(5, targets.size(), targets.toString());
+        Set<String> ownRecords = new TreeSet<>();
+        List<String> ownRecordMethods = new ArrayList<>();
+        for (JsonNode datapoint : entry.get("datapoints")) {
+            for (JsonNode step : datapoint.get("tokenSteps")) {
+                for (String candidate : texts(step.get("nextPossibleProjectTokens"))) {
+                    assertFalse(SPLIT_METHOD.matcher(candidate).matches() || testMethods.contains(candidate),
+                            candidate + " offered after " + step.get("partialSnippet"));
+                }
+                for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
+                    String identifier = callable.get("identifier").asText();
+                    String where = identifier + " described after " + step.get("partialSnippet") + " of "
+                            + datapoint.get("testPrefix").get("identifier");
+                    assertFalse(SPLIT_METHOD.matcher(identifier).matches() || testMethods.contains(identifier), where);
+                    String body = code(callable.get("body").asText());
+                    for (String target : targets) {
+                        assertFalse(body.contains(target), where + ": its body holds the target " + target);
+                    }
+                }
+                for (JsonNode record : step.get("contextualInfos").findParents("methods")) {
+                    if (CALC_TEST_FORMS.contains(record.get("identifier").asText())) {
+                        ownRecords.add(record.get("identifier").asText());
+                        record.get("methods").forEach(method -> ownRecordMethods.add(method.get("identifier").asText()));
+                    }
+                }
+            }
+        }
+        // The class is still described, without its test methods: its helper methods. From the prefix class file (named
+        // as the split class) and from the original class file
+        assertEquals(Set.of("CalcTest", "CalcTestSTARSplitTest"), ownRecords);
+        assertTrue(ownRecordMethods.containsAll(List.of("helper", "copy")), "the records of the own class: " + ownRecordMethods);
+        // The record of the local variable `other` (its declaration, its class) and of the method `copy` come from the
+        // prefix class file
+        assertFalse(MAPPER.writeValueAsString(withoutPrefixFilePath(entry)).contains(PREFIX_SUFFIX),
+                "the name of the prefix class outside prefixFilePath");
+    }
+
+    @Test
+    void noTextOfADatapointNamesThePrefixClass() throws Exception {
+        TokensFixture fixture = calcTestWithAHelperThatNamesItsClass();
+        fixture.generate();
+
+        assertEquals(Map.of(), fixture.unexpectedTokens());
+        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
+        assertTrue(entry.get("testClass").get("prefixFilePath").asText().endsWith("CalcTestSTARSplitTestPrefix.java"));
+        assertFalse(MAPPER.writeValueAsString(withoutPrefixFilePath(entry)).contains(PREFIX_SUFFIX),
+                "the name of the prefix class outside prefixFilePath");
+        JsonNode datapoint = datapoint(Map.of("CalcTestSTARSplitTest", entry), "CalcTestSTARSplitTest", "testLimit_split_0");
+        List<String> helperBodies = new ArrayList<>();
+        for (JsonNode step : datapoint.get("tokenSteps")) {
+            for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
+                if (callable.get("identifier").asText().equals("limit")) {
+                    helperBodies.add(callable.get("body").asText());
+                }
+            }
+        }
+        assertFalse(helperBodies.isEmpty(), "the helper method is not in the contextual information");
+        for (String body : helperBodies) {
+            assertTrue(body.contains("CalcTestSTARSplitTest.LIMIT"), body);
+        }
+        // The constructor of the member type, declared in the prefix class file
+        JsonNode box = datapoint(Map.of("CalcTestSTARSplitTest", entry), "CalcTestSTARSplitTest", "testBox_split_0");
+        List<String> constructorBodies = new ArrayList<>();
+        for (JsonNode step : box.get("tokenSteps")) {
+            for (JsonNode contextualInfo : step.get("contextualInfos")) {
+                contextualInfo.path("invokedConstructors").forEach(constructor -> constructorBodies.add(constructor.get("body").asText()));
+            }
+        }
+        assertFalse(constructorBodies.isEmpty(), "the constructor of Box is not in the contextual information");
+        for (String body : constructorBodies) {
+            assertTrue(body.contains("CalcTestSTARSplitTest.LIMIT"), body);
+        }
+    }
+
+    @Test
+    void noTextOfADatapointNamesThePrefixClassAtInference() throws Exception {
+        TokensFixture fixture = calcTestWithAHelperThatNamesItsClass();
+        fixture.generate();
+
+        List<JsonNode> steps = inferenceSteps(fixture, "CalcTestSTARSplitTest", "testLimit_split_0");
+
+        assertFalse(steps.isEmpty());
+        boolean helperDescribed = false;
+        for (JsonNode file : steps) {
+            assertTrue(file.get(0).get("testClass").get("prefixFilePath").asText().contains(PREFIX_SUFFIX));
+            String text = MAPPER.writeValueAsString(withoutPrefixFilePath(file));
+            assertFalse(text.contains(PREFIX_SUFFIX), "the name of the prefix class outside prefixFilePath, after "
+                    + file.get(0).get("datapoints").get(0).get("tokenSteps").get(0).get("partialSnippet"));
+            helperDescribed |= text.contains("CalcTestSTARSplitTest.LIMIT");
+        }
+        assertTrue(helperDescribed, "the body of the helper method is in the contextual information of a step");
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Fixtures
+    // ---------------------------------------------------------------------------------------------------------
+
+    /** The source class of the fixtures: {@code Calc}, with two instance methods and a static one. */
+    private static void writeCalc(TokensFixture fixture) throws IOException {
+        fixture.write("src/main/java/com/acme/Calc.java", """
+                package com.acme;
+
+                public class Calc {
+                    public static int one() {
+                        return 1;
+                    }
+
+                    public int two() {
+                        return 2;
+                    }
+
+                    public int three() {
+                        return 3;
+                    }
+                }
+                """);
+    }
+
+    /**
+     * Two public test classes of one package, each with its source class: the generated classes of both are public
+     * classes of the package.
+     */
+    private TokensFixture calcAndOtherTest() throws IOException {
+        TokensFixture fixture = new TokensFixture(tempDir.resolve("names"));
+        // Two member types offered after `Calc.`: one has the name of the test class
+        fixture.write("src/main/java/com/acme/Calc.java", """
+                package com.acme;
+
+                public class Calc {
+                    public static int one() {
+                        return 1;
+                    }
+
+                    public int two() {
+                        return 2;
+                    }
+
+                    public static class Part {
+                    }
+
+                    public static class CalcTest {
+                    }
+                }
+                """);
+        fixture.write("src/main/java/com/acme/Other.java", """
+                package com.acme;
+
+                public class Other {
+                    public int three() {
+                        return 3;
+                    }
+                }
+                """);
+        fixture.write("src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest {
+                    @Test
+                    public void testTwo() {
+                        Calc calc = new Calc();
+                        assertEquals(2, calc.two());
+                    }
+
+                    @Test
+                    public void testQualified() {
+                        assertEquals(1, com.acme.Calc.one());
+                    }
+                }
+                """);
+        fixture.write("src/test/java/com/acme/OtherTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class OtherTest {
+                    @Test
+                    public void testThree() {
+                        Other other = new Other();
+                        assertEquals(3, other.three());
+                    }
+                }
+                """);
+        return fixture;
+    }
+
+    /**
+     * A test class whose tests reach a value of the class itself: a local variable ({@code CalcTest other}, of the prefix
+     * class in the prefix), the result of a helper method ({@code copy()}) and a local variable of the original class
+     * (a qualified name is not renamed by the split); and a test with two assertions (the prefix of the second one holds
+     * the first one).
+     */
+    private TokensFixture calcTestWithAValueOfItsOwnClass() throws IOException {
+        TokensFixture fixture = new TokensFixture(tempDir.resolve("values"));
+        writeCalc(fixture);
+        fixture.write("src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest {
+                    int helper() {
+                        return 1;
+                    }
+
+                    CalcTest copy() {
+                        return this;
+                    }
+
+                    @Test
+                    public void testOther() {
+                        CalcTest other = new CalcTest();
+                        assertEquals(1, other.helper());
+                    }
+
+                    @Test
+                    public void testTwo() {
+                        Calc calc = new Calc();
+                        assertEquals(2, calc.two());
+                        assertEquals(3, calc.three());
+                    }
+
+                    @Test
+                    public void testCopy() {
+                        assertEquals(1, copy().helper());
+                    }
+
+                    @Test
+                    public void testOriginal() {
+                        com.acme.CalcTest original = new com.acme.CalcTest();
+                        assertEquals(1, original.helper());
+                    }
+                }
+                """);
+        return fixture;
+    }
+
+    /**
+     * A test class whose helper method and the constructor of whose member type name a constant of the class through the
+     * name of the class.
+     */
+    private TokensFixture calcTestWithAHelperThatNamesItsClass() throws IOException {
+        TokensFixture fixture = new TokensFixture(tempDir.resolve("helper"));
+        writeCalc(fixture);
+        fixture.write("src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest {
+                    static final int LIMIT = 3;
+
+                    int limit() {
+                        return CalcTest.LIMIT;
+                    }
+
+                    static class Box {
+                        final int value;
+
+                        Box() {
+                            this.value = CalcTest.LIMIT;
+                        }
+
+                        int value() {
+                            return value;
+                        }
+                    }
+
+                    @Test
+                    public void testLimit() {
+                        Calc calc = new Calc();
+                        assertEquals(3, limit());
+                    }
+
+                    @Test
+                    public void testBox() {
+                        assertEquals(3, new Box().value());
+                    }
+                }
+                """);
+        return fixture;
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------------------------------------------
+
+    private static void assertNoFormOfCalcTest(List<String> candidates, String partialSnippet) {
+        for (String form : CALC_TEST_FORMS) {
+            assertFalse(candidates.contains(form), form + " offered after " + partialSnippet);
+        }
+    }
+
+    /** The test class entries of the tokens dataset (test class record, focal class, datapoints), by test class. */
+    private static Map<String, JsonNode> testClassEntries(TokensFixture fixture) throws IOException {
+        Map<String, JsonNode> entries = new LinkedHashMap<>();
+        List<Path> files;
+        try (Stream<Path> listing = Files.list(fixture.outputPath().resolve("raw-tokens-dataset-training/fixture"))) {
+            files = listing.sorted().toList();
+        }
+        for (Path file : files) {
+            for (JsonNode entry : MAPPER.readTree(file.toFile())) {
+                entries.put(entry.get("testClass").get("identifier").asText(), entry);
+            }
+        }
+        return entries;
+    }
+
+    private static JsonNode datapoint(Map<String, JsonNode> entries, String testClass, String testPrefix) {
+        assertNotNull(entries.get(testClass), "no test class " + testClass + " in " + entries.keySet());
+        for (JsonNode datapoint : entries.get(testClass).get("datapoints")) {
+            if (datapoint.get("testPrefix").get("identifier").asText().equals(testPrefix)) {
+                return datapoint;
+            }
+        }
+        throw new AssertionError("no datapoint " + testPrefix + " of " + testClass);
+    }
+
+    private static List<String> texts(JsonNode array) {
+        List<String> texts = new ArrayList<>();
+        array.forEach(element -> texts.add(element.asText()));
+        return texts;
+    }
+
+    /** The code of a statement or a body without its blanks and the final semicolon (to find a target in a body). */
+    private static String code(String text) {
+        String code = text.replaceAll("\\s+", "");
+        return code.endsWith(";") ? code.substring(0, code.length() - 1) : code;
+    }
+
+    /** A copy of a JSON tree without the fields {@code prefixFilePath}, at any depth. */
+    private static JsonNode withoutPrefixFilePath(JsonNode tree) {
+        JsonNode copy = tree.deepCopy();
+        for (JsonNode parent : copy.findParents("prefixFilePath")) {
+            ((ObjectNode) parent).remove("prefixFilePath");
+        }
+        return copy;
+    }
+
+    /**
+     * Runs the inference ({@code TokensUtils.generateInference}) of one oracle: a local server plays the model and answers
+     * the tokens of the target one by one; before each call the module writes the token step it sends
+     * ({@code token-step.json} in the folder of the next token), which is recorded whole.
+     */
+    private List<JsonNode> inferenceSteps(TokensFixture fixture, String testClassIdentifier, String testPrefix) throws Exception {
+        TestClazzDatapoints<OracleDatapoint> testClass = oraclesTestClass(fixture, testClassIdentifier);
+        OracleDatapoint datapoint = testClass.datapoints().stream()
+                .filter(d -> d.testPrefix().identifier().equals(testPrefix)).findFirst().orElseThrow();
+        List<String> tokens = Antlr4Utils.tokenizeSnippet(datapoint.target());
+        Path nextTokenPath = Files.createDirectories(tempDir.resolve("next-token"));
+        List<JsonNode> steps = new ArrayList<>();
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            steps.add(MAPPER.readTree(nextTokenPath.resolve("token-step.json").toFile()));
+            int next = requests.getAndIncrement();
+            byte[] body = (next < tokens.size() ? tokens.get(next) : ";").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            TokensUtils.generateInference(fixture.repoRoot(), nextTokenPath, "http://127.0.0.1:" + server.getAddress().getPort() + "/",
+                    new TestClazzDatapoints<>(testClass.junitVersion(), testClass.testClass(), testClass.focalClass(), List.of(datapoint)));
+        } finally {
+            server.stop(0);
+        }
+        return steps;
+    }
+
+    /** The test class record of the oracles dataset with the given identifier. */
+    private static TestClazzDatapoints<OracleDatapoint> oraclesTestClass(TokensFixture fixture, String identifier) throws IOException {
+        JavaType type = MAPPER.getTypeFactory().constructParametricType(TestClazzDatapoints.class, OracleDatapoint.class);
+        List<Path> files;
+        try (Stream<Path> listing = Files.list(fixture.outputPath().resolve("raw-oracles-dataset-training/fixture"))) {
+            files = listing.sorted().toList();
+        }
+        for (Path file : files) {
+            try (MappingIterator<TestClazzDatapoints<OracleDatapoint>> it = FilesUtils.readJSONArray(file, type)) {
+                while (it.hasNextValue()) {
+                    TestClazzDatapoints<OracleDatapoint> testClass = it.nextValue();
+                    if (testClass.testClass().identifier().equals(identifier)) {
+                        return testClass;
+                    }
+                }
+            }
+        }
+        throw new AssertionError("no test class " + identifier + " in the oracles dataset");
+    }
+}

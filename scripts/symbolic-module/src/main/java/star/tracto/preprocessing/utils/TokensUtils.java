@@ -48,6 +48,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 public class TokensUtils {
@@ -67,6 +68,12 @@ public class TokensUtils {
     private static boolean streamFlag = false;
     private static Set<String> unsolvableTokens = new HashSet<>();
     private static boolean unsolvableWarn = false;
+    /*
+     * The forms of the test class whose datapoints are processed (Step 56): its original name and that name followed by
+     * the suffix of each class the pipeline generates from it (OwnTestClass#forms), simple and qualified.
+     */
+    private static Set<String> ownTestClassNames = Set.of();
+    private static Set<String> ownTestClassQualifiedNames = Set.of();
     /* The message recorded when the position of the target is not found in its test prefix. */
     static final String TARGET_POSITION_NOT_FOUND = "Target position not found in the test prefix: the local variables in scope are limited to the top level of the test prefix";
 
@@ -319,6 +326,7 @@ public class TokensUtils {
         Path testClassPath = repoRootPath.resolve(testClazzDatapoints.testClass().filePath().substring(1));
         testPrefixClassPath = repoRootPath.resolve(testClazzDatapoints.testClass().prefixFilePath().substring(1));
         focalClassPath = repoRootPath.resolve(testClazzDatapoints.focalClass().filePath().substring(1));
+        setOwnTestClass(testClazzDatapoints.testClass());
         String fqnTestClass = testClazzDatapoints.testClass().packageIdentifier() + "." + testClazzDatapoints.testClass().identifier();
         String fqnFocalClass = testClazzDatapoints.focalClass().packageIdentifier() + "." + testClazzDatapoints.focalClass().identifier();
         // Get the path of the test directory of the repository
@@ -723,6 +731,7 @@ public class TokensUtils {
         Path relativeTestClassPath = Path.of(testClazzDatapoints.testClass().filePath());
         testPrefixClassPath = repoRootPath.resolve(testClazzDatapoints.testClass().prefixFilePath().substring(1));
         focalClassPath = repoRootPath.resolve(testClazzDatapoints.focalClass().filePath().substring(1));
+        setOwnTestClass(testClazzDatapoints.testClass());
         String fqnTestClass = testClazzDatapoints.testClass().packageIdentifier() + "." + testClazzDatapoints.testClass().identifier();
         String fqnFocalClass = testClazzDatapoints.focalClass().packageIdentifier() + "." + testClazzDatapoints.focalClass().identifier();
         // Get the path of the test directory of the repository
@@ -1031,6 +1040,44 @@ public class TokensUtils {
         streamFlag = false;
         unsolvableTokens = new HashSet<>();
         unsolvableWarn = false;
+    }
+
+    /**
+     * Sets the test class whose datapoints are processed (Step 56): a split test never meets its own test class. No form
+     * of the class (its original name, the name of its normalized, split or prefix class) is offered as a class name
+     * ({@link #isOwnTestClassName}), and the record of a form written into the contextual information has no test
+     * method ({@link #contextClassRecord}). Before, the original test class was offered to its own split tests as a
+     * class of the package, and a value of the prefix class (a local variable, the result of a helper method) wrote the
+     * record of that class with the bodies of the split tests.
+     *
+     * @param testClass the test class record of the datapoints (named with the suffix of the split class)
+     */
+    private static void setOwnTestClass(TestClazz testClass) {
+        Set<String> names = OwnTestClass.forms(testClass.identifier());
+        String packageName = testClass.packageIdentifier() == null ? "" : testClass.packageIdentifier();
+        Set<String> qualifiedNames = new LinkedHashSet<>();
+        for (String name : names) {
+            qualifiedNames.add(packageName.isEmpty() ? name : packageName + "." + name);
+        }
+        ownTestClassNames = names;
+        ownTestClassQualifiedNames = qualifiedNames;
+    }
+
+    /** Whether a class name is the name of a form of the test class of the datapoints processed (Step 56). */
+    private static boolean isOwnTestClassName(String name) {
+        return ownTestClassNames.contains(name);
+    }
+
+    /**
+     * The record of a class written into the contextual information of a token step: the record of a form of the test
+     * class of the datapoint without its test methods (Step 56), the record of any other class with all its methods.
+     */
+    private static Clazz contextClassRecord(TypeDeclaration<?> typeDeclaration) {
+        Optional<String> qualifiedName = typeDeclaration.getFullyQualifiedName();
+        if (qualifiedName.isPresent() && ownTestClassQualifiedNames.contains(qualifiedName.get())) {
+            return TestUtils.processTestClassForContextualInfo(typeDeclaration);
+        }
+        return TestUtils.processTypeDeclarationForContextualInfo(typeDeclaration);
     }
 
     public static TokenIdentifiersCollector cloneRootTokenIdentifiers () {
@@ -1434,7 +1481,7 @@ public class TokensUtils {
                         CompilationUnit cu = JavaParserUtils.sharedCompilationUnit(classPath);
                         List<TypeDeclaration> matchedTypeDeclarations = JavaParserUtils.getTypeDeclarationsFromCompilationUnitAndName(cu, className);
                         for (TypeDeclaration typeDeclaration : matchedTypeDeclarations) {
-                            currentClasses.add(TestUtils.processTypeDeclarationForContextualInfo(typeDeclaration));
+                            currentClasses.add(contextClassRecord(typeDeclaration));
                         }
                     } catch (IOException e) {
                         logger.error("Error reading compilation unit from file: " + classPath);
@@ -1458,7 +1505,7 @@ public class TokensUtils {
                     CompilationUnit cu = JavaParserUtils.sharedCompilationUnit(classPath);
                     List<TypeDeclaration> matchedTypeDeclarations = JavaParserUtils.getTypeDeclarationsFromCompilationUnitAndName(cu, className);
                     for (TypeDeclaration typeDeclaration: matchedTypeDeclarations) {
-                        returnClasses.add(TestUtils.processTypeDeclarationForContextualInfo(typeDeclaration));
+                        returnClasses.add(contextClassRecord(typeDeclaration));
                     }
                 } catch (IOException e) {
                     logger.error("Error reading compilation unit from file: " + classPath);
@@ -1509,12 +1556,14 @@ public class TokensUtils {
                             }
                             List<String> fieldModifiers = fieldDeclaration.isPresent() ? JavaParserUtils.getModifiersAsStrings(fieldDeclaration.get().getModifiers()) : new ArrayList<>();
                             //Path classFilePath = typeDeclaration.getFullyQualifiedName().isPresent() ? repoSourcePath.resolve(FilesUtils.getFQNPath((String) typeDeclaration.getFullyQualifiedName().get())) : Path.of("");
+                            // A field or a local variable of the prefix class is named as in the split class (Step 56)
+                            UnaryOperator<String> names = TestUtils.prefixClassRenaming(variableDeclarator).orElse(UnaryOperator.identity());
                             TokenStep.FieldContextualInfo fieldContextualInfo = new TokenStep.FieldContextualInfo(
-                                    variableDeclarator.getNameAsString(),
-                                    JavaParserUtils.getSignatureFromVariableDeclarator(fieldModifiers, variableDeclarator),
-                                    variableDeclarator.toString(),
+                                    names.apply(variableDeclarator.getNameAsString()),
+                                    names.apply(JavaParserUtils.getSignatureFromVariableDeclarator(fieldModifiers, variableDeclarator)),
+                                    names.apply(variableDeclarator.toString()),
                                     fieldModifiers,
-                                    TestUtils.processTypeDeclarationForContextualInfo(typeDeclaration)
+                                    contextClassRecord(typeDeclaration)
                             );
                             fields.add(fieldContextualInfo);
                         }
@@ -2103,8 +2152,9 @@ public class TokensUtils {
                             PackageIndex packageIndex = PackageIndex.ofSolver();
                             HashMap<String, List<Path>> packageClasses = new HashMap<>();
                             for (Map.Entry<String, Path> packageClass : packageIndex.publicClassesOf(packageName).entrySet()) {
-                                // Not the classes generated by the pipeline, as at the root (Steps 26 and 55)
-                                if (!isGeneratedClassName(packageClass.getKey())) {
+                                // Not the classes generated by the pipeline, as at the root (Steps 26 and 55), nor
+                                // the own test class of the datapoint (Step 56)
+                                if (!isGeneratedClassName(packageClass.getKey()) && !isOwnTestClassName(packageClass.getKey())) {
                                     packageClasses.put(packageClass.getKey(), new ArrayList<>(List.of(packageClass.getValue())));
                                 }
                             }
@@ -2258,9 +2308,11 @@ public class TokensUtils {
                                                 modifiers.add(List.of(new Pair(Modifier.Keyword.PROTECTED, Boolean.valueOf(true))));
                                             }
                                         }
-                                        // Add the inner types as possible next class identifiers
+                                        // Add the inner types as possible next class identifiers (not one with the name
+                                        // of a form of the own test class of the datapoint, Step 56)
                                         targetTypeDeclaration.getMembers().stream()
                                                 .filter(m -> ((BodyDeclaration) m).isTypeDeclaration())
+                                                .filter(t -> !isOwnTestClassName(((TypeDeclaration) t).getNameAsString()))
                                                 .forEach(t -> classIdentifiers.put(((TypeDeclaration) t).getNameAsString(), List.of(classPath)));
                                         // Collect the references to the matched class
                                         String fullyQualifiedName = (String) targetTypeDeclaration.getFullyQualifiedName().orElse(targetTypeDeclaration.getNameAsString());
@@ -3918,7 +3970,8 @@ public class TokensUtils {
      * Completes the class identifiers of the root of a datapoint (Step 26) with the classes visible by their simple name
      * that were missing: the member types declared in the test class (at any depth), and the public classes of
      * {@code java.lang}, unless a class of the same name is already visible (declared, imported or in the same package:
-     * it shadows the one of java.lang). The classes generated by the pipeline are removed.
+     * it shadows the one of java.lang). The classes generated by the pipeline are removed, and the original test class
+     * of the datapoint (Step 56: a class of the package, or imported, it was offered to its own split tests).
      */
     private static void updateHashMapOfRootClassIdentifiers(
             HashMap<String, List<Path>> classIdentifiers,
@@ -3936,7 +3989,7 @@ public class TokensUtils {
         for (Map.Entry<String, Path> javaLangClass : javaLangClasses().entrySet()) {
             classIdentifiers.computeIfAbsent(javaLangClass.getKey(), name -> new ArrayList<>(List.of(javaLangClass.getValue())));
         }
-        classIdentifiers.keySet().removeIf(TokensUtils::isGeneratedClassName);
+        classIdentifiers.keySet().removeIf(name -> isGeneratedClassName(name) || isOwnTestClassName(name));
     }
 
     /** The public classes of java.lang in the JDK sources of the repository (read once per JDK selection). */
