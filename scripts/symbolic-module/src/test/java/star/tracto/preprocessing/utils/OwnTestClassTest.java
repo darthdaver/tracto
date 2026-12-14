@@ -23,7 +23,9 @@ class OwnTestClassTest {
     void namedInCode() {
         for (String text : new String[]{"assertEquals(3, CalcTestSTARSplitTest.three());", "new CalcTestSTARSplitTest()",
                 "CalcTestSTARSplitTest::three", "(CalcTestSTARSplitTest) x", "List<CalcTestSTARSplitTest>",
-                "CalcTestSTARSplitTest.class", "com.acme.CalcTest.three()", "Consumer<CalcTest>"}) {
+                "CalcTestSTARSplitTest.class", "com.acme.CalcTest.three()", "Consumer<CalcTest>",
+                "f(CalcTestSTARNormalizedTest.x, \"a\")", "g(CalcTestSTARSplitTestPrefix.y)",
+                "assertEquals(\"a\", CalcTest.s(\"b\")); // c", "h(\"\"\"\n x\n\"\"\", CalcTest.z)"}) {
             assertTrue(OwnTestClass.namedIn(text, "CalcTestSTARNormalizedTest"), text);
         }
     }
@@ -32,7 +34,8 @@ class OwnTestClassTest {
     void notNamedInCode() {
         for (String text : new String[]{"assertEquals(\"CalcTestSTARSplitTest.json\", name)",
                 "assertTrue(s.contains(\"CalcTest\"))", "OtherCalcTest.three()", "CalcTestSTARSplitTestHelper.x()",
-                "calcTest.three()", "assertTrue(x /* CalcTest */)"}) {
+                "calcTest.three()", "assertTrue(x /* CalcTest */)", "assertTrue(x); // CalcTest",
+                "f('\"', \"CalcTest\")", "h(\"\"\"\n CalcTest \"\"\"\", y)"}) {
             assertFalse(OwnTestClass.namedIn(text, "CalcTestSTARNormalizedTest"), text);
         }
     }

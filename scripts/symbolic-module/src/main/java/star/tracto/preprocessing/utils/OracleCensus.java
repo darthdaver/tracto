@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -127,7 +128,7 @@ final class OracleCensus {
             }
         }
         notListed.sort(null);
-        return new Census(List.copyOf(rows), List.copyOf(notListed), notListedNewTests, Map.copyOf(excluded),
+        return new Census(List.copyOf(rows), List.copyOf(notListed), notListedNewTests, Collections.unmodifiableMap(excluded),
                 List.copyOf(classesNotListed));
     }
 
