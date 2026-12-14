@@ -160,6 +160,11 @@ the default hash, 0 with `-XX:hashCode=2`.
 - [ ] **Step 4 (two hashes):** `two_hash_check.sh` on the 33 projects: PASS. For stargate/data-api (94754612) and
   eec: also without the selection. If the three stargate datapoints still differ, trace them (a separate
   investigation) and report before closing.
+  Two more cases to look at first, found on 2026-12-15 (the jar of part 1 after Step 56, with the selection, default
+  hash against constant hash; in the two rounds before, the 33 projects were identical): 3261777, class
+  `MalformedEncapsulationKeyTest`, a method list holds `anyMatch(IntPredicate)` with one hash and
+  `anyMatch(LongPredicate)` with the other; drools 94602013, class `ExprConstraintDescrVisitorTest`, another method
+  list differs. Outputs kept in `tmp/gen/ab/sel3-on` and `tmp/gen/ab/sel3-on-default`.
 - [ ] **Step 5:** the two texts for upstream (a comment on issue 3433; a new issue for `getFunctionalMethod`), in
   `docs/fixes/` next to a note of this step; given to the author, who decides whether and from which account they
   are posted.
