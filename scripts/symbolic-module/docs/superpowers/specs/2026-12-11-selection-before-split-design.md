@@ -415,7 +415,7 @@ the checks of that day showed (first pass, 270,529 oracles, 23,088 split classes
 
 The author decided on 2026-12-14: these oracles are ignored for the training and for the experiments, and reported
 (the original name must not be offered either: it would show the model the original tests). Items 13–15 follow
-from it; item 16 waits for the author's choice of the word.
+from it; item 16 is the author's decision of the same day on the label.
 
 13. **An oracle that names its own test class is not generated.** A row of the census is *excluded* when its target,
     outside string literals, character literals, text blocks and comments, contains an identifier equal to a form of
@@ -435,9 +435,14 @@ from it; item 16 waits for the author's choice of the word.
     after the name of its package); wherever the members of a form of that class are listed or the class is
     described, its test methods are left out; and no text of a datapoint names the prefix class: a record taken
     from the prefix class file names the class as the split class does (the only place left is `prefixFilePath`).
-16. **The label of the generated classes** (`STAR`): the author does not like it and asked my opinion (2026-12-14).
-    Mine: replace it before the final run (`_NormalizedTest`, `_SplitTest`, `_SplitTestPrefix`, with a report of any
-    project that already has a class of such a name). Not decided yet.
+16. **The label of the generated classes.** The author does not like `STAR` (it stood for a test written by the
+    group) and agreed on 2026-12-14 to replace it: the generated classes are named `<Name>_NormalizedTest`,
+    `<Name>_SplitTest` and `<Name>_SplitTestPrefix`. The split class still ends with `Test` (Maven runs it), the
+    prefix class does not. Before the oracles stage generates anything for a project it lists the Java files of
+    the repository that already have such a name (statistics `generatedNamesAlreadyPresent`, and a warning): on a
+    fresh copy of a clone the list is empty; a file in it is a class of the project that the module would take for
+    a generated one. The rename changes names and nothing else: checked by replacing the names in the output of
+    the jar before and comparing with the new output.
 
 The constraint "with the selection switched off the module behaves exactly as today" now reads, against the jar of
 2026-12-13 (`sel2.jar`): the oracles dataset has the same bytes except in a class whose text has the name of the
@@ -465,6 +470,7 @@ class, replaced with the name of the split class. Both are checked by rule, not 
 - The author (2026-12-14): the class names in alphabetical order are fine (the list can be shuffled when the prompt
   is built); the oracles that name their own test class are ignored for the training and the experiments, and
   reported; the original name must not be offered.
+- The author (2026-12-14): the label `STAR` is replaced; "I agree with _SplitTest".
 - My calls on 2026-12-14, for the author to check: the exclusion happens in the census (the row stays, with its
   reason); it is decided by name, not by resolving the name; the original test class is no longer a candidate for
   its own split tests; the split no longer renames inside string literals and comments, and renames whole

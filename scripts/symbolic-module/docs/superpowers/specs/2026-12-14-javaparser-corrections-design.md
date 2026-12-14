@@ -1,7 +1,7 @@
 # Two corrections of JavaParser (part 3 of the second run)
 
-**Status:** short design, for the author's approval (2026-12-14). Direction chosen by the author on 2026-12-14
-("I trust your choice"): a corrected copy of the JavaParser class in the module, and a report upstream.
+**Status:** approved by the author on 2026-12-14 ("I approve both designs"). Direction chosen by the author the same
+day ("I trust your choice"): a corrected copy of the JavaParser class in the module, and a report upstream.
 
 ## Why
 

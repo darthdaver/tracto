@@ -872,19 +872,71 @@ the same datapoint say `…STARSplitTest` (takes, first pass: `…STARSplitTestP
 - [ ] **Step 5:** `docs/fixes/step-56-own-test-class.md` and the row of `docs/resume.md`; commit
   `[SYMBOLIC MODULE] Step 56: a split test is never offered its own test class, nor shown its test methods; the context names the class as the split does`.
 
-### Task 16: The label of the generated classes
+### Task 16: The generated classes are named `_NormalizedTest`, `_SplitTest`, `_SplitTestPrefix`
 
-Waits for the author (spec item 16). If the word changes: `NamingConvention` and every place that writes the
-suffixes (17 source files, 12 tools, and the author's `rqs/utils/extract_test_classes_fqn.py`,
-`rqs/RQ1_RQ2_llm_effectiveness_claude_sonnet.py`, `rqs/bash/rq2_correctness_all.sh`,
-`rqs/bash/rq2_correctness_successful.sh`, `scripts/neural-module/finetune_json.py`), a report of a project that
-already has a class with such a name, and the check: the output of the jar before, with the names replaced, equals
-the output of the new jar byte for byte. To be written as a task when the word is known.
+Built AFTER steps 1–7 of Task 17 (the checks of Tasks 13–15 compare with outputs that carry the old names); its own
+check is step 8 of Task 17.
+
+**Files:**
+- Modify: `src/main/java/star/tracto/data/enums/NamingConvention.java`,
+  `src/main/java/star/tracto/preprocessing/utils/TokensUtils.java` (`GENERATED_CLASS_SUFFIXES`, comments),
+  `TargetScope.java`, `TestUtils.java` (comments), `src/main/java/star/tracto/preprocessing/OraclesDataset.java`
+  (the list of the names already present) and the class that builds the statistics of the stage
+- Modify: every test under `src/test` that writes a generated name (17 files), by the same replacement
+- Modify: the tools that write a generated name: `tools/gen/selection_check.py`, `candidates_check.py`,
+  `CandidateLists.java`, `walk_git.py` and their tests; `tools/ab/corpus.py`, `dev_tokens.py`, `missing_tokens.py`,
+  `probe_s47.py`; `tools/deps/test_resolve_maven.py`; `tools/ab/corpus/corpus.json` and
+  `tools/ab/corpus/expected.json` (keys and values, by the same replacement)
+- Modify: the author's scripts outside the module: `rqs/utils/extract_test_classes_fqn.py`,
+  `rqs/RQ1_RQ2_llm_effectiveness_claude_sonnet.py`, `rqs/bash/rq2_correctness_all.sh`,
+  `rqs/bash/rq2_correctness_successful.sh`, `scripts/neural-module/finetune_json.py` (the literal names only)
+- Modify: `docs/oracles-dataset-config.md` (the names; the new statistic). The other documents are history and
+  keep the old names, except a line at the top of `docs/resume.md` that says when and why the names changed.
+- Test: `src/test/java/star/tracto/data/enums/NamingConventionTest.java` (new),
+  `src/test/java/star/tracto/preprocessing/OraclesDatasetSelectionTest.java` or the test class of the oracles
+  stage that already checks the statistics
+
+**Why:** spec item 16.
+
+**Interfaces:**
+- `NamingConvention`: `NORMALIZED_TEST_CLASS("_NormalizedTest")`, `NORMALIZED_TEST_FILE("_NormalizedTest.java")`,
+  `TEST_SPLIT_CLASS("_SplitTest")`, `TEST_SPLIT_FILE("_SplitTest.java")`,
+  `TEST_PREFIX_SPLIT_CLASS("_SplitTestPrefix")`, `TEST_PREFIX_SPLIT_FILE("_SplitTestPrefix.java")`.
+- `TokensUtils.GENERATED_CLASS_SUFFIXES` is built from `NamingConvention` (prefix class first: the longest suffix
+  first), no literal.
+- Statistics of the oracles stage, with or without a selection: `generatedNamesAlreadyPresent`: the sorted paths,
+  relative to the repository, of the `.java` files whose name ends with one of the three file conventions, listed
+  before the stage writes its first file; one WARN line in the log when the list is not empty. The stage goes on.
+- The replacement, wherever a generated name is written (tests, tools, expected results, scripts):
+  `STARSplitTestPrefix` → `_SplitTestPrefix`, then `STARNormalizedTest` → `_NormalizedTest`, then `STARSplitTest`
+  → `_SplitTest`. A tool that must tell a generated class keeps its three suffixes in one place.
+
+- [ ] **Step 1: the failing tests.**
+  - `NamingConventionTest`: `theGeneratedClassesHaveTheNamesOfTheDesign` (the six values above, written out);
+    `theSplitClassEndsWithTestAndThePrefixClassDoesNot`; `noSuffixIsTheEndOfAnother` except the prefix one, which
+    ends with no other and of which no other is the end (so the longest match is well defined: assert
+    `OwnTestClass.original("CalcTest_SplitTestPrefix")`, `("CalcTest_SplitTest")`, `("CalcTest_NormalizedTest")`
+    are all `CalcTest`); `noMainSourceWritesAGeneratedSuffix`: no file under `src/main/java` other than
+    `NamingConvention.java` contains the text `_SplitTest`, `_NormalizedTest`, `STARSplitTest` or
+    `STARNormalizedTest` outside a comment (read the files, cut them with `JavaLexicalText`, look at the code
+    segments and the string literals).
+  - Oracles stage: `aClassOfTheProjectWithAGeneratedNameIsReported`: a fixture repository that holds
+    `com/acme/Odd_SplitTest.java` before the stage runs: the statistics list its path in
+    `generatedNamesAlreadyPresent`; a fixture without such a file has the empty list; the files the stage itself
+    generates are not in the list.
+- [ ] **Step 2:** run them: they fail.
+- [ ] **Step 3:** implement: the enum, the list of suffixes, the statistic; then the replacement in the tests, the
+  tools, `corpus.json`, `expected.json` and the scripts. No other change in those files.
+- [ ] **Step 4:** the whole suite (never fewer tests than before this task, none removed) and the Python tests one
+  file at a time. `grep -rn "STARSplitTest\|STARNormalizedTest" src tools ../../rqs ../neural-module` finds nothing
+  outside comments that tell the history.
+- [ ] **Step 5:** commit
+  `[SYMBOLIC MODULE] The generated classes are named _NormalizedTest, _SplitTest, _SplitTestPrefix; a project that already has such a name is reported`.
 
 ### Task 17: The checks on the corpus again, and their record
 
-Run by the controller, as Tasks 8 and 12. Jar `tmp/gen/ab/sel3.jar` (after Tasks 13–15; `sel4.jar` after Task 16),
-constant identity hash, labels `sel3-*`.
+Run by the controller, as Tasks 8 and 12. Steps 1–7 on `tmp/gen/ab/sel3.jar` (after Tasks 13–15, the old names),
+constant identity hash, labels `sel3-*`. Then Task 16, then step 8 on `tmp/gen/ab/sel4.jar`, labels `sel4-*`.
 
 - [ ] **Step 1:** `mvn clean package`; the whole suite green; the sha256 of the jar in the ledger.
 - [ ] **Step 2 (regression corpus of the tokens stage):** `corpus.py prepare` again (the oracles stage changed),
@@ -903,7 +955,17 @@ constant identity hash, labels `sel3-*`.
   without and with the selection: the excluded rows are the ones the first pass shows; the string literals are the
   ones of the source; no context holds a split test method (scratch scan of 14 Dec, to be kept as a check).
 - [ ] **Step 6:** the same again (second run, default hash); druid and firebase as in Task 12.
-- [ ] **Step 7:** the numbers document; commit.
+- [ ] **Step 7:** record the results of steps 1–6 in the ledger.
+- [ ] **Step 8 (the rename, after Task 16):** `sel4.jar`; the 33 projects without and with the selection, druid,
+  firebase and the projects of step 5. For every project: the census, the split and normalized files, the
+  statistics and both datasets of `sel3`, with the names replaced as Task 16 says (in the file names too), equal
+  the ones of `sel4`: the datasets and the census byte for byte, entry by entry in the same order; the statistics
+  as parsed JSON, plus the new key `generatedNamesAlreadyPresent`, empty everywhere. Any other difference is
+  reported with its cause. The regression corpus of the tokens stage: `corpus.py check` with `sel4.jar` against
+  the renamed expected results: identical, or only digests of oracles whose context names the test class, each
+  explained; accept and commit. A scan of the repository copies of the corpus and of the first-pass split
+  folders: no file of a project has a name that ends with a new suffix.
+- [ ] **Step 9:** the numbers document; commit.
 
 ## Notes for the executor
 

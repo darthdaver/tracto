@@ -1,8 +1,8 @@
 # The layout of the datasets (part 2 of the second run)
 
-**Status:** design for the author's approval (2026-12-14). The structure (one context file per project, one file per
-test class that holds identifiers) is the author's, of 2026-12-11. The way to build it (approach A below) is my
-proposal: the author has not chosen yet.
+**Status:** approved by the author on 2026-12-14 ("I approve both designs"), approach A and my calls included. The
+structure (one context file per project, one file per test class that holds identifiers) is the author's, of
+2026-12-11. The two questions about the content at the end stay open.
 
 ## Why
 
