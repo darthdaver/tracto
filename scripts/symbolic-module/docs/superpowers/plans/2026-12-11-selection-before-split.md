@@ -938,6 +938,11 @@ check is step 8 of Task 17.
 Run by the controller, as Tasks 8 and 12. Steps 1–7 on `tmp/gen/ab/sel3.jar` (after Tasks 13–15, the old names),
 constant identity hash, labels `sel3-*`. Then Task 16, then step 8 on `tmp/gen/ab/sel4.jar`, labels `sel4-*`.
 
+**2026-12-15:** the first pass on `sel3.jar` found a defect of Step 56 and three limits of the check tool (Tasks 18
+and 19, below). Steps 1–7 are run again on `tmp/gen/ab/sel3b.jar` (after Tasks 18 and 19), labels `sel3b-*`; the
+outputs of the first pass (`sel3-*`) are kept. The order is now 13, 14, 15, 17 (first pass), 18, 19, 17 (again), 16,
+17 step 8.
+
 - [ ] **Step 1:** `mvn clean package`; the whole suite green; the sha256 of the jar in the ledger.
 - [ ] **Step 2 (regression corpus of the tokens stage):** `corpus.py prepare` again (the oracles stage changed),
   then `corpus.py check` with `sel2.jar` and with `sel3.jar`: no oracle worse; `candidates_check.py` between the
@@ -966,6 +971,166 @@ constant identity hash, labels `sel3-*`. Then Task 16, then step 8 on `tmp/gen/a
   explained; accept and commit. A scan of the repository copies of the corpus and of the first-pass split
   folders: no file of a project has a name that ends with a new suffix.
 - [ ] **Step 9:** the numbers document; commit.
+
+### Task 18: A method the split leaves whole is a helper of its class, and the test method of its own datapoint only
+
+Found by the first pass of Task 17 on `sel3.jar` (2026-12-15). The split leaves whole a method annotated with
+`@Override` only that is not `void` or has parameters (`TestCaseSplitter.Treatment.LEFT_WHOLE`): it is a helper that
+the tests of the class call (`removeCommon(List<String>)` of `FFmpegHlsOutputBuilderTest`, the `assertThat(…)` of the
+vavr test classes, `setCoordinate(int, double)` of `ToleranceModifiersTest`), and the oracles stage also makes one
+datapoint from it, named after the method, whose target is its last assertion. Rule (b) of Step 56
+(`TestUtils.isTestCase`) counts it as a test method of the class, so `sel3.jar` hides it from every datapoint of the
+class: the oracle `assertEquals(removeCommon(command).size(), 0)` of the regression corpus loses the step
+`removeCommon` (it was complete), and the description of these helpers leaves the context of the other datapoints
+(vavr, geoapi, dsf). Before Step 56 the opposite defect existed: the datapoint made from such a method was shown that
+method with its whole body, target included (`ToleranceModifiersTestSTARSplitTest#setCoordinate`, measured on
+`sel2-off`).
+
+**The rule.** A test method of a form of the own test class (`TestClassScope.isTestMethodOfTestClass`) is a method
+declared in it for which any of these holds: (a) unchanged; (b) the oracles stage counts it as a test case
+(`TestUtils.isTestCase`) **and the split does not leave it whole**
+(`TestCaseSplitter.treatmentOf(method) != Treatment.LEFT_WHOLE`); (c) and (d) unchanged; **(e) it is the method the
+datapoint is made from: it has the name and the parameter types of the test prefix of the datapoint.** (e) depends on
+the datapoint, (a) to (d) on the class only. For a split test (e) adds nothing ((a) or (c) already hold); for the
+datapoint of a method left whole it hides that method from that datapoint only.
+
+**Files:**
+- Modify: `src/main/java/star/tracto/preprocessing/utils/TestClassScope.java` (`isTestMethodOfTestClass`),
+  `src/main/java/star/tracto/preprocessing/utils/TokensUtils.java` (the method of the datapoint, set where the
+  datapoint starts, in the dataset and at inference; every place that applies `isTestMethodOfTestClass`), and, if the
+  records of the test class kept on the nodes need it, `TestUtils.java`.
+- Test: `src/test/java/star/tracto/preprocessing/OwnTestClassTokensTest.java`.
+- Docs: `docs/fixes/step-56-own-test-class.md` (rule 2: (b) as above, (e) added, the two defects and how they were
+  found), `docs/resume.md` if it states the rule.
+
+**Interfaces:**
+- Consumes: `TestCaseSplitter.treatmentOf(MethodDeclaration)`, `TestCaseSplitter.Treatment.LEFT_WHOLE`,
+  `TestCaseSplitter.isSplitName(String)`, `TestUtils.isTestCase(MethodDeclaration)`.
+- Produces: the behaviour above. Task 19 (the check tool) states the same rule on the records of the dataset: a test
+  method of the own class is a record of `testClass.testCases` annotated with `@Override`, `void`, without
+  parameters, and, in each datapoint, the method with the signature of its test prefix.
+
+**A warning about the records kept on the nodes.** The stage keeps class records on the declarations
+(`CONTEXT_CLASS_RECORD`, `CONTEXT_TEST_CLASS_RECORD`, `CALLED_CALLABLE_RECORD`). They are built once for a class and
+read by every datapoint of it; (e) differs from one datapoint to the next. A record that holds the method of the
+datapoint must not be served from a record built for another datapoint, and the other way round. Find every such
+record first (`grep -n "CONTEXT_\|CALLED_CALLABLE" src/main/java -r`) and say in the report how each is handled.
+
+- [ ] **Step 1: the failing tests**, in `OwnTestClassTokensTest`, on a fixture of their own: `BaseTest` (abstract)
+  declares `protected abstract List<String> strip(List<String> values);` and
+  `protected abstract void check(int index, double value);`; `CalcTest extends BaseTest` overrides both with
+  `@Override` only, each with an assertion in its body (`strip`: `assertEquals("a", values.get(0));` then
+  `return values.subList(1, values.size());`; `check`: `assertTrue(value > index);`), and has a test
+  `@Test void stripsTheHead()` whose last statement is `assertEquals(1, strip(values).size());` after
+  `List<String> values = new ArrayList<>(List.of("a", "b"));` and `check(1, 2.0);`.
+  - `aMethodTheSplitLeavesWholeIsOfferedAndDescribedToTheOtherTestsOfItsClass`: in the datapoint
+    `stripsTheHead_split_0`: `strip` is among the candidates of the step that comes after `assertEquals(1, `; every
+    token of the target is offered at its step (use the way the other tests of the file or of the package state that
+    a datapoint is complete); a method record with identifier `strip` whose body holds `values.subList` is in the
+    contextual information of the datapoint; and a method record with identifier `check` is in the contextual
+    information of the datapoint or of the class wherever the helpers of the class are (state where and assert it).
+  - `theDatapointOfAMethodLeftWholeNeverMeetsThatMethod`: the datapoint named `strip` (target
+    `assertEquals("a", values.get(0));`) exists; no method record of its contextual information has the identifier
+    `strip` and a body; no body of any record of its contextual information holds the text of its target; `check`
+    (the other method left whole) is described to it if a step lists the helpers of the class. The same for the
+    datapoint named `check`.
+  - `theDatapointOfAMethodLeftWholeNeverMeetsThatMethodAtInference`: the same through the inference entry point the
+    file already uses (`…AtInference` tests), for the method `strip` as the test under generation.
+  If the fixture pipeline does not build the datapoint of a method left whole, stop and report (NEEDS_CONTEXT) with
+  what it builds.
+- [ ] **Step 2:** run them: the first fails on `strip` not offered (the defect of `sel3.jar`); the second and third
+  pass today for the wrong reason (the method is hidden from every datapoint). Record in the report which fail.
+- [ ] **Step 3:** rule (b) in `TestClassScope.isTestMethodOfTestClass`. Run: the first test passes, the second and
+  third now FAIL (the body of `strip` reaches its own datapoint: the defect of before Step 56). Record it: this is
+  the evidence that the tests discriminate.
+- [ ] **Step 4:** rule (e). All three pass.
+- [ ] **Step 5:** the whole suite (`mvn test`, about 4 minutes; the harness may move the command to the background
+  after 3 minutes: wait for that one run). Expected: every earlier test still passes, in particular
+  `theSplitsOfAnOverriddenTestCaseAreNeverOfferedNorDescribed` and
+  `theSplitsOfAnOverriddenTestCaseAreNeverOfferedNorDescribedWhenTheMethodsAreCollectedOneByOne`.
+- [ ] **Step 6:** the documents; commit (each file added by name).
+
+### Task 19: The check of the candidates knows the whole of Step 56, the renaming of Task 14, and a class that only one folder has
+
+Found by the first pass of Task 17: `tools/gen/candidates_check.py` stops comparing a file at the first test class
+that only one folder has (seven generic test classes that the old renaming could not split are new in three
+projects, so most of those projects was not compared); it reports as other differences the test methods of the own
+class that Step 56 removes (ffmpeg: the stub and the copy of `testSetFormat`), and the text that differs only in the
+form of the name of the own class (Task 14: a string literal keeps the original name, a type argument is renamed).
+
+**Files:**
+- Modify: `tools/gen/candidates_check.py`, `tools/gen/CandidateLists.java`, `tools/gen/test_candidates_check.py`,
+  `docs/fixes/step-56-own-test-class.md` (the paragraph on what `candidates_check.py` accepts).
+
+**Interfaces:**
+- Consumes: the records of a tokens dataset. `testClass.testCases` is a list of method records with `identifier`,
+  `annotations` (strings such as `@Override`, `@Test`), `signature`, `parameters` (a list) and
+  `returnType.isVoid`; a method record of the contextual information has the same `identifier`, `annotations` and
+  `signature` but may differ in `returnType`, `body` and `invokedMethods`. The contextual information of a token step
+  is a list of objects with the lists `currentClasses`, `returnClasses` (class records, with `identifier` and a list
+  `methods`), `invokedMethods`, `invokedConstructors`, `fields`, `enumConstants`.
+- Produces: the command line of `candidates_check.py` is unchanged (`old new [--jar] [--list-other]`).
+
+**The rules to add** (the two allowed changes of today stay as they are):
+
+1. **A test class that only one folder has** no longer stops the comparison of its file. It is reported
+   (`only in the old folder` / `only in the new folder`, the class and the number of its datapoints, which count in
+   the totals of today), the exit status is 1, and every other class of the file is compared. The classes that both
+   folders have must come in the same relative order: another order is a problem of structure, as today. Still one
+   stream per file and per folder, read once; what is kept in memory is bounded by the classes between a class and its
+   pair (state the bound in the docstring).
+2. **The test methods of the own class** (Step 56, rule 2). For a datapoint they are: the records of
+   `testClass.testCases` with an annotation named `Override`, `returnType.isVoid` true and no parameter; and the
+   records of `testClass.testCases` with the `signature` of the test prefix of the datapoint. A method record of the
+   contextual information is one of them when its `identifier` and its `signature` are those of one of them; it is
+   looked for in `invokedMethods` of every object of the contextual information of every step, and in `methods` of a
+   class record of `currentClasses` and `returnClasses` whose `identifier` is a form of the own test class.
+   - `CandidateLists.java` counts these records in every datapoint (`ownTestMethodRecords`) and prints the names of
+     the test methods of the datapoint (`ownTestMethods`). With the new option `--drop-own-test-methods` (given for
+     the old folder, with `--rename-prefix-class`) it removes them before the md5s are computed.
+   - `candidates_check.py`: in the candidates, the old list also loses the names of `ownTestMethods` that the new
+     list does not hold. A name of `ownTestMethods` that the new list holds is not a difference (an overload, or a
+     method of that name inherited from another class) but is counted and printed: `own test method names still
+     offered: <n> in <m> datapoints`. A new datapoint with `ownTestMethodRecords` > 0 is another difference (`field
+     ownTestMethodRecords`), whatever the old one.
+   - Stated limit, in the docstring: the match is by name and signature, so a method of another class with the same
+     signature as a test method of the own class is taken for it.
+3. **The form of the name of the own class** (Task 14). `CandidateLists.java` also prints, for a datapoint and for
+   the line of a class, a second set of md5s (`formsMd5`, `formsFields`, `formsSteps`, `formsTestClass`,
+   `formsFocalClass`) computed after every form of the own test class (a whole identifier: the name followed by a
+   generated suffix) is replaced by the original name in every string, after the other replacements. When a
+   datapoint or a class record is not equal under the rules above but is equal by these md5s, it is not another
+   difference: it is counted and printed (`differ only in the form of the name of their own test class: <n>
+   datapoints, <k> class records`), and `--list-other` lists each (`name form: <class file>#<test>` and
+   `name form: <class file>`). The exit status stays 0 for them.
+   - So that this second comparison cannot hide the prefix class: `CandidateLists.java` counts in every datapoint
+     the strings, outside the fields `prefixFilePath`, that hold the name of the prefix class of the own test class
+     (`prefixClassNamed`); in a new datapoint a count above 0 is another difference (`field prefixClassNamed`).
+
+- [ ] **Step 1: failing tests** in `test_candidates_check.py`, one per rule and per branch, on small datasets
+  written by the tests as the file already does: a class only in the new folder between two common classes (the
+  others compared, exit 1, the class named); a class only in the old folder; two common classes in another order
+  (problem); the stub and the copy of an overriding test case removed from `invokedMethods` and from the candidates
+  (allowed, exit 0); the same record still present in the new folder (other difference); a method left whole
+  (`@Override`, a parameter) removed from the context of another datapoint (other difference: it is not a test
+  method there); the method of a datapoint left whole removed from its own datapoint (allowed); a name of
+  `ownTestMethods` still in the new candidates (counted, exit 0); a string that differs only in the form of the name
+  (`"ATestSTARSplitTest.json"` against `"ATest.json"`, and `Consumer<ATest>` against `Consumer<ATestSTARSplitTest>`
+  in a signature): name form, exit 0, listed; the same with one more difference elsewhere (other difference); a new
+  string that holds `ATestSTARSplitTestPrefix` (other difference).
+- [ ] **Step 2:** run them, see them fail for the right reason.
+- [ ] **Step 3:** implement. `CandidateLists.java` still holds one datapoint in memory at a time (the test methods of
+  the class are read from `testClass`, which comes before `datapoints` in a record; if a record has `datapoints`
+  before `testClass`, exit with a message).
+- [ ] **Step 4:** `python3 tools/gen/test_candidates_check.py` and `python3 tools/gen/test_selection_check.py`: all
+  pass. Then two real runs, output in the report: ffmpeg of the regression corpus
+  (`python3 tools/gen/candidates_check.py tmp/ab/dev/corpus/check-before56/ffmpeg/out/raw-tokens-dataset-training/ffmpeg tmp/ab/dev/corpus/check-step56/ffmpeg/out/raw-tokens-dataset-training/ffmpeg --list-other`:
+  expected, on these outputs of the jar BEFORE Task 18, other differences only for `removeCommon`, which that jar
+  hides) and stargate
+  (`tmp/gen/ab/sel2-off/94754612/output/raw-tokens-dataset-training/94754612` against the same path under
+  `sel3-off`: one class only in the new folder, `ProviderContentTypeFilterTestSTARSplitTest`, every other class
+  compared).
+- [ ] **Step 5:** the document; commit (each file added by name).
 
 ## Notes for the executor
 

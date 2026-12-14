@@ -435,6 +435,13 @@ from it; item 16 is the author's decision of the same day on the label.
     after the name of its package); wherever the members of a form of that class are listed or the class is
     described, its test methods are left out; and no text of a datapoint names the prefix class: a record taken
     from the prefix class file names the class as the split class does (the only place left is `prefixFilePath`).
+    *Which methods are its test methods (made precise on 2026-12-15, after the first corpus check of the round):*
+    a method with a test annotation; a test case that overrides one of the superclass without its own annotation,
+    with the copies and the stub the split makes of it; and, for one datapoint, the method that datapoint is made
+    from. A method annotated with `@Override` only that returns a value or takes parameters is not a test method:
+    the split leaves it whole, the tests of the class call it (`removeCommon(command)` inside an assertion), and
+    it stays offered and described to them. The oracles stage also makes one datapoint from such a method (its
+    last assertion): that datapoint, and only that one, never meets the method.
 16. **The label of the generated classes.** The author does not like `STAR` (it stood for a test written by the
     group) and agreed on 2026-12-14 to replace it: the generated classes are named `<Name>_NormalizedTest`,
     `<Name>_SplitTest` and `<Name>_SplitTestPrefix`. The split class still ends with `Test` (Maven runs it), the
