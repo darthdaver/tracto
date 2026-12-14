@@ -3597,14 +3597,33 @@ public class TokensUtils {
     }
 
     /**
-     * Whether a method has an annotation, by simple name (a qualified annotation too); {@code "Test"} stands for every
-     * annotation of a test method of JUnit ({@code @ParameterizedTest}, ..., Step 46: {@link TestClassScope#isTestMethod}).
+     * Whether a method has an annotation, by simple name (a qualified annotation too); {@code "Test"} stands for a test
+     * method: one annotated as a test method of JUnit ({@code @ParameterizedTest}, ..., Step 46:
+     * {@link TestClassScope#isTestMethod}), and, declared in a form of the own test class of the datapoint, one of its
+     * test methods (Step 56: {@link #isTestMethodOfOwnTestClass}).
      */
     private static boolean hasAnnotation(MethodDeclaration method, String name) {
         if (name.equals("Test")) {
-            return TestClassScope.isTestMethod(method);
+            return TestClassScope.isTestMethod(method) || isTestMethodOfOwnTestClass(method);
         }
         return method.getAnnotations().stream().anyMatch(a -> a.getName().getIdentifier().equals(name));
+    }
+
+    /**
+     * Whether a method is declared in a form of the test class of the datapoints processed and is one of its test
+     * methods ({@link TestClassScope#isTestMethodOfTestClass}, Step 56): a test case overriding one of the superclass
+     * with {@code @Override} only, its split copies and its stub are left out with the annotated test methods. Every list
+     * of methods of the stage (the methods callable without a receiver, after {@code this.}, after a class name, after a
+     * value, after {@code X::}) takes this filter, and the method records of the contextual information come only from
+     * these lists. The methods of another class are judged by their annotations only, as before.
+     */
+    private static boolean isTestMethodOfOwnTestClass(MethodDeclaration method) {
+        Optional<TypeDeclaration<?>> type = method.getParentNode()
+                .filter(TypeDeclaration.class::isInstance)
+                .map(parent -> (TypeDeclaration<?>) parent);
+        return type.isPresent() && ownTestClassNames.contains(type.get().getNameAsString())
+                && type.get().getFullyQualifiedName().filter(ownTestClassQualifiedNames::contains).isPresent()
+                && TestClassScope.isTestMethodOfTestClass(method);
     }
 
     private static void collectResolvedMethodDeclaration(

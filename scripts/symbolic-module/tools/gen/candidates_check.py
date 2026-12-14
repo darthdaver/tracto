@@ -3,7 +3,7 @@
 order, no generated class after the name of a package) and Step 56 (a split test never meets its own test class: its
 original name is not a candidate, the context names the prefix class as the split class).
 
-Usage: candidates_check.py <old tokens dataset folder> <new tokens dataset folder> [--jar <jar with Jackson>]
+Usage: candidates_check.py <old tokens dataset folder> <new tokens dataset folder> [--jar <jar with Jackson>] [--list-other]
 
 A folder holds the `*.json` or `*.json.zst` files of test class records of one project (for example
 `output/raw-tokens-dataset-training/<id>`); a file `x.json.zst` is the file `x.json` of the other folder (one folder
@@ -36,7 +36,10 @@ generated names removed, other differences (of datapoints, and of test classes w
 only in the old folder, only in the new folder), one line of Step 56 (the names of the own test class removed from the
 candidates of the datapoints changed as allowed, and the datapoints compared whose old strings named the prefix class,
 whatever their status), then the problems of structure, the first 10 other differences (datapoint or test class, step,
-field) and the first 10 datapoints of one folder only.
+field) and the first 10 datapoints of one folder only; with `--list-other`, then one line for every datapoint (and test
+class) with another difference, `other datapoint: <class file>#<test> (<n> differences, the first: step <s> field <f>)`,
+so that a check over many projects can list them (for example the datapoints whose context Step 56 changed beyond its
+two allowed changes, docs/fixes/step-56-own-test-class.md).
 Exit status: 0 when there is no other difference, no datapoint in one folder only and no problem of structure; 1
 otherwise; 2 on a usage error, an unreadable, missing or empty folder, a failed decompression, or when nothing was
 compared (no datapoint in either folder and nothing to report).
@@ -143,6 +146,8 @@ class Counts:
         self.compared = self.identical = self.allowed = self.steps_changed = self.removed = self.other = 0
         self.own_removed = self.renamed = 0
         self.only_old_count = self.only_new_count = 0
+        # Every datapoint or test class with another difference: (name, number of differences, the first one)
+        self.other_datapoints = []
         self.only_old, self.only_new, self.differences, self.problems = [], [], [], []
 
     def add(self, name, comparison):
@@ -159,6 +164,7 @@ class Counts:
             self.own_removed += comparison.own_removed
         else:
             self.other += 1
+            self.other_datapoints.append((name, len(comparison.differences), comparison.differences[0]))
             for step, field in comparison.differences:
                 if len(self.differences) < SHOWN:
                     self.differences.append((name, step, field))
@@ -166,6 +172,7 @@ class Counts:
     def class_difference(self, file, field):
         """Counts another difference of a test class (not of one of its datapoints), shown as the step `-`."""
         self.other += 1
+        self.other_datapoints.append((file, 1, ('-', field)))
         if len(self.differences) < SHOWN:
             self.differences.append((file, '-', field))
 
@@ -192,8 +199,9 @@ class Counts:
             return 2
         return 1 if self.other or self.only_old_count or self.only_new_count or self.problems else 0
 
-    def report(self):
-        """The lines of the report: the counts, then the problems, the other differences, the datapoints of one folder."""
+    def report(self, list_other=False):
+        """The lines of the report: the counts, then the problems, the other differences, the datapoints of one folder;
+        with `list_other`, then every datapoint or test class with another difference."""
         lines = [f'compared {self.compared}, identical {self.identical}, changed as allowed {self.allowed} '
                  f'({self.steps_changed} steps changed, {self.removed} generated names removed), other differences '
                  f'{self.other}, only in the old folder {self.only_old_count}, only in the new folder {self.only_new_count}',
@@ -205,6 +213,9 @@ class Counts:
         lines += [f'other difference: {name} step {step} field {field}' for name, step, field in self.differences]
         lines += [f'only in the old folder: {name}' for name in self.only_old]
         lines += [f'only in the new folder: {name}' for name in self.only_new]
+        if list_other:
+            lines += [f'other datapoint: {name} ({n} differences, the first: step {step} field {field})'
+                      for name, n, (step, field) in self.other_datapoints]
         return lines
 
 
@@ -336,7 +347,7 @@ def candidate_lines(path, jar, rename_prefix_class=False):
         raise RuntimeError(f'CandidateLists failed on {path}')
 
 
-def run(old_folder, new_folder, jar, out=print):
+def run(old_folder, new_folder, jar, out=print, list_other=False):
     """Compares the two folders, prints the report and returns the exit status."""
     files = {}
     for folder in (old_folder, new_folder):
@@ -364,7 +375,7 @@ def run(old_folder, new_folder, jar, out=print):
     except (OSError, RuntimeError, ValueError) as e:
         out(f'error: {e}')
         return 2
-    for line in counts.report():
+    for line in counts.report(list_other):
         out(line)
     return counts.exit_status()
 
@@ -374,8 +385,10 @@ def main(argv, out=print):
     parser.add_argument('old', help='the old tokens dataset folder')
     parser.add_argument('new', help='the new tokens dataset folder')
     parser.add_argument('--jar', default=DEFAULT_JAR, help='a jar with Jackson, for CandidateLists.java')
+    parser.add_argument('--list-other', action='store_true',
+                        help='list every datapoint and test class with another difference, one line each')
     args = parser.parse_args(argv[1:])
-    return run(args.old, args.new, os.path.join(MODULE, args.jar), out)
+    return run(args.old, args.new, os.path.join(MODULE, args.jar), out, args.list_other)
 
 
 if __name__ == '__main__':

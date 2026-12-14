@@ -15,6 +15,7 @@ import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclar
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import star.tracto.data.enums.NamingConvention;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -73,9 +74,10 @@ final class TestClassScope {
 
     /**
      * The methods callable within the test class without a receiver, collected one by one: the methods declared in the
-     * test class, then the ones inherited from its ancestors. The test methods (annotated with {@code @Test}) are
-     * excluded. Used when the test class cannot be resolved as a whole (the signature of one of its methods or of an
-     * inherited method cannot be resolved): one method that cannot be resolved does not hide the others.
+     * test class, then the ones inherited from its ancestors. The test methods are excluded (for the methods of the test
+     * class, the test class of the datapoints: {@link #isTestMethodOfTestClass}). Used when the test class cannot be
+     * resolved as a whole (the signature of one of its methods or of an inherited method cannot be resolved): one method
+     * that cannot be resolved does not hide the others.
      *
      * @param testClass the test class
      * @return the methods callable within the test class
@@ -117,10 +119,55 @@ final class TestClassScope {
         return method.getAnnotations().stream().anyMatch(annotation -> TEST_ANNOTATIONS.contains(annotation.getName().getIdentifier()));
     }
 
-    /** Adds the methods of a type visible within the test class (all of them if the type is the test class itself). */
+    /**
+     * Whether a method declared in a form of the test class of a datapoint (its original class, its normalized, split or
+     * prefix class) is one of its test methods, which the tokens stage never offers nor describes to the split tests of
+     * the class (Step 56). Before, only {@link #isTestMethod}: the copies of a test case that overrides a test case of
+     * the superclass with {@code @Override} only (no test annotation, the only mark the split keeps) were offered and
+     * described with their bodies, and a later prefix holds the earlier targets. Any of:
+     * <ol>
+     *   <li>a test annotation ({@link #isTestMethod});</li>
+     *   <li>a test case for the oracles stage ({@link TestUtils#isTestCase}: also {@code @Override} with a body and a
+     *       name that holds {@code test} or an assertion);</li>
+     *   <li>in the split or the prefix class, a split name ({@link TestCaseSplitter#isSplitName}): the prefix copy of an
+     *       overriding test case may hold no assertion yet and have no {@code test} in its name;</li>
+     *   <li>in the split or the prefix class, the stub the split leaves with the name of an overriding test case
+     *       ({@code @Override}, body {@code System.out.println("Method Overriding!")}, {@code TestUtils.splitTest}): a
+     *       method annotated with {@code @Override} whose name has split test cases in the class.</li>
+     * </ol>
+     *
+     * @param method a method declared in a form of the test class
+     * @return whether it is a test method of the test class
+     */
+    static boolean isTestMethodOfTestClass(MethodDeclaration method) {
+        if (isTestMethod(method) || TestUtils.isTestCase(method)) {
+            return true;
+        }
+        Optional<TypeDeclaration<?>> type = method.getParentNode()
+                .filter(TypeDeclaration.class::isInstance)
+                .map(parent -> (TypeDeclaration<?>) parent);
+        if (type.isEmpty() || !isSplitOrPrefixClassName(type.get().getNameAsString())) {
+            return false;
+        }
+        String name = method.getNameAsString();
+        return TestCaseSplitter.isSplitName(name) || (TestCaseSplitter.isOverride(method)
+                && type.get().getMethods().stream().anyMatch(other -> TestCaseSplitter.isSplitNameOf(other.getNameAsString(), name)));
+    }
+
+    /** Whether a class name is the name of a split class or of a prefix class. */
+    private static boolean isSplitOrPrefixClassName(String name) {
+        return name.endsWith(NamingConvention.TEST_SPLIT_CLASS.getConventionName())
+                || name.endsWith(NamingConvention.TEST_PREFIX_SPLIT_CLASS.getConventionName());
+    }
+
+    /**
+     * Adds the methods of a type visible within the test class (all of them if the type is the test class itself), but
+     * the test methods ({@link #isTestMethodOfTestClass} for the methods of the test class, {@link #isTestMethod} for
+     * those of an ancestor).
+     */
     private static void addMethods(List<Method> methods, TypeDeclaration<?> type, boolean testClass, boolean samePackage) {
         for (MethodDeclaration method : type.getMethods()) {
-            if (isTestMethod(method)) {
+            if (testClass ? isTestMethodOfTestClass(method) : isTestMethod(method)) {
                 continue;
             }
             if (!testClass && !isInherited(method, type, samePackage)) {

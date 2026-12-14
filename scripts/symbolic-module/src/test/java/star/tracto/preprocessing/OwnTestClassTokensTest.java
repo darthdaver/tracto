@@ -173,6 +173,74 @@ class OwnTestClassTokensTest {
     }
 
     @Test
+    void theSplitsOfAnOverriddenTestCaseAreNeverOfferedNorDescribed() throws Exception {
+        TokensFixture fixture = calcTestOverridingTheTestCasesOfItsBase(false);
+        fixture.generate();
+
+        assertNoTestCaseOfTheOverridingClassOfferedNorDescribed(fixture);
+    }
+
+    /**
+     * The same when the methods of the test class are collected one by one (a helper whose signature has a type that
+     * cannot be resolved: the test class cannot be resolved as a whole, {@code TestClassScope.methodsOneByOne}).
+     */
+    @Test
+    void theSplitsOfAnOverriddenTestCaseAreNeverOfferedNorDescribedWhenTheMethodsAreCollectedOneByOne() throws Exception {
+        TokensFixture fixture = calcTestOverridingTheTestCasesOfItsBase(true);
+        fixture.generate();
+
+        assertNoTestCaseOfTheOverridingClassOfferedNorDescribed(fixture);
+    }
+
+    /**
+     * For every step of every oracle of the fixture {@link #calcTestOverridingTheTestCasesOfItsBase}: no candidate and no
+     * method record of the contextual information is a split test case or has the name of a test case, and no body
+     * holds the target of a datapoint of the class; the overridden test cases have datapoints, the helper method is
+     * offered, the class is described from the prefix class file and from the original class file.
+     */
+    private static void assertNoTestCaseOfTheOverridingClassOfferedNorDescribed(TokensFixture fixture) throws IOException {
+        assertEquals(Map.of(), fixture.unexpectedTokens());
+        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
+        List<String> datapoints = new ArrayList<>();
+        List<String> targets = new ArrayList<>();
+        for (JsonNode datapoint : entry.get("datapoints")) {
+            datapoints.add(datapoint.get("testPrefix").get("identifier").asText());
+            targets.add(code(datapoint.get("target").asText()));
+        }
+        // The overridden test cases (`@Override` only, no test annotation) are split: they have datapoints
+        assertEquals(List.of("testAdd_split_0", "testAdd_split_1", "shouldSub_split_0", "shouldSub_split_1", "testMul_split_0",
+                "testMul_split_1", "testValues_split_0", "testValues_split_1"), datapoints);
+        Set<String> testCases = Set.of("testAdd", "shouldSub", "testMul", "testValues");
+        boolean helperOffered = false;
+        Set<String> ownRecords = new TreeSet<>();
+        for (JsonNode datapoint : entry.get("datapoints")) {
+            for (JsonNode step : datapoint.get("tokenSteps")) {
+                String where = " after " + step.get("partialSnippet") + " of " + datapoint.get("testPrefix").get("identifier");
+                for (String candidate : texts(step.get("nextPossibleProjectTokens"))) {
+                    assertFalse(SPLIT_METHOD.matcher(candidate).matches() || testCases.contains(candidate), candidate + " offered" + where);
+                    helperOffered |= candidate.equals("helper");
+                }
+                for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
+                    String identifier = callable.get("identifier").asText();
+                    assertFalse(SPLIT_METHOD.matcher(identifier).matches() || testCases.contains(identifier), identifier + " described" + where);
+                    String body = code(callable.get("body").asText());
+                    for (String target : targets) {
+                        assertFalse(body.contains(target), identifier + " described" + where + ": its body holds the target " + target);
+                    }
+                }
+                for (JsonNode record : step.get("contextualInfos").findParents("methods")) {
+                    if (CALC_TEST_FORMS.contains(record.get("identifier").asText())) {
+                        ownRecords.add(record.get("identifier").asText());
+                    }
+                }
+            }
+        }
+        assertTrue(helperOffered, "the helper method of the test class is offered");
+        // The records of the class from the prefix class file and from the original class file were written (checked above)
+        assertEquals(Set.of("CalcTest", "CalcTestSTARSplitTest"), ownRecords);
+    }
+
+    @Test
     void noTextOfADatapointNamesThePrefixClass() throws Exception {
         TokensFixture fixture = calcTestWithAHelperThatNamesItsClass();
         fixture.generate();
@@ -373,6 +441,100 @@ class OwnTestClassTokensTest {
                     }
                 }
                 """);
+        return fixture;
+    }
+
+    /**
+     * A test class that overrides the two test cases of its abstract base test class with {@code @Override} only (no test
+     * annotation: the pipeline counts them as test cases by {@code @Override} with a body and a name that holds "test",
+     * or an assertion), each with two assertions; an ordinary test case with two assertions; a helper method; a test
+     * case with a value of the class (of the prefix class in the prefix) and one of the original class; if asked, a
+     * helper whose signature has types that cannot be resolved. The base test class has no source class, so it has no
+     * datapoints of its own.
+     */
+    private TokensFixture calcTestOverridingTheTestCasesOfItsBase(boolean unresolvableHelper) throws IOException {
+        TokensFixture fixture = new TokensFixture(tempDir.resolve("overridden"));
+        fixture.write("src/main/java/com/acme/Calc.java", """
+                package com.acme;
+
+                public class Calc {
+                    public int add(int a, int b) {
+                        return a + b;
+                    }
+
+                    public int sub(int a, int b) {
+                        return a - b;
+                    }
+
+                    public int mul(int a, int b) {
+                        return a * b;
+                    }
+                }
+                """);
+        fixture.write("src/test/java/com/acme/BaseTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public abstract class BaseTest {
+                    @Test
+                    public void testAdd() {
+                        assertEquals(2, new Calc().add(1, 1));
+                    }
+
+                    @Test
+                    public void shouldSub() {
+                        assertEquals(0, new Calc().sub(1, 1));
+                    }
+                }
+                """);
+        fixture.write("src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest extends BaseTest {
+                    int helper() {
+                        return 1;
+                    }
+                %s
+                    @Override
+                    public void testAdd() {
+                        Calc calc = new Calc();
+                        assertEquals(2, calc.add(1, 1));
+                        assertEquals(3, calc.add(1, 2));
+                    }
+
+                    @Override
+                    public void shouldSub() {
+                        Calc calc = new Calc();
+                        assertEquals(0, calc.sub(1, 1));
+                        assertEquals(1, calc.sub(2, helper()));
+                    }
+
+                    @Test
+                    public void testMul() {
+                        Calc calc = new Calc();
+                        assertEquals(1, calc.mul(1, 1));
+                        assertEquals(4, calc.mul(2, 2));
+                    }
+
+                    @Test
+                    public void testValues() {
+                        CalcTest other = new CalcTest();
+                        com.acme.CalcTest original = new com.acme.CalcTest();
+                        assertEquals(1, other.helper());
+                        assertEquals(1, original.helper());
+                    }
+                }
+                """.formatted(unresolvableHelper ? """
+
+                    static missing.Arguments provider(missing.Info info) {
+                        return null;
+                    }
+                """ : ""));
         return fixture;
     }
 

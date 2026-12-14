@@ -49,6 +49,25 @@ final class TestCaseSplitter {
     }
 
     /**
+     * Whether a method name is the name of a split test case (or of its prefix): a name, the split delimiter and the
+     * index of the split test case ({@code <test>_split_<n>}).
+     */
+    static boolean isSplitName(String name) {
+        int delimiter = name.lastIndexOf(SPLIT_DELIMITER);
+        return delimiter > 0 && isIndex(name.substring(delimiter + SPLIT_DELIMITER.length()));
+    }
+
+    /** Whether a method name is the name of a split test case of the test case with the given name. */
+    static boolean isSplitNameOf(String name, String testCase) {
+        String start = testCase + SPLIT_DELIMITER;
+        return name.startsWith(start) && isIndex(name.substring(start.length()));
+    }
+
+    private static boolean isIndex(String text) {
+        return !text.isEmpty() && text.chars().allMatch(c -> c >= '0' && c <= '9');
+    }
+
+    /**
      * What the split does with a test case of a normalized class ({@link #treatmentOf}). The split of a class
      * ({@code TestUtils.splitTest}) and the census of the assertions ({@link OracleCensus}) read it from here, so that
      * they cannot disagree.

@@ -126,6 +126,16 @@ class OwnTestClassTest(unittest.TestCase):
         result = cc.compare_datapoints(old, new)
         self.assertEqual(('other', True), (result.status, result.renamed))
 
+    def test_the_datapoints_and_classes_with_another_difference_listed(self):
+        counts = cc.Counts()
+        counts.add('a', cc.Comparison('other', 0, 0, [(2, 'contextualInfos'), (3, 'contextualInfos')], 0, False))
+        counts.add('b', cc.Comparison('allowed', 1, 0, [], 1, False))
+        counts.class_difference('f', 'the order of the datapoints (...)')
+        self.assertNotIn('other datapoint: a (2 differences, the first: step 2 field contextualInfos)', counts.report())
+        self.assertEqual(['other datapoint: a (2 differences, the first: step 2 field contextualInfos)',
+                          'other datapoint: f (1 differences, the first: step - field the order of the datapoints (...))'],
+                         [line for line in counts.report(list_other=True) if line.startswith('other datapoint: ')])
+
     def test_the_counts(self):
         counts = cc.Counts()
         counts.add('a', cc.Comparison('allowed', 1, 0, [], 1, True))
@@ -335,9 +345,9 @@ class WholeToolTest(unittest.TestCase):
             json.dump(classes, f)
         return folder
 
-    def run_tool(self, old, new):
+    def run_tool(self, old, new, *options):
         out = io.StringIO()
-        status = cc.main(['candidates_check.py', old, new, '--jar', self.jar], out=lambda text: print(text, file=out))
+        status = cc.main(['candidates_check.py', old, new, '--jar', self.jar, *options], out=lambda text: print(text, file=out))
         return status, out.getvalue()
 
     def two_datapoints(self, steps, target='assertTrue(x);'):
@@ -471,6 +481,25 @@ class WholeToolTest(unittest.TestCase):
         self.assertEqual(1, status, out)
         self.assertIn('other differences 2', out)
         self.assertIn('field nextPossibleProjectTokens (a form of the own test class ATest)', out)
+
+    def test_every_datapoint_with_another_difference_listed_on_request(self):
+        # A change of the context that no rule allows (Step 56: the record of the own test class without its test
+        # methods, after a value of the class), in 12 datapoints: more than the 10 differences shown
+        old_steps = self.own_class_steps(self.NEW_OWN, self.NEW_BODY)
+        new_steps = copy.deepcopy(old_steps)
+        new_steps[1]['contextualInfos'][0]['invokedMethods'][0]['body'] = '{ }'
+        names = [f't{n:02d}_split_0' for n in range(12)]
+        old = self.dataset('old', [class_record('ATest', [tokens_datapoint(name, copy.deepcopy(old_steps)) for name in names])])
+        new = self.dataset('new', [class_record('ATest', [tokens_datapoint(name, copy.deepcopy(new_steps)) for name in names])])
+        status, out = self.run_tool(old, new)
+        self.assertEqual(1, status, out)
+        self.assertEqual(10, out.count('other difference: '), out)
+        self.assertNotIn('other datapoint: ', out)
+        status, out = self.run_tool(old, new, '--list-other')
+        self.assertEqual(1, status, out)
+        listed = [line for line in out.splitlines() if line.startswith('other datapoint: ')]
+        self.assertEqual([f'other datapoint: /src/test/java/p/ATestSTARSplitTest.java#{name} (1 differences, the first: step 1 '
+                          f'field contextualInfos)' for name in names], listed)
 
     def test_a_compressed_dataset_against_a_plain_one(self):
         if not shutil.which('zstd'):

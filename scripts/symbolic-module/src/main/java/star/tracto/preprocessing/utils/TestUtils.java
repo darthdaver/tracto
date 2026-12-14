@@ -47,7 +47,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -2290,9 +2289,9 @@ public class TestUtils {
     /**
      * The record of a form of the test class of a datapoint (its original class, its normalized, split or prefix class)
      * for the contextual information of the datapoint's own token steps (Step 56): as
-     * {@link #processTypeDeclarationForContextualInfo}, without the test methods ({@link TestClassScope#isTestMethod}),
-     * whose bodies hold the targets of the split tests (the split class), the statements before them (the prefix
-     * class) or the original tests.
+     * {@link #processTypeDeclarationForContextualInfo}, without the test methods
+     * ({@link TestClassScope#isTestMethodOfTestClass}), whose bodies hold the targets of the split tests (the split
+     * class), the statements before them (the prefix class) or the original tests.
      *
      * @param typeDeclaration the declaration of a form of the test class
      * @return the record of the class without its test methods
@@ -2335,7 +2334,7 @@ public class TestUtils {
         focalClazzBuilder.setConstructors(constructors.stream().map(m -> processCallable(typeDeclaration, m, null, true)).collect(Collectors.toList()));
         List<MethodDeclaration> methods = typeDeclaration.getMethods();
         focalClazzBuilder.setMethods(methods.stream()
-                .filter(m -> testMethods || !TestClassScope.isTestMethod(m))
+                .filter(m -> testMethods || !TestClassScope.isTestMethodOfTestClass(m))
                 .map(m -> processCallable(typeDeclaration, m, null, true)).collect(Collectors.toList()));
         Clazz built = focalClazzBuilder.build();
         Clazz clazz = prefixClassRenaming(typeDeclaration).map(names -> renamed(built, names)).orElse(built);
@@ -2382,15 +2381,11 @@ public class TestUtils {
 
     /**
      * The renaming of the strings of a record built without a declaration (a default constructor, a method the symbol
-     * solver adds), from its declaring type ({@link #prefixClassRenaming(Node)}). A declaring type that cannot be found
-     * is not a class of the repository: no renaming.
+     * solver adds), from its declaring type ({@link #prefixClassRenaming(Node)}); a type without a declaration (read by
+     * reflection or from a jar) is no prefix class.
      */
-    private static Optional<UnaryOperator<String>> prefixClassRenaming(Supplier<ResolvedReferenceTypeDeclaration> declaringType) {
-        try {
-            return declaringType.get().toAst().flatMap(TestUtils::prefixClassRenaming);
-        } catch (RuntimeException e) {
-            return Optional.empty();
-        }
+    private static Optional<UnaryOperator<String>> prefixClassRenaming(ResolvedReferenceTypeDeclaration declaringType) {
+        return declaringType.toAst().flatMap(TestUtils::prefixClassRenaming);
     }
 
     /** The name of the outermost type declaration that contains a node (for a tree parsed without a file). */
@@ -2911,7 +2906,7 @@ public class TestUtils {
             callableBuilder.setParameters(new ArrayList<>());
             // Build the method and return it (named as the split class does, if of a prefix class, Step 56)
             Callable built = callableBuilder.build();
-            return prefixClassRenaming(methodUsage::declaringType).map(names -> renamed(built, names)).orElse(built);
+            return prefixClassRenaming(methodUsage.declaringType()).map(names -> renamed(built, names)).orElse(built);
         }
     }
 
@@ -2973,7 +2968,7 @@ public class TestUtils {
             // Build the constructor and return it (named as the split class does, if of a prefix class: its default
             // constructor, Step 56)
             Callable built = callableBuilder.build();
-            return prefixClassRenaming(resolvedConstructorDeclaration::declaringType).map(names -> renamed(built, names)).orElse(built);
+            return prefixClassRenaming(resolvedConstructorDeclaration.declaringType()).map(names -> renamed(built, names)).orElse(built);
         }
 
     }
@@ -3087,22 +3082,14 @@ public class TestUtils {
         for (MethodDeclaration method : testClassMethods) {
             NodeList<AnnotationExpr> methodAnnotations = method.getAnnotations();
             if (methodAnnotations.size() > 0) {
-                if (methodAnnotations.stream().anyMatch(a -> JUnitAnnotationType.isTestAnnotation(a.getName().getIdentifier()))) {
-                    if (method.getBody().isPresent()) {
-                        // TODO: Check if the method contains method calls to auxiliary methods with assertions
-                        //      instead of discard the test method
-                        //if (getNumberOfAssertions(method.getBody().get().getStatements()) > 0) {
-                        //    testCases.add(method);
-                        //}
+                if (hasTestAnnotation(method)) {
+                    // Without a body: neither a test case nor another method
+                    if (isTestCase(method)) {
                         testCases.add(method);
                     }
                 } else if (methodAnnotations.stream().anyMatch(a -> a.getName().getIdentifier().equals("Override"))) {
-                    if (method.getBody().isPresent()) {
-                        if (method.getNameAsString().contains("test") || getNumberOfAssertions(method.getBody().get().getStatements()) > 0) {
-                            testCases.add(method);
-                        } else {
-                            auxiliaryMethods.put(method.getSignature().asString(), method);
-                        }
+                    if (isTestCase(method)) {
+                        testCases.add(method);
                     } else {
                         auxiliaryMethods.put(method.getSignature().asString(), method);
                     }
@@ -3116,5 +3103,33 @@ public class TestUtils {
             }
         }
         return new Triplet<>(testCases, setUpTearDownMethods, auxiliaryMethods);
+    }
+
+    /**
+     * Whether a method of a test class is a test case ({@link #distributeMethods}): a method with a body annotated with a
+     * test annotation of JUnit ({@link JUnitAnnotationType#isTestAnnotation}), or a method with a body annotated with
+     * {@code @Override} (a test case of the superclass overridden without its own test annotation) whose name holds
+     * {@code test} or that has an assertion. The tokens stage leaves the test cases of the own test class of a datapoint
+     * out of its candidates and of its contextual information (Step 56, {@link TestClassScope#isTestMethodOfTestClass}).
+     *
+     * @param method a method of a test class
+     * @return whether the method is a test case
+     */
+    static boolean isTestCase(MethodDeclaration method) {
+        if (method.getBody().isEmpty()) {
+            return false;
+        }
+        if (hasTestAnnotation(method)) {
+            // TODO: Check if the method contains method calls to auxiliary methods with assertions
+            //      instead of discard the test method
+            return true;
+        }
+        return method.getAnnotations().stream().anyMatch(a -> a.getName().getIdentifier().equals("Override"))
+                && (method.getNameAsString().contains("test") || getNumberOfAssertions(method.getBody().get().getStatements()) > 0);
+    }
+
+    /** Whether a method is annotated with a test annotation of JUnit ({@link JUnitAnnotationType#isTestAnnotation}). */
+    private static boolean hasTestAnnotation(MethodDeclaration method) {
+        return method.getAnnotations().stream().anyMatch(a -> JUnitAnnotationType.isTestAnnotation(a.getName().getIdentifier()));
     }
 }
