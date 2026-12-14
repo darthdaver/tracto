@@ -1064,30 +1064,42 @@ class TestUtilsSplitTest {
     }
 
     @Test
-    void theSplitAndThePrefixKeepTheNameInAStringAndRenameItInAGenericType() throws IOException {
-        Path normalizedFile = repo.writeTestClass("com/acme/CalcTestSTARNormalizedTest.java", """
+    void theNormalizedSplitAndPrefixClassesKeepTheNameInAStringAndRenameItInAGenericType() throws IOException {
+        Path original = repo.writeTestClass("com/acme/CalcTest.java", """
                 package com.acme;
 
                 import java.util.function.Consumer;
                 import org.junit.jupiter.api.Test;
                 import static org.junit.jupiter.api.Assertions.*;
 
-                public class CalcTestSTARNormalizedTest {
+                public class CalcTest {
                     @Test
                     public void testLoad() {
-                        Consumer<CalcTestSTARNormalizedTest> c = null;
+                        Consumer<CalcTest> c = null;
                         String s = "CalcTest.json";
                         assertEquals("CalcTest.json", s);
                     }
                 }
                 """);
+        repo.refreshParser();
 
+        Path normalizedFile = TestUtils.normalizeTest(FixtureRepo.CONFIG, repo.root, original, repo.output,
+                java.util.Optional.empty()).getValue0();
         Pair<Path, Path> result = assertDoesNotThrow(
                 () -> TestUtils.splitTest(FixtureRepo.CONFIG, repo.root, normalizedFile, repo.output));
 
+        String normalized = Files.readString(normalizedFile);
         String split = Files.readString(result.getValue0());
         String prefix = Files.readString(result.getValue1());
-        assertTrue(split.contains("\"CalcTest.json\"") && split.contains("Consumer<CalcTestSTARSplitTest>"), split);
-        assertTrue(prefix.contains("\"CalcTest.json\"") && prefix.contains("Consumer<CalcTestSTARSplitTestPrefix>"), prefix);
+        for (String text : List.of(normalized, split, prefix)) {
+            assertTrue(text.contains("\"CalcTest.json\""), text);
+            for (String renamed : List.of("CalcTestSTARNormalizedTest.json", "CalcTestSTARSplitTest.json",
+                    "CalcTestSTARSplitTestPrefix.json")) {
+                assertFalse(text.contains(renamed), text);
+            }
+        }
+        assertTrue(normalized.contains("Consumer<CalcTestSTARNormalizedTest>"), normalized);
+        assertTrue(split.contains("Consumer<CalcTestSTARSplitTest>"), split);
+        assertTrue(prefix.contains("Consumer<CalcTestSTARSplitTestPrefix>"), prefix);
     }
 }
