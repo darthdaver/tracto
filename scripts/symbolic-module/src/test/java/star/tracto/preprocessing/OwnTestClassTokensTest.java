@@ -1012,6 +1012,91 @@ class OwnTestClassTokensTest {
         }
         assertTrue(candidatesAfter(datapoint(Map.of("CalcTest_SplitTest", entry), "CalcTest_SplitTest", "testMembers_split_1"),
                 "assertEquals(1,new Pair(1,2).").contains("left"));
+        assertNoStepShowsTheTargetOfItsDatapoint(entry);
+    }
+
+    /**
+     * The constructor of a type nested in the own test class that holds an assertion is written without body and
+     * without Javadoc in the {@code invokedConstructors} of the steps (it is the test class); its annotated test method
+     * is never described.
+     */
+    @Test
+    void theConstructorOfATypeNestedInTheOwnTestClassThatHoldsAnAssertionIsWrittenWithoutBody() throws Exception {
+        TokensFixture fixture = twoTestClassesAndATypeNestedInOne();
+        fixture.generate();
+
+        JsonNode entry = testClassEntries(fixture).get("CalcTest_SplitTest");
+        int constructors = 0;
+        for (JsonNode datapoint : entry.get("datapoints")) {
+            for (JsonNode step : datapoint.get("tokenSteps")) {
+                String where = " after " + step.get("partialSnippet");
+                for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
+                    assertNotEquals("inner", callable.get("identifier").asText(), "inner described" + where);
+                }
+                for (JsonNode contextualInfo : step.get("contextualInfos")) {
+                    for (JsonNode constructor : contextualInfo.path("invokedConstructors")) {
+                        if (constructor.get("signature").asText().equals("Checked()")) {
+                            constructors++;
+                            assertTrue(isWithoutBody(constructor), "Checked() with a body" + where + ": " + constructor);
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(constructors > 0, "no record of the constructor of the nested class");
+        assertNoStepShowsTheTargetOfItsDatapoint(entry);
+    }
+
+    /**
+     * A type nested in another test class is another class (the rule concerns the test class of the datapoint): for the
+     * datapoints of {@code OtherTest}, the record of {@code CalcTest.Checked} describes its annotated test method and its
+     * methods and constructor with their bodies and Javadoc, as before, and its constructor is written with its body in
+     * the {@code invokedConstructors}.
+     */
+    @Test
+    void aTypeNestedInAnotherTestClassIsWrittenAsBefore() throws Exception {
+        TokensFixture fixture = twoTestClassesAndATypeNestedInOne();
+        fixture.generate();
+
+        assertEquals(Map.of(), fixture.unexpectedTokens());
+        JsonNode entry = testClassEntries(fixture).get("OtherTest_SplitTest");
+        int classRecords = 0;
+        int constructors = 0;
+        for (JsonNode datapoint : entry.get("datapoints")) {
+            for (JsonNode step : datapoint.get("tokenSteps")) {
+                String where = " after " + step.get("partialSnippet") + " of " + datapoint.get("testPrefix").get("identifier");
+                for (JsonNode record : step.get("contextualInfos").findParents("methods")) {
+                    if (!record.get("identifier").asText().equals("Checked")) {
+                        continue;
+                    }
+                    classRecords++;
+                    Map<String, JsonNode> methods = new TreeMap<>();
+                    record.get("methods").forEach(method -> methods.put(method.get("identifier").asText(), method));
+                    assertEquals(Set.of("inner", "size"), methods.keySet(), where);
+                    assertTrue(methods.get("inner").get("body").asText().contains("assertEquals(1, 1);"), "inner" + where);
+                    assertTrue(methods.get("size").get("body").asText().contains("return 1;"), "size" + where);
+                    assertEquals(1, record.get("constructors").size(), where);
+                    assertConstructorOfCheckedWithItsBody(record.get("constructors").get(0), "the class record" + where);
+                }
+                for (JsonNode contextualInfo : step.get("contextualInfos")) {
+                    for (JsonNode constructor : contextualInfo.path("invokedConstructors")) {
+                        if (constructor.get("signature").asText().equals("Checked()")) {
+                            constructors++;
+                            assertConstructorOfCheckedWithItsBody(constructor, "invokedConstructors" + where);
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(classRecords > 0, "no record of CalcTest.Checked for OtherTest");
+        assertTrue(constructors > 0, "no record of the constructor of CalcTest.Checked for OtherTest");
+        assertNoStepShowsTheTargetOfItsDatapoint(entry);
+    }
+
+    /** The record of the constructor of {@code CalcTest.Checked} with its body and its Javadoc. */
+    private static void assertConstructorOfCheckedWithItsBody(JsonNode constructor, String where) {
+        assertTrue(constructor.get("body").asText().contains("assertNotNull(Calc.class);"), "Checked() without its body in " + where);
+        assertTrue(constructor.get("javadoc").asText().contains("Creates a checked one."), "Checked() without its Javadoc in " + where);
     }
 
     /**
@@ -1605,6 +1690,73 @@ class OwnTestClassTokensTest {
                         Calc calc = new Calc();
                         assertEquals(1, self.one);
                         assertEquals(1, new Pair(1, 2).left());
+                    }
+                }
+                """);
+        return fixture;
+    }
+
+    /**
+     * Two test classes of one package, {@code CalcTest} and {@code OtherTest} (with their source classes): a class nested
+     * in {@code CalcTest} has a constructor that holds an assertion, an annotated test method and a helper; a test of
+     * {@code CalcTest} creates an instance of it, a test of {@code OtherTest} uses it through a field and creates one.
+     */
+    private TokensFixture twoTestClassesAndATypeNestedInOne() throws IOException {
+        TokensFixture fixture = new TokensFixture(tempDir.resolve("nested-in-another"));
+        writeCalc(fixture);
+        fixture.write("src/main/java/com/acme/Other.java", """
+                package com.acme;
+
+                public class Other {
+                    public int three() {
+                        return 3;
+                    }
+                }
+                """);
+        fixture.write("src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest {
+                    static class Checked {
+                        /** Creates a checked one. */
+                        Checked() {
+                            assertNotNull(Calc.class);
+                        }
+
+                        @Test
+                        void inner() {
+                            assertEquals(1, 1);
+                        }
+
+                        int size() {
+                            return 1;
+                        }
+                    }
+
+                    @Test
+                    public void testChecked() {
+                        Calc calc = new Calc();
+                        assertEquals(1, new Checked().size());
+                    }
+                }
+                """);
+        fixture.write("src/test/java/com/acme/OtherTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class OtherTest {
+                    private final CalcTest.Checked checked = new CalcTest.Checked();
+
+                    @Test
+                    public void testOther() {
+                        Other other = new Other();
+                        assertEquals(1, checked.size());
+                        assertEquals(1, new CalcTest.Checked().size());
                     }
                 }
                 """);

@@ -20,7 +20,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
@@ -207,20 +211,24 @@ class LeakFiltersFailClosedTest {
      * Design item 25, a record built without the declaration of the called method: the declaration is made unavailable
      * by a static mock of {@link TestClassScope} ({@code declarationOf}, from which the records of the contextual
      * information are built), so the record is built from the resolved method, whose text holds the source of the
-     * method. Whether its body holds an assertion cannot be judged: a method of the own test class ({@code helper}) is
-     * written without body and without Javadoc (fail closed); a method of another class ({@code value}, of the focal
-     * class) is written as before, with the body read from that text. The two are still offered.
+     * method, and the method is judged of the own test class by the qualified name of its declaring type. Whether its
+     * body holds an assertion cannot be judged: a method of the own test class ({@code helper}) and a method of a type
+     * nested in it ({@code Box.size}: the qualified name of the test class followed by a dot) are written without body
+     * and without Javadoc (fail closed); a method of another class is written as before, with the body read from that
+     * text: of the focal class ({@code value}), and of a class whose qualified name starts with the one of the test class
+     * ({@code CalcTestHelper.helped}). All are still offered.
      */
     @Test
     void aMethodOfTheOwnTestClassWithoutItsDeclarationIsWrittenWithoutBody() throws IOException {
-        writeCalcTestWithAHelper();
+        writeCalcTestWithAHelperANestedClassAndAHelperClass();
         OraclesDataset.generate(repo, Optional.empty(), FixtureRepo.COMMITTED_CONFIG_PATH, output, PROJECT, classpath());
 
-        AtomicInteger unavailable = new AtomicInteger();
+        Set<String> withoutDeclaration = Set.of("helper", "size", "value", "helped");
+        Set<String> unavailable = new TreeSet<>();
         try (MockedStatic<TestClassScope> ignored = Mockito.mockStatic(TestClassScope.class, invocation -> {
             if (invocation.getMethod().getName().equals("declarationOf") && invocation.getArgument(0) instanceof ResolvedMethodLikeDeclaration callable
-                    && (callable.getName().equals("helper") || callable.getName().equals("value"))) {
-                unavailable.incrementAndGet();
+                    && withoutDeclaration.contains(callable.getName())) {
+                unavailable.add(callable.getName());
                 return Optional.empty();
             }
             return invocation.callRealMethod();
@@ -228,30 +236,36 @@ class LeakFiltersFailClosedTest {
             TokensDataset.generate(repo, output, "training", PROJECT, classpath());
         }
 
-        assertTrue(unavailable.get() > 0, "the declarations of helper and value were never read");
+        assertEquals(withoutDeclaration, unavailable, "the declarations read");
         JsonNode datapoint = tokensDatapoint("testHelper_split_0");
-        int helperRecords = 0;
-        int valueRecords = 0;
+        Map<String, Integer> records = new TreeMap<>();
         for (JsonNode step : datapoint.get("tokenSteps")) {
             String where = " after " + step.get("partialSnippet");
             for (JsonNode contextualInfo : step.get("contextualInfos")) {
                 for (JsonNode method : contextualInfo.path("invokedMethods")) {
                     String identifier = method.get("identifier").asText();
-                    if (identifier.equals("helper")) {
-                        helperRecords++;
-                        assertTrue(method.get("body").isNull(), "helper with a body" + where + ": " + method.get("body"));
-                        assertEquals("", method.get("javadoc").asText(), "helper" + where);
-                    } else if (identifier.equals("value")) {
-                        valueRecords++;
-                        assertTrue(method.get("body").asText().contains("return 1;"), "value without its body" + where + ": " + method.get("body"));
+                    switch (identifier) {
+                        case "helper", "size" -> {
+                            assertTrue(method.get("body").isNull(), identifier + " with a body" + where + ": " + method.get("body"));
+                            assertEquals("", method.get("javadoc").asText(), identifier + where);
+                        }
+                        case "value" -> assertTrue(method.get("body").asText().contains("return 1;"),
+                                "value without its body" + where + ": " + method.get("body"));
+                        case "helped" -> assertTrue(method.get("body").asText().contains("return 3;"),
+                                "helped without its body" + where + ": " + method.get("body"));
+                        default -> {
+                            continue;
+                        }
                     }
+                    records.merge(identifier, 1, Integer::sum);
                 }
             }
         }
-        assertTrue(helperRecords > 0, "no record of helper");
-        assertTrue(valueRecords > 0, "no record of value");
-        assertTrue(candidatesAfter(datapoint, "assertEquals(1,calc.").contains("value"));
-        assertTrue(candidatesAfter(datapoint, "assertEquals(1,calc.value()*").contains("helper"));
+        assertEquals(withoutDeclaration, records.keySet(), "the records written: " + records);
+        assertTrue(candidatesAfter(datapoint, "assertEquals(6,calc.").contains("value"));
+        assertTrue(candidatesAfter(datapoint, "assertEquals(6,calc.value()*").contains("helper"));
+        assertTrue(candidatesAfter(datapoint, "assertEquals(6,calc.value()*helper()*box.").contains("size"));
+        assertTrue(candidatesAfter(datapoint, "assertEquals(6,calc.value()*helper()*box.size()*assist.").contains("helped"));
     }
 
     // ---------------------------------------------------------------------------------------------------------
@@ -332,6 +346,50 @@ class LeakFiltersFailClosedTest {
                     public void testHelper() {
                         Calc calc = new Calc();
                         assertEquals(1, calc.value() * self.helper());
+                    }
+                }
+                """);
+    }
+
+    /**
+     * A test class with a helper, a field of a type nested in it ({@code Box}) and a field of a class of the package whose
+     * name starts with the name of the test class ({@code CalcTestHelper}); the target calls a method of each and a
+     * method of the focal class.
+     */
+    private void writeCalcTestWithAHelperANestedClassAndAHelperClass() throws IOException {
+        write("src/main/java/com/acme/CalcTestHelper.java", """
+                package com.acme;
+
+                public class CalcTestHelper {
+                    public int helped() {
+                        return 3;
+                    }
+                }
+                """);
+        write("src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest {
+                    private final Box box = new Box();
+                    private final CalcTestHelper assist = new CalcTestHelper();
+
+                    static class Box {
+                        int size() {
+                            return 2;
+                        }
+                    }
+
+                    int helper() {
+                        return 1;
+                    }
+
+                    @Test
+                    public void testHelper() {
+                        Calc calc = new Calc();
+                        assertEquals(6, calc.value() * helper() * box.size() * assist.helped());
                     }
                 }
                 """);

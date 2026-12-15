@@ -1141,7 +1141,8 @@ public class TokensUtils {
      * The record of a called method or constructor written into the contextual information of a token step (design
      * item 25): declared in the own test class of the datapoint ({@link #isOfOwnTestClass}), without its body and its
      * Javadoc when its body holds an assertion or it is a test method, and when it has no declaration whose body can be
-     * judged; the record of any other method as before.
+     * judged and its body text is not empty (fail closed); a record without body text is left as it is; the record of
+     * any other method as before.
      */
     private static Callable contextCallableRecord(MethodUsage method) {
         return TestUtils.processCallable(method, isOfOwnTestClass(method.getDeclaration()));

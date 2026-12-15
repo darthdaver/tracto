@@ -3076,7 +3076,8 @@ public class TestUtils {
      * Process the method usage and generate the corresponding {@link Callable} object without information related
      * to type declaration, return type and invoked methods. A method of the own test class of the datapoint is written
      * without its body and its Javadoc when its body is hidden ({@link #calledCallableRecord}, design item 25), and
-     * always when it has no declaration whose body can be judged (fail closed).
+     * when it has no declaration whose body can be judged and its body text is not empty (fail closed); a record
+     * without body text is left as it is ({@link #withoutBody}).
      *
      * @param methodUsage the method usage to process
      * @param ofTheOwnTestClass whether the method is declared in the test class of the datapoint (a form of it, or a type
@@ -3129,8 +3130,8 @@ public class TestUtils {
             // Build the method and return it (named as the split class does, if of a prefix class, Step 56)
             Callable built = callableBuilder.build();
             Callable callable = prefixClassRenaming(methodUsage.declaringType()).map(names -> renamed(built, names)).orElse(built);
-            // No declaration whose body can be judged: a method of the own test class is written without body (fail
-            // closed, design item 25)
+            // No declaration whose body can be judged: a method of the own test class is written without body when it has
+            // body text (fail closed, design item 25); a record without body text is left as it is (withoutBody)
             return ofTheOwnTestClass ? withoutBody(callable) : callable;
         }
     }
@@ -3139,8 +3140,8 @@ public class TestUtils {
      * Process the resolved constructor declaration and generate the corresponding {@link Callable} object without
      * information related to type declaration, return type and invoked methods. A constructor of the own test class of
      * the datapoint is written without its body and its Javadoc when its body is hidden ({@link #calledCallableRecord},
-     * design item 25), and always when it has no declaration whose body can be judged (a default constructor: fail
-     * closed).
+     * design item 25), and when it has no declaration whose body can be judged and its body text is not empty (fail
+     * closed); a record without body text, a default constructor for example, is left as it is ({@link #withoutBody}).
      *
      * @param resolvedConstructorDeclaration the resolved constructor declaration to process
      * @param ofTheOwnTestClass whether the constructor is declared in the test class of the datapoint (a form of it, or a
@@ -3193,8 +3194,8 @@ public class TestUtils {
             // constructor, Step 56)
             Callable built = callableBuilder.build();
             Callable callable = prefixClassRenaming(resolvedConstructorDeclaration.declaringType()).map(names -> renamed(built, names)).orElse(built);
-            // No declaration whose body can be judged: a constructor of the own test class is written without body (fail
-            // closed, design item 25)
+            // No declaration whose body can be judged: a constructor of the own test class is written without body when
+            // it has body text (fail closed, design item 25); a record without body text is left as it is (withoutBody)
             return ofTheOwnTestClass ? withoutBody(callable) : callable;
         }
 
