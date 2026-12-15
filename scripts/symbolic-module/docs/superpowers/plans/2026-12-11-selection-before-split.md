@@ -977,8 +977,9 @@ outputs of the first pass (`sel3-*`) are kept. The order is now 13, 14, 15, 17 (
 Found by the first pass of Task 17 on `sel3.jar` (2026-12-15). The split leaves whole a method annotated with
 `@Override` only that is not `void` or has parameters (`TestCaseSplitter.Treatment.LEFT_WHOLE`): it is a helper that
 the tests of the class call (`removeCommon(List<String>)` of `FFmpegHlsOutputBuilderTest`, the `assertThat(…)` of the
-vavr test classes, `setCoordinate(int, double)` of `ToleranceModifiersTest`), and the oracles stage also makes one
-datapoint from it, named after the method, whose target is its last assertion. Rule (b) of Step 56
+vavr test classes, `setCoordinate(int, double)` of `ToleranceModifiersTest`), and, when its last statement is an
+assertion (so never for a method that ends with `return`), the oracles stage also makes one datapoint from it, named
+after the method, whose target is that assertion. Rule (b) of Step 56
 (`TestUtils.isTestCase`) counts it as a test method of the class, so `sel3.jar` hides it from every datapoint of the
 class: the oracle `assertEquals(removeCommon(command).size(), 0)` of the regression corpus loses the step
 `removeCommon` (it was complete), and the description of these helpers leaves the context of the other datapoints

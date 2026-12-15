@@ -440,8 +440,11 @@ from it; item 16 is the author's decision of the same day on the label.
     with the copies and the stub the split makes of it; and, for one datapoint, the method that datapoint is made
     from. A method annotated with `@Override` only that returns a value or takes parameters is not a test method:
     the split leaves it whole, the tests of the class call it (`removeCommon(command)` inside an assertion), and
-    it stays offered and described to them. The oracles stage also makes one datapoint from such a method (its
-    last assertion): that datapoint, and only that one, never meets the method.
+    it stays offered and described to them. When such a method ends with an assertion, the oracles stage also
+    makes one datapoint from it (27 of 74,816 census rows on the corpus): that datapoint, and only that one, never
+    meets the method. Known limits of these datapoints, older than this round and left as they are: the parameters
+    of the method are not offered, so the datapoint is not complete when its target uses one; with two such
+    overloads of one name, the second datapoint is given the first as its prefix.
 16. **The label of the generated classes.** The author does not like `STAR` (it stood for a test written by the
     group) and agreed on 2026-12-14 to replace it: the generated classes are named `<Name>_NormalizedTest`,
     `<Name>_SplitTest` and `<Name>_SplitTestPrefix`. The split class still ends with `Test` (Maven runs it), the
