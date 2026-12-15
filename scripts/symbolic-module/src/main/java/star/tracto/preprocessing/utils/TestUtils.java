@@ -2305,8 +2305,14 @@ public class TestUtils {
     static Clazz processTestClassForContextualInfo(TypeDeclaration<?> typeDeclaration, Optional<TestClassScope.DatapointMethod> datapointMethod) {
         boolean holdsTheDatapointMethod = datapointMethod.isPresent() && typeDeclaration.getMethods().stream()
                 .anyMatch(method -> datapointMethod.get().isDeclaredBy(method) && !TestClassScope.isTestMethodOfTestClass(method, Optional.empty()));
-        return contextualInfoClass(typeDeclaration, method -> !TestClassScope.isTestMethodOfTestClass(method, datapointMethod),
-                holdsTheDatapointMethod ? Optional.empty() : Optional.of(CONTEXT_TEST_CLASS_RECORD));
+        if (holdsTheDatapointMethod) {
+            // Without the method of the datapoint: right for this datapoint only, never kept
+            return contextualInfoClass(typeDeclaration, method -> !TestClassScope.isTestMethodOfTestClass(method, datapointMethod),
+                    Optional.empty());
+        }
+        // The record of the class alone, kept on the declaration: (e) hides nothing more of it for this datapoint
+        return contextualInfoClass(typeDeclaration, method -> !TestClassScope.isTestMethodOfTestClass(method, Optional.empty()),
+                Optional.of(CONTEXT_TEST_CLASS_RECORD));
     }
 
     /**

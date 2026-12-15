@@ -3642,9 +3642,7 @@ public class TokensUtils {
      * judged by their annotations only, as before.
      */
     private static boolean isTestMethodOfOwnTestClass(MethodDeclaration method) {
-        Optional<TypeDeclaration<?>> type = method.getParentNode()
-                .filter(TypeDeclaration.class::isInstance)
-                .map(parent -> (TypeDeclaration<?>) parent);
+        Optional<TypeDeclaration<?>> type = TestClassScope.declaringType(method);
         return type.isPresent() && ownTestClassNames.contains(type.get().getNameAsString())
                 && type.get().getFullyQualifiedName().filter(ownTestClassQualifiedNames::contains).isPresent()
                 && TestClassScope.isTestMethodOfTestClass(method, datapointMethod);

@@ -211,7 +211,7 @@ final class TestClassScope {
     }
 
     /** The type that declares a method, if it is a member of a type declaration. */
-    private static Optional<TypeDeclaration<?>> declaringType(MethodDeclaration method) {
+    static Optional<TypeDeclaration<?>> declaringType(MethodDeclaration method) {
         return method.getParentNode()
                 .filter(TypeDeclaration.class::isInstance)
                 .map(parent -> (TypeDeclaration<?>) parent);

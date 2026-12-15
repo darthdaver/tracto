@@ -155,6 +155,7 @@ class TestClassScopeTest {
         assertTrue(methodNames(methods).contains("toString"), methods.toString());
         assertFalse(methodNames(methods).contains("registerNatives"), methods.toString());
     }
+
     /**
      * Step 56, rules (b) and (e) of {@code isTestMethodOfTestClass}, when the methods are collected one by one: a method
      * the split leaves whole ({@code @Override} only, not {@code void} or with parameters) is a helper of the class, left

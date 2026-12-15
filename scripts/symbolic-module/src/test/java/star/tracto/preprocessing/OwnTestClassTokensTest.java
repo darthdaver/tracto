@@ -261,12 +261,13 @@ class OwnTestClassTokensTest {
         // are not offered, a limit of the stage that this test does not concern)
         assertNull(fixture.unexpectedTokens().get("stripsTheHead_split_0"));
         // Described with its body; the other method left whole (void, so never offered where a value is needed) is
-        // described where the helpers of the class are: the method records of the steps after `(` and `,`, which describe
-        // the methods callable without a receiver
+        // described with its body where the helpers of the class are: the method records of the steps after `(` and `,`,
+        // which describe the methods callable without a receiver
         Map<String, List<String>> bodies = describedBodies(datapoint);
         assertTrue(bodies.getOrDefault("strip", List.of()).stream().anyMatch(body -> body.contains("values.subList")),
                 "strip not described with its body to stripsTheHead_split_0: " + bodies.keySet());
-        assertTrue(bodies.containsKey("check"), "check not described to stripsTheHead_split_0: " + bodies.keySet());
+        assertTrue(helperRecords(datapoint).stream().anyMatch(record -> record.get("identifier").asText().equals("check") && hasABody(record)),
+                "check not described with its body among the method records of the steps after ( and , of stripsTheHead_split_0");
     }
 
     /**
@@ -403,6 +404,23 @@ class OwnTestClassTokensTest {
      */
     private static boolean hasABody(JsonNode callable) {
         return callable.get("body").asText().strip().endsWith("}");
+    }
+
+    /**
+     * The method records ({@code invokedMethods}) of the steps of a datapoint after {@code (} and {@code ,}: the methods
+     * callable without a receiver, among them the helpers of the class.
+     */
+    private static List<JsonNode> helperRecords(JsonNode datapoint) {
+        List<JsonNode> records = new ArrayList<>();
+        for (JsonNode step : datapoint.get("tokenSteps")) {
+            String partialSnippet = step.get("partialSnippet").asText();
+            if (partialSnippet.endsWith("(") || partialSnippet.endsWith(",")) {
+                for (JsonNode contextualInfo : step.get("contextualInfos")) {
+                    contextualInfo.path("invokedMethods").forEach(records::add);
+                }
+            }
+        }
+        return records;
     }
 
     /** The identifiers of the test prefixes of the datapoints of a test class entry. */

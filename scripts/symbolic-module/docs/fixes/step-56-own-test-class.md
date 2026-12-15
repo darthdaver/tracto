@@ -59,16 +59,15 @@ of the vavr test classes, `setCoordinate(int, double)` of geoapi `ToleranceModif
 counted it as a test method of the class (the oracles stage counts it as a test case), so `sel3.jar` hid it from every
 datapoint of the class: the oracle `assertEquals(removeCommon(command).size(), 0)` of the regression corpus lost the
 step `removeCommon` (it was complete), and the descriptions of these helpers left the contextual information of the
-other datapoints (vavr, geoapi, dsf). Before Step 56 the opposite defect existed: the oracles stage also makes one
-datapoint from such a method, named after it, whose target is its last assertion, and that datapoint was shown the
-method with its whole body, target included (`ToleranceModifiersTestSTARSplitTest#setCoordinate`, measured on
-`sel2-off`).
-
-The oracles stage makes that datapoint only when the last statement of the method (in pre-order) is an assertion
+other datapoints (vavr, geoapi, dsf). Before Step 56 the opposite defect existed for the methods left whole that have a
+datapoint of their own. The oracles stage makes one datapoint from a method left whole, named after it, whose target is
+its last assertion, only when the last statement of the method (in pre-order) is an assertion
 (`JavaParserUtils.getLastAssertionInMethodDeclaration`, the census the same in `OracleCensus.rowOfWhole`): never from a
 method that returns a value, whose last statement is its `return` (`removeCommon`, the vavr `assertThat`), so in practice
-from a `void` method with parameters (`setCoordinate`). Found while writing the tests of fix round 2: the brief of
-Task 18 expected a datapoint `strip` from the fixture method `strip(List<String>)`, which ends with `return`.
+from a `void` method with parameters (`setCoordinate`). That datapoint was shown the method with its whole body, target
+included (`ToleranceModifiersTestSTARSplitTest#setCoordinate`, measured on `sel2-off`). The condition was found while
+writing the tests of fix round 2: the brief of Task 18 expected a datapoint `strip` from the fixture method
+`strip(List<String>)`, which ends with `return`.
 
 ## Fix
 
@@ -107,7 +106,7 @@ dataset and at inference (`setOwnTestClass` is called by both entry points of th
    `resetDatapointState`, from the method of the prefix class the stage takes as the test prefix), and cleared when a
    test class starts (`setOwnTestClass`). For any other class the test methods stay those of (a), as before.
    - **Lists of members.** Every list of methods of the stage takes the filter `Test` (`TokensUtils.hasAnnotation`),
-     which for a method declared in a form of the own test class is (a) to (d): the methods callable without a
+     which for a method declared in a form of the own test class is (a) to (e): the methods callable without a
      receiver (the root: `updateHashMapOfTestClassMethodIdentifiers`, also through `TestClassScope.methodsOneByOne`
      when the test class cannot be resolved as a whole), after `this.`, after a class name, after a value
      (`collectMembersOfTypes`, `processReturnClass`), after `X::`. The method records (`invokedMethods`) are built only
