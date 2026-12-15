@@ -655,11 +655,9 @@ public class TestUtils {
                 if (TestCaseSplitter.isOverride(originalTestCase)) {
                     // The split test cases have other names: a stub with the name of the test case overrides the test
                     // case of the superclass in the split test class (so it is not run, and an abstract one is
-                    // implemented)
+                    // implemented); the tokens stage recognises it by its body (TestCaseSplitter.isOverrideStub)
                     MethodDeclaration overrideSupportTestCase = originalTestCase.clone();
-                    MethodCallExpr println = new MethodCallExpr(new NameExpr("System.out"), "println");
-                    println.addArgument("\"Method Overriding!\"");
-                    overrideSupportTestCase.setBody(new BlockStmt(new NodeList<>(new ExpressionStmt(println))));
+                    overrideSupportTestCase.setBody(TestCaseSplitter.overrideStubBody());
                     splitTestCases.add(overrideSupportTestCase);
                     splitTestCasesPrefixes.add(overrideSupportTestCase);
                 }

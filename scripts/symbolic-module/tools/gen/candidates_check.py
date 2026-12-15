@@ -30,8 +30,11 @@ another order`; its datapoints are counted under their own statuses). The own te
 suffix of a generated class (`ATest` for `ATestSTARSplitTest`); its forms are that name and that name followed by each
 generated suffix. The test methods of the own class of a datapoint (Step 56, rule 2) are the records of
 `testClass.testCases` with an annotation named `Override`, `returnType.isVoid` true and no parameter (the stub and the
-copies the split leaves of a test case that overrides one of the superclass), and the records of `testClass.testCases`
-with the `signature` of the test prefix of the datapoint (its own method: a split test, or a method left whole); a
+copies the split leaves of a test case that overrides one of the superclass), the records of `testClass.testCases`
+with the `signature` of the test prefix of the datapoint (its own method: a split test, or a method left whole), and the
+records of `testClass.auxiliaryMethods` with an annotation named `Override`, `returnType.isVoid` true, no parameter and
+the `body` of the stub, their `signature` followed by the block the split writes (the stub of an overriding test case
+without copies, whose name has no `test`, is not a test case for the oracles stage; fix wave 2); a
 method record of the contextual information is one of them when it has the `identifier` and the `signature` of one of
 them (`CandidateLists.java` prints their names, `ownTestMethods`, and counts these records, `ownTestMethodRecords`).
 Every field of the datapoint and of each token step must be equal, except:

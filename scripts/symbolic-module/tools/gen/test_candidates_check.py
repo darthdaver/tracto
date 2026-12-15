@@ -574,6 +574,10 @@ REMOVE_COMMON = case_record('removeCommon', ['@Override'], [('List<String>', 'co
 CHECK = case_record('check', ['@Override'], [('int', 'index')])
 LIMIT = case_record('limit', [], returns='int')
 TEST_CASES = [REMOVE_COMMON, T_SPLIT, STUB, COPY, CHECK, LIMIT]
+# The stub the split leaves of an overriding test case without split point (or not selected): its body as the records
+# write a body, the signature followed by the one statement of the split
+LONE_STUB = dict(case_record('shouldSub', ['@Override']),
+                 body='public void shouldSub(){\n    System.out.println("Method Overriding!");\n}')
 
 
 class WholeToolTest(unittest.TestCase):
@@ -975,6 +979,39 @@ class WholeToolTest(unittest.TestCase):
             {'identifier': 'ATest', 'methods': [context_record(LIMIT)]}]))
         self.assertEqual(0, status, out)
         self.assertIn('compared 1, identical 0, changed as allowed 1', out)
+
+    # The stub of an overriding test case without copies (fix wave 2, item 2): a stub without `test` in its name is not a
+    # test case for the oracles stage, so its record is in `testClass.auxiliaryMethods`; recognised by its body
+
+    def stub_dataset(self, name, records, candidates, auxiliary):
+        """ATest with a datapoint t_split_0 (the method `records` described, `candidates` offered) and the records
+        `auxiliary` in `testClass.auxiliaryMethods`."""
+        record = class_record('ATest', [tokens_datapoint('t_split_0', self.method_steps(records, candidates),
+                                                         signature=T_SPLIT['signature'])], [T_SPLIT, LIMIT])
+        record['testClass']['auxiliaryMethods'] = auxiliary
+        return self.dataset(name, [record])
+
+    def test_the_stub_of_an_overriding_test_case_without_copies_removed(self):
+        old = self.stub_dataset('old', [LIMIT, LONE_STUB], ['Apple', 'limit', 'shouldSub', 'x'], [LIMIT, LONE_STUB])
+        status, out = self.run_tool(old, self.stub_dataset('new', [LIMIT], ['Apple', 'limit', 'x'], [LIMIT, LONE_STUB]))
+        self.assertEqual(0, status, out)
+        self.assertIn('compared 1, identical 0, changed as allowed 1 (1 steps changed, 0 generated names removed), '
+                      'name form only 0, another order 0, other differences 0', out)
+
+    def test_the_stub_of_an_overriding_test_case_without_copies_still_described_in_the_new_folder(self):
+        old = self.stub_dataset('old', [LIMIT, LONE_STUB], ['Apple', 'limit', 'x'], [LIMIT, LONE_STUB])
+        status, out = self.run_tool(old, self.stub_dataset('new', [LIMIT, LONE_STUB], ['Apple', 'limit', 'x'], [LIMIT, LONE_STUB]))
+        self.assertEqual(1, status, out)
+        self.assertIn('other differences 1', out)
+        self.assertIn('#t_split_0 step - field ownTestMethodRecords', out)
+
+    def test_an_overriding_void_helper_with_another_body_is_not_a_stub(self):
+        reset = dict(case_record('reset', ['@Override']), body='public void reset(){\n    count = 0;\n}')
+        old = self.stub_dataset('old', [LIMIT, reset], ['Apple', 'limit', 'x'], [LIMIT, reset])
+        status, out = self.run_tool(old, self.stub_dataset('new', [LIMIT], ['Apple', 'limit', 'x'], [LIMIT, reset]))
+        self.assertEqual(1, status, out)
+        self.assertIn('other differences 1', out)
+        self.assertIn('#t_split_0 step 1 field contextualInfos', out)
 
     def test_a_method_of_another_class_with_the_signature_of_a_test_method(self):
         old = self.class_methods_dataset('old', [

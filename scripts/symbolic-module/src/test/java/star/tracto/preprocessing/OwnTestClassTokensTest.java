@@ -195,6 +195,37 @@ class OwnTestClassTokensTest {
     }
 
     /**
+     * A test case that overrides one of the superclass with {@code @Override} only and has no split point (an AssertJ
+     * chain, an assertion for the oracles stage, is no split point): the split keeps its stub and makes no copy of it;
+     * its name has no {@code test}. The stub is a test method of the class (rule (d), recognised by its body since fix
+     * wave 2): it is neither offered nor described to the datapoints of the class, in a run without a selection. Before,
+     * rule (d) recognised a stub through its copies only (vavr: 13 such stubs, final review 2, I1).
+     */
+    @Test
+    void theStubOfAnOverridingTestCaseWithoutSplitPointIsNeverOfferedNorDescribed() throws Exception {
+        TokensFixture fixture = calcTestOverridingATestCaseWithoutSplitPoint();
+        fixture.generate();
+
+        String prefixClass = Files.readString(fixture.repoRoot().resolve("src/test/java/com/acme/CalcTestSTARSplitTestPrefix.java"));
+        assertTrue(prefixClass.contains("System.out.println(\"Method Overriding!\");") && !prefixClass.contains("shouldTwo_split_"),
+                "the stub without copies in the prefix class: " + prefixClass);
+        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
+        assertEquals(Set.of("testThree_split_0"), datapointNames(entry));
+        JsonNode datapoint = datapoint(Map.of("CalcTestSTARSplitTest", entry), "CalcTestSTARSplitTest", "testThree_split_0");
+        boolean helperDescribed = false;
+        for (JsonNode step : datapoint.get("tokenSteps")) {
+            String where = " after " + step.get("partialSnippet") + " of testThree_split_0";
+            assertFalse(texts(step.get("nextPossibleProjectTokens")).contains("shouldTwo"), "the stub offered" + where);
+            for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
+                String identifier = callable.get("identifier").asText();
+                assertFalse(identifier.equals("shouldTwo"), "the stub described" + where);
+                helperDescribed |= identifier.equals("helper");
+            }
+        }
+        assertTrue(helperDescribed, "the helper of the class not described: the method records are not written");
+    }
+
+    /**
      * For every step of every oracle of the fixture {@link #calcTestOverridingTheTestCasesOfItsBase}: no candidate and no
      * method record of the contextual information is a split test case or has the name of a test case, and no body
      * holds the target of a datapoint of the class; the overridden test cases have datapoints, the helper method is
@@ -944,6 +975,53 @@ class OwnTestClassTokensTest {
                     }
                 }
                 """.formatted(member));
+        return fixture;
+    }
+
+    /**
+     * A test class that overrides the test case {@code shouldTwo} of its base test class with {@code @Override} only and
+     * an AssertJ chain (no split point), with a helper and a test.
+     */
+    private TokensFixture calcTestOverridingATestCaseWithoutSplitPoint() throws IOException {
+        TokensFixture fixture = new TokensFixture(tempDir.resolve("without-split-point"));
+        writeCalc(fixture);
+        fixture.write("src/test/java/com/acme/BaseTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public abstract class BaseTest {
+                    @Test
+                    public void shouldTwo() {
+                        assertEquals(2, new Calc().two());
+                    }
+                }
+                """);
+        fixture.write("src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.assertj.core.api.Assertions.assertThat;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest extends BaseTest {
+                    int helper() {
+                        return 1;
+                    }
+
+                    @Override
+                    public void shouldTwo() {
+                        assertThat(new Calc().two()).isEqualTo(2);
+                    }
+
+                    @Test
+                    public void testThree() {
+                        Calc calc = new Calc();
+                        assertEquals(3, calc.three());
+                    }
+                }
+                """);
         return fixture;
     }
 

@@ -561,6 +561,34 @@ class TestUtilsSplitTest {
     }
 
     /**
+     * The stub the split writes (from {@code TestCaseSplitter.overrideStubBody}, the one statement written once) is the
+     * stub {@code TestCaseSplitter.isOverrideStub} recognises (Step 56, rule (d), fix wave 2), in the split class and in
+     * the prefix class, with the text it has always had; the split test cases are not stubs.
+     */
+    @Test
+    void theStubTheSplitWritesIsTheStubTheTokensStageRecognises() throws IOException {
+        Pair<Path, Path> result = split(FixtureRepo.CONFIG, """
+                @Override
+                public void shouldInherit() {
+                    int x = 1;
+                    assertEquals(1, x);
+                }
+                """);
+
+        for (Path file : List.of(result.getValue0(), result.getValue1())) {
+            assertTrue(Files.readString(file).contains("""
+                    public void shouldInherit() {
+                            System.out.println("Method Overriding!");
+                        }"""), Files.readString(file));
+            CompilationUnit cu = StaticJavaParser.parse(file);
+            assertTrue(TestCaseSplitter.isOverrideStub(cu.findFirst(MethodDeclaration.class,
+                    method -> method.getNameAsString().equals("shouldInherit")).orElseThrow()), file.toString());
+            assertFalse(TestCaseSplitter.isOverrideStub(cu.findFirst(MethodDeclaration.class,
+                    method -> method.getNameAsString().equals("shouldInherit_split_0")).orElseThrow()), file.toString());
+        }
+    }
+
+    /**
      * A test case annotated with {@code @Override} that is not {@code void} or has parameters is kept whole, in both
      * classes, with its name and its annotations; the other test cases are split as always.
      */

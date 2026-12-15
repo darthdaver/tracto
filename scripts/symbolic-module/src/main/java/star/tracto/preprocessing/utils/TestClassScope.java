@@ -182,7 +182,12 @@ final class TestClassScope {
      *       overriding test case may hold no assertion yet and have no {@code test} in its name;</li>
      *   <li>in the split or the prefix class, the stub the split leaves with the name of an overriding test case
      *       ({@code @Override}, body {@code System.out.println("Method Overriding!")}, {@code TestUtils.splitTest}): a
-     *       method annotated with {@code @Override} whose name has split test cases in the class;</li>
+     *       method that is the stub by what it is ({@link TestCaseSplitter#isOverrideStub}: {@code @Override} and the
+     *       one statement of the split as its body), or a method annotated with {@code @Override} whose name has split
+     *       test cases in the class. Before fix wave 2, only the second: the split keeps the stub of a test case without
+     *       split point, or with a selection that selects none of its split points, and makes no copy of it, so that stub
+     *       was listed and described when its name holds no {@code test} (and only in the selected run, for a test case
+     *       left out by the selection);</li>
      *   <li>the method the datapoint is made from ({@link DatapointMethod}): the datapoint of a method left whole never
      *       meets that method, whose body holds its target (before Step 56 it was shown with its whole body).</li>
      * </ol>
@@ -206,7 +211,7 @@ final class TestClassScope {
             return false;
         }
         String name = method.getNameAsString();
-        return TestCaseSplitter.isSplitName(name) || (TestCaseSplitter.isOverride(method)
+        return TestCaseSplitter.isSplitName(name) || TestCaseSplitter.isOverrideStub(method) || (TestCaseSplitter.isOverride(method)
                 && type.get().getMethods().stream().anyMatch(other -> TestCaseSplitter.isSplitNameOf(other.getNameAsString(), name)));
     }
 

@@ -200,6 +200,50 @@ class TestClassScopeTest {
     }
 
     /**
+     * Step 56, rule (d), fix wave 2: the stub the split leaves with the name of an overriding test case is recognised by
+     * what it is ({@code @Override}, the one statement of the split as its body), also without copies of its test case
+     * in the class (a test case without split point, or not selected) and without {@code test} in its name. An
+     * {@code @Override} method with another body, without copies, is a helper of the class; and the statement of the
+     * stub makes no test method of a method without {@code @Override}, nor of a method of a class that is not a split or
+     * prefix class.
+     */
+    @Test
+    void theStubOfAnOverridingTestCaseIsLeftOutWithoutCopies() throws IOException {
+        write("tests/FooTestSTARSplitTestPrefix.java", """
+                package tests;
+                public class FooTestSTARSplitTestPrefix extends missing.MissingBase {
+                    @Override
+                    public void shouldSub() {
+                        System.out.println("Method Overriding!");
+                    }
+                    @Override
+                    public void reset() {
+                        System.out.println("Reset");
+                    }
+                    public void print() {
+                        System.out.println("Method Overriding!");
+                    }
+                }
+                """);
+        write("tests/FooTest.java", """
+                package tests;
+                public class FooTest extends missing.MissingBase {
+                    @Override
+                    public void shouldSub() {
+                        System.out.println("Method Overriding!");
+                    }
+                }
+                """);
+        TypeDeclaration<?> testClass = parse("tests/FooTestSTARSplitTestPrefix.java");
+
+        List<String> declared = List.of("shouldSub", "reset", "print");
+        assertEquals(List.of("reset", "print"), methodNames(TestClassScope.methodsOneByOne(testClass, Optional.empty()))
+                .stream().filter(declared::contains).toList());
+        MethodDeclaration original = parse("tests/FooTest.java").getMethodsByName("shouldSub").get(0);
+        assertFalse(TestClassScope.isTestMethodOfTestClass(original, Optional.empty()), "a method of the original class");
+    }
+
+    /**
      * The method of a datapoint (rule (e)) is the method with the name and the parameter types of its test prefix in
      * every form of the test class: a parameter of the class itself is written with the name of the prefix class in the
      * prefix class and with the original name in the original class. An overload is another method.

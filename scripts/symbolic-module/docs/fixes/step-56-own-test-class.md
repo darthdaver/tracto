@@ -30,8 +30,12 @@
 - Task 19 (2026-12-15), the comparison tool only: `tools/gen/candidates_check.py`, `tools/gen/CandidateLists.java`,
   `tools/gen/test_candidates_check.py` (see "The comparison tool")
 - fix wave 2 (after the final review 2, 2026-12-15), see "Fix wave 2": `TokensUtils.java` (`testPrefixMethod`: the
-  test prefix of a datapoint chosen by name and signature, in `generateTokenSteps` and in `generateInference`); tests:
-  `OwnTestClassTokensTest` (6 tests), `TestPrefixMethodTest` (new, 5 tests)
+  test prefix of a datapoint chosen by name and signature, in `generateTokenSteps` and in `generateInference`);
+  `TestCaseSplitter.java` (`isOverrideStub`, `overrideStubBody`: the stub of an overriding test case recognised by its
+  body), `TestUtils.java` (`splitTest` writes the stub with `overrideStubBody`), `TestClassScope.java` (rule (d)); the
+  comparison tool (`CandidateLists.java`, `candidates_check.py`: the stubs of `auxiliaryMethods`); tests:
+  `OwnTestClassTokensTest` (7 tests), `TestPrefixMethodTest` (new, 5 tests), `ClassCandidatesOrderTokensTest`,
+  `TestClassScopeTest`, `TestUtilsSplitTest` (1 test each), `test_candidates_check.py` (3 tests)
 
 ## Problem
 
@@ -98,10 +102,13 @@ dataset and at inference (`setOwnTestClass` is called by both entry points of th
    round 2); (c) in the split or the prefix class, a split name
    (`<case>_split_<n>`: the prefix copy of an overriding test case can hold no assertion yet and have no `test` in its
    name); (d) in the split or the prefix class, the stub the split leaves with the name of an overriding test case
-   (`@Override`, body `System.out.println("Method Overriding!")`): a method annotated with `@Override` whose name has
-   split test cases in the class (with a selection, a test case without a selected split point keeps its stub but has
-   no copies: that stub is still listed and described when its name holds no `test`; its body is the `println`, and
-   that test case has no datapoint); (e) it is the method the datapoint is made from: it has the name and the parameter
+   (`@Override`, body `System.out.println("Method Overriding!")`): a method that is the stub by what it is
+   (`TestCaseSplitter.isOverrideStub`: `@Override` and the one statement the split writes as its body, a constant of
+   `TestCaseSplitter` that `TestUtils.splitTest` writes with `overrideStubBody`; fix wave 2), or a method annotated with
+   `@Override` whose name has split test cases in the class (before fix wave 2, only this: a test case without split
+   point, or with a selection a test case without a selected split point, keeps its stub but has no copies, and that
+   stub was listed and described when its name holds no `test`; see "Fix wave 2"); (e) it is the method the datapoint
+   is made from: it has the name and the parameter
    types of the test prefix of the datapoint (fix round 2, `TestClassScope.DatapointMethod`: the signature as JavaParser
    gives it, without type arguments, every form of the class in it written with the original name, so that the
    declaration in the original class matches the one of the prefix class). (a) to (d) depend on the class only, (e) on
@@ -278,7 +285,12 @@ datapoints`):
   ownTestMethodRecords`). The match is by name and signature, so a method of another class with the signature of a
   test method of the own class is taken for it (and a candidate with the name of a test method). A method left whole
   (`@Override` with a parameter, or not `void`) is a test method of its own datapoint only: its record leaving the
-  context of another datapoint stays another difference.
+  context of another datapoint stays another difference. (Fix wave 2) The test methods include the stub of an
+  overriding test case without copies, as rule (d) now does: the records of `testClass.auxiliaryMethods` (a stub whose
+  name has no `test` and that has no copy is not a test case for the oracles stage) and of `testClass.testCases` with an
+  annotation named `Override`, `returnType.isVoid` true, no parameter and the `body` of the stub, its `signature`
+  followed by the block the split writes (`{\n    System.out.println("Method Overriding!");\n}`, as a record writes a
+  body); an `@Override` `void` helper without parameters and with another body is not one.
 
 Two more rules of Task 19. **The form of the name of the own test class** (Task 14 renames a type argument of the
 original name into the split name and leaves a string literal): `CandidateLists.java` prints a second set of md5s
@@ -338,7 +350,7 @@ plain ones unless a test sets them). Fix round 1: 112 tests; changed: the expect
 a datapoint of the name form is no longer counted as changed as allowed, the parsed lines carry the md5s of the order.
 Fix round 2: 120 tests; changed: the counts lines carry the count of the test classes with datapoints in another order
 (that test expects it there, not in `other`), the class lines written by the tests carry the two counts of the prefix
-class, the rule-4 mark test covers both marks.
+class, the rule-4 mark test covers both marks. Fix wave 2, item 2: 123 tests (the stubs of `auxiliaryMethods`).
 
 Sanity runs on real data: a tokens dataset of the jar of 2026-12-13 (`tmp/gen/ab/sel2-off/963617`) against itself:
 34 compared, 34 other differences (every datapoint offers its own test class), the prefix class renamed in 17 old
@@ -426,6 +438,32 @@ method alone with its name is taken whatever its signature; of several, the one 
 split class writes it (a parameter of the class itself); none with it is the error; no method of the name. Before the
 change the six end-to-end tests fail (the helper not offered after `assertTrue(`; the second datapoint missing `second`
 and `three`, offered `first`; two datapoints written; the model called).
+
+**Item 2, the stub of an overriding test case recognised by its body** (review I1). Rule (d) recognised the stub
+through the split copies of its test case only. The split keeps the stub in any selection (`TestUtils.splitTest`) and
+makes no copy of a test case without split point (vavr: 13 such stubs, AssertJ chains) or, with a selection, of a test
+case none of whose split points is selected: such a stub whose name has no `test` was listed and described to the
+datapoints of the class, and with a selection only in the selected run (probe B of the review: `shouldSub` described
+to `testMul_split_0` in the selected run, not in the full run). Now the stub is recognised by what it is:
+`TestCaseSplitter.isOverrideStub`, a method annotated with `@Override` whose body is the one statement of the split
+(compared as a node with the statement parsed from the constant `OVERRIDE_STUB_STATEMENT`), which `TestUtils.splitTest`
+writes with `TestCaseSplitter.overrideStubBody` (the printed text of the split classes is the same as before). Rule
+(d) is that predicate or the rule of before. The comparison tool knows it too (see "The comparison tool").
+
+Tests: `ClassCandidatesOrderTokensTest.theTokenStepsOfAnOracleDoNotDependOnTheOtherSplitClassesWithAnOverridingTestCaseNotSelected`
+(probe B, the second case of the comparison of a selected run with the full run: the selected prefix class keeps the
+stub without copies, and `testMul_split_0` is the datapoint of the full run); `OwnTestClassTokensTest.theStubOfAnOverridingTestCaseWithoutSplitPointIsNeverOfferedNorDescribed`
+(full run, an `@Override` test case `shouldTwo` with an AssertJ chain: its stub, without copies, is neither offered nor
+described to `testThree_split_0`, and the helper of the class is described); `TestClassScopeTest.theStubOfAnOverridingTestCaseIsLeftOutWithoutCopies`
+(`methodsOneByOne` on a prefix class: the stub without copies is left out, an `@Override` method with another body and
+a method with the statement but without `@Override` are not; the stub in the original class is no test method);
+`TestUtilsSplitTest.theStubTheSplitWritesIsTheStubTheTokensStageRecognises` (the stub of both split classes is
+recognised and has the text of before, the copy is not a stub); in `test_candidates_check.py`, such a stub of
+`auxiliaryMethods` removed from the context and the candidates (changed as allowed), still described in the new folder
+(another difference, `ownTestMethodRecords`), and an `@Override` `void` helper with another body removed (another
+difference). Before the change the four Java tests fail (the stub in the record list of `testMul_split_0` in the
+selected run only; the stub described after `assertEquals(`; `shouldSub` among the methods collected one by one; the
+predicate does not exist) and so do the first two Python tests.
 
 ## Verification
 

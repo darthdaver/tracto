@@ -63,7 +63,11 @@ import java.util.stream.Collectors;
  *   <li>{@code ownTestMethods}: the names of the test methods of the own class of the datapoint (Step 56, rule 2): the
  *       records of {@code testClass.testCases} with an annotation named {@code Override}, {@code returnType.isVoid}
  *       true and no parameter (the stub and the copies of a test case that overrides one of the superclass), and those
- *       with the {@code signature} of the test prefix of the datapoint;</li>
+ *       with the {@code signature} of the test prefix of the datapoint; and the records of
+ *       {@code testClass.auxiliaryMethods} with an annotation named {@code Override}, {@code returnType.isVoid} true, no
+ *       parameter and the {@code body} of the stub: their {@code signature} followed by the block the split writes
+ *       ({@code {\n    System.out.println("Method Overriding!");\n}}; fix wave 2: the stub of an overriding test case
+ *       without copies, whose name has no {@code test}, is not a test case for the oracles stage);</li>
  *   <li>{@code ownTestMethodRecords}: the number of method records of the contextual information that are one of these
  *       test methods (the same {@code identifier} and {@code signature}): in {@code invokedMethods} of every object of
  *       the contextual information of every step, and in {@code methods} of a class record of {@code currentClasses}
@@ -145,21 +149,32 @@ public class CandidateLists {
     }
 
     /**
-     * A record of {@code testClass.testCases}: its identifier, its signature, and whether it is a method with an
-     * annotation named {@code Override}, {@code void} and without parameters (the stub or a copy of an overriding test
-     * case).
+     * The block the split writes as the body of the stub of an overriding test case ({@code TestCaseSplitter} of the
+     * module), as a record writes a body: its signature followed by this block.
      */
-    private record TestCase(String identifier, String signature, boolean overridingVoidWithoutParameters) {
+    private static final String STUB_BLOCK = "{\n    System.out.println(\"Method Overriding!\");\n}";
+
+    /**
+     * A record of {@code testClass.testCases} or {@code testClass.auxiliaryMethods}: its identifier, its signature,
+     * whether it is a method with an annotation named {@code Override}, {@code void} and without parameters (the stub or
+     * a copy of an overriding test case), and whether it is also the stub (its {@code body} is its signature followed by
+     * {@link #STUB_BLOCK}).
+     */
+    private record TestCase(String identifier, String signature, boolean overridingVoidWithoutParameters, boolean stub) {
 
         static TestCase of(Object tree) {
             if (!(tree instanceof Map<?, ?> testCase)) {
-                return new TestCase(null, null, false);
+                return new TestCase(null, null, false, false);
             }
             boolean override = testCase.get("annotations") instanceof List<?> annotations
                     && annotations.stream().anyMatch(a -> a instanceof String name && annotationName(name).equals("Override"));
             boolean isVoid = testCase.get("returnType") instanceof Map<?, ?> type && Boolean.TRUE.equals(type.get("isVoid"));
             boolean noParameter = testCase.get("parameters") instanceof List<?> parameters && parameters.isEmpty();
-            return new TestCase(text(testCase.get("identifier")), text(testCase.get("signature")), override && isVoid && noParameter);
+            String signature = text(testCase.get("signature"));
+            boolean overridingVoidWithoutParameters = override && isVoid && noParameter;
+            boolean stub = overridingVoidWithoutParameters && signature != null
+                    && (signature + STUB_BLOCK).equals(text(testCase.get("body")));
+            return new TestCase(text(testCase.get("identifier")), signature, overridingVoidWithoutParameters, stub);
         }
 
         /** The simple name of an annotation written as in the source ({@code @Override}, {@code @java.lang.Override}). */
@@ -180,7 +195,9 @@ public class CandidateLists {
 
         /**
          * The testClass whose START_OBJECT is the current token of the parser (read up to its END_OBJECT); its md5s are
-         * those of the record without its {@code testCases}.
+         * those of the record without its {@code testCases}. Its test cases are the records of {@code testCases} and
+         * the stubs of {@code auxiliaryMethods} (a stub whose name has no {@code test} and that has no copy is not a test
+         * case for the oracles stage).
          */
         static TestClass read(JsonParser p) throws IOException {
             String file = "?";
@@ -203,6 +220,24 @@ public class CandidateLists {
                         continue;
                     }
                     g.writeFieldName(field);
+                    if (field.equals("auxiliaryMethods") && value == JsonToken.START_ARRAY) {
+                        // Hashed as it is, and read for its stubs
+                        byte[] auxiliaryMethods = buffer(p);
+                        try (JsonParser r = FACTORY.createParser(auxiliaryMethods)) {
+                            r.nextToken();
+                            g.copyCurrentStructure(r);
+                        }
+                        try (JsonParser r = FACTORY.createParser(auxiliaryMethods)) {
+                            r.nextToken();
+                            while (r.nextToken() != JsonToken.END_ARRAY) {
+                                TestCase method = TestCase.of(tree(r));
+                                if (method.stub()) {
+                                    testCases.add(method);
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     g.copyCurrentStructure(p);
                     if (value == JsonToken.VALUE_STRING && field.equals("filePath")) {
                         file = p.getText();

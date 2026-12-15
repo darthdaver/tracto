@@ -175,11 +175,43 @@ class ClassCandidatesOrderTokensTest {
 
         assertTrue(Files.exists(full.repoRoot().resolve("src/test/java/com/acme/BTestSTARSplitTest.java")), "the full run splits BTest");
         assertFalse(Files.exists(selected.repoRoot().resolve("src/test/java/com/acme/BTestSTARSplitTest.java")), "the selection does not split BTest");
+        assertSelectedDatapointsAsInTheFullRun(full, selected, Set.of("testQualified_split_0", "testThrows_split_0"),
+                Set.of("testOther_split_0", "testQualified_split_0", "testThrows_split_0"));
+    }
+
+    /**
+     * The same with a test case that overrides one of the superclass with {@code @Override} only and is not selected
+     * (probe B of the final review 2): the split keeps its stub ({@code shouldSub}, body
+     * {@code System.out.println("Method Overriding!")}) in any selection, and makes no copy of it. The stub is a test
+     * method of the class (Step 56, rule (d)), recognised by its body: it is described to the selected datapoint in
+     * neither run. Before, rule (d) recognised it through its copies only: hidden in the full run, described in the
+     * selected run (its name has no {@code test}).
+     */
+    @Test
+    void theTokenStepsOfAnOracleDoNotDependOnTheOtherSplitClassesWithAnOverridingTestCaseNotSelected() throws IOException {
+        TokensFixture full = overridingTestCase(tempDir.resolve("full"));
+        full.generate();
+        TokensFixture selected = overridingTestCase(tempDir.resolve("selected"));
+        Path newTests = Files.writeString(tempDir.resolve("new-tests.txt"), "com.acme.CalcTest#testMul\n");
+        selected.generateSelectedOracles(newTests);
+        selected.generateTokens();
+
+        String prefixClass = Files.readString(selected.repoRoot().resolve("src/test/java/com/acme/CalcTestSTARSplitTestPrefix.java"));
+        assertTrue(prefixClass.contains("public void shouldSub()") && !prefixClass.contains("shouldSub_split_"),
+                "the selected run keeps the stub without copies: " + prefixClass);
+        assertSelectedDatapointsAsInTheFullRun(full, selected, Set.of("testMul_split_0"), Set.of("shouldSub_split_0", "testMul_split_0"));
+    }
+
+    /**
+     * The datapoints of a selected run are the given ones, the datapoints of the full run hold the given ones, and each
+     * selected datapoint is equal to the datapoint of the full run with its name.
+     */
+    private static void assertSelectedDatapointsAsInTheFullRun(TokensFixture full, TokensFixture selected, Set<String> selectedNames,
+                                                               Set<String> fullNames) throws IOException {
         Map<String, JsonNode> fullDatapoints = full.tokensDatapoints();
         Map<String, JsonNode> selectedDatapoints = selected.tokensDatapoints();
-        assertEquals(Set.of("testQualified_split_0", "testThrows_split_0"), selectedDatapoints.keySet());
-        assertTrue(fullDatapoints.keySet().containsAll(Set.of("testOther_split_0", "testQualified_split_0", "testThrows_split_0")),
-                fullDatapoints.keySet().toString());
+        assertEquals(selectedNames, selectedDatapoints.keySet());
+        assertTrue(fullDatapoints.keySet().containsAll(fullNames), fullDatapoints.keySet().toString());
         for (Map.Entry<String, JsonNode> datapoint : selectedDatapoints.entrySet()) {
             JsonNode expected = fullDatapoints.get(datapoint.getKey());
             assertTrue(datapoint.getValue().equals(expected),
@@ -323,6 +355,66 @@ class ClassCandidatesOrderTokensTest {
                     public void testOther() {
                         B b = new B();
                         assertThrows(IllegalStateException.class, () -> b.explode());
+                    }
+                }
+                """);
+        return repository;
+    }
+
+    /**
+     * The fixture of probe B of the final review 2: {@code CalcTest} overrides the test case {@code shouldSub} of its base
+     * test class with {@code @Override} only (its name has no {@code test}), and has a test {@code testMul} that calls a
+     * helper of the class.
+     */
+    private static TokensFixture overridingTestCase(Path folder) throws IOException {
+        TokensFixture repository = new TokensFixture(folder);
+        repository.write("src/main/java/com/acme/Calc.java", """
+                package com.acme;
+
+                public class Calc {
+                    public int mul(int a, int b) {
+                        return a * b;
+                    }
+
+                    public int sub(int a, int b) {
+                        return a - b;
+                    }
+                }
+                """);
+        repository.write("src/test/java/com/acme/BaseTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public abstract class BaseTest {
+                    @Test
+                    public void shouldSub() {
+                        assertEquals(0, new Calc().sub(1, 1));
+                    }
+                }
+                """);
+        repository.write("src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest extends BaseTest {
+                    int helper() {
+                        return 1;
+                    }
+
+                    @Override
+                    public void shouldSub() {
+                        Calc calc = new Calc();
+                        assertEquals(0, calc.sub(1, 1));
+                    }
+
+                    @Test
+                    public void testMul() {
+                        Calc calc = new Calc();
+                        assertEquals(1, calc.mul(1, helper()));
                     }
                 }
                 """);

@@ -1,6 +1,7 @@
 package star.tracto.preprocessing.utils;
 
 import com.github.javaparser.Position;
+import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.MethodDeclaration;
@@ -112,6 +113,34 @@ final class TestCaseSplitter {
     static boolean isOverride(MethodDeclaration testCase) {
         return testCase.getAnnotations().stream()
                 .anyMatch(annotation -> annotation.getName().getIdentifier().equals("Override"));
+    }
+
+    /**
+     * The one statement of the body of the stub that the split leaves with the name of a test case overriding one of the
+     * superclass ({@code TestUtils.splitTest}, which writes it with {@link #overrideStubBody}): the stub overrides the
+     * test case of the superclass in the split classes (so that it is not run, and an abstract one is implemented). The
+     * tokens stage recognises the stub by it ({@link #isOverrideStub}): written once, the two cannot drift.
+     */
+    private static final String OVERRIDE_STUB_STATEMENT = "System.out.println(\"Method Overriding!\");";
+    /* The statement of the stub, parsed once to compare the bodies with it; never put in a tree (a stub gets a copy). */
+    private static final Statement OVERRIDE_STUB = StaticJavaParser.parseStatement(OVERRIDE_STUB_STATEMENT);
+
+    /** The body of a new stub of an overriding test case: a block with the one statement of the stub. */
+    static BlockStmt overrideStubBody() {
+        return new BlockStmt(new NodeList<>(OVERRIDE_STUB.clone()));
+    }
+
+    /**
+     * Whether a method is the stub that the split leaves with the name of a test case overriding one of the superclass:
+     * annotated with {@code @Override}, its body the one statement of the stub ({@link #overrideStubBody}). The split
+     * keeps the stub in any selection, also when the test case has no split point or none of its split points is
+     * selected: then the class has no copy of the test case.
+     */
+    static boolean isOverrideStub(MethodDeclaration method) {
+        return isOverride(method) && method.getBody()
+                .filter(body -> body.getStatements().size() == 1)
+                .map(body -> body.getStatement(0).equals(OVERRIDE_STUB))
+                .orElse(false);
     }
 
     /**
