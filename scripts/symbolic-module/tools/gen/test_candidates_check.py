@@ -369,9 +369,9 @@ class CompareClassTest(unittest.TestCase):
         new = dict(datapoint([['A']]), ownHiddenBodyShown=2, ownHiddenBodyShownOverride=1, fieldDeclaratorWithAssertion=3)
         counts = cc.Counts()
         cc.compare_class(FILE, [('t_split_0', line(old))], [('t_split_0', line(new))], counts)
-        self.assertEqual([FILE + '#t_split_0: shows 2 bodies of methods of its own test class that its class record has '
-                                 'without body, in the new folder (1 of them in a list without class, of a method annotated '
-                                 'with Override)'], counts.problems)
+        self.assertEqual([FILE + '#t_split_0: shows 2 bodies with an assertion of methods of its own test class that its '
+                                 'class record has without body, in the new folder (1 of them in a list without class, of a '
+                                 'method annotated with Override)'], counts.problems)
         self.assertEqual((1, 1, 1), (counts.identical, counts.exit_status(), counts.own_hidden_body_datapoints))
         self.assertIn('bodies of the own test class shown: 2 in 1 datapoints of the new folder', counts.report())
         self.assertIn('note: field declarators with an assertion (counted, not judged), in the new folder: 0 in the class '
@@ -1554,7 +1554,14 @@ class WholeToolTest(unittest.TestCase):
     CHECK_SHOWN = dict(HIDDEN_CHECK, body='public void check(int index){\n    assertTrue(index > 0);\n}')
     CHECK_OTHER = dict(case_record('check', [], [('long', 'index')]), body='public void check(long index){\n    x = index;\n}')
     HIDDEN_TO_STRING = case_record('toString', ['@Override'], returns='String')
-    TO_STRING_SHOWN = dict(HIDDEN_TO_STRING, body='public String toString(){\n    return "x";\n}')
+    TO_STRING_SHOWN = dict(HIDDEN_TO_STRING, body='public String toString(){\n    assertNotNull(name);\n    return name;\n}')
+    # A method the split leaves whole whose name holds `test` (a test class that implements Predicate<String>): a record
+    # of testCases, so without body in the class record; a helper for the token steps, described with its body when it
+    # holds no assertion (the coordinator's ruling on the "declined 6" case)
+    HIDDEN_PREDICATE = case_record('test', ['@Override'], [('String', 's')], 'boolean')
+    PREDICATE_SHOWN = dict(HIDDEN_PREDICATE, body='public boolean test(String s){\n    return s.isEmpty();\n}')
+    PREDICATE_SHOWN_ASSERTING = dict(HIDDEN_PREDICATE, body='public boolean test(String s){\n    assertNotNull(s);\n    '
+                                                            'return s.isEmpty();\n}')
 
     @staticmethod
     def context_class(identifier, methods=(), fields=()):
@@ -1569,7 +1576,7 @@ class WholeToolTest(unittest.TestCase):
             record['clazz'] = clazz
         return record
 
-    def marked_datapoints(self, places, prefix_records=None):
+    def marked_datapoints(self, places, prefix_records=None, test_cases=(T_SPLIT,)):
         """The datapoint lines of CandidateLists.java, by identifier, for ATest (the class record with HIDDEN_CHECK and
         HIDDEN_TO_STRING in `auxiliaryMethods`) with one datapoint per entry of `places` (identifier -> the changes of
         the context object of its second step) and, with `prefix_records`, one datapoint `prefix_split_0` whose test
@@ -1584,7 +1591,7 @@ class WholeToolTest(unittest.TestCase):
                                   signature='public void prefix_split_0()')
             dp['testPrefix']['invokedMethods'] = prefix_records
             datapoints.append(dp)
-        record = class_record('ATest', datapoints, [T_SPLIT])
+        record = class_record('ATest', datapoints, list(test_cases))
         record['testClass']['auxiliaryMethods'] = [self.HIDDEN_CHECK, self.HIDDEN_TO_STRING,
                                                    self.method('limit', '{\n    return 3;\n}')]
         folder = self.dataset('marks', [record])
@@ -1634,11 +1641,34 @@ class WholeToolTest(unittest.TestCase):
         status, out = self.run_tool(folder, folder)
         self.assertEqual(1, status, out)
         self.assertIn('compared 1, identical 1', out)
-        self.assertEqual(['problem: /src/test/java/p/ATest_SplitTest.java#t_split_0: shows 1 bodies of methods of its own '
-                          'test class that its class record has without body, in the new folder (0 of them in a list '
-                          'without class, of a method annotated with Override)'],
+        self.assertEqual(['problem: /src/test/java/p/ATest_SplitTest.java#t_split_0: shows 1 bodies with an assertion of '
+                          'methods of its own test class that its class record has without body, in the new folder (0 of '
+                          'them in a list without class, of a method annotated with Override)'],
                          [text for text in out.splitlines() if text.startswith('problem: ')])
         self.assertIn('bodies of the own test class shown: 1 in 1 datapoints of the new folder', out)
+
+    def test_a_method_left_whole_without_assertion_is_described_with_its_body(self):
+        marks = self.marked_datapoints(
+            {'plain_split_0': {'invokedMethods': [self.PREDICATE_SHOWN]},
+             'plain_in_form_split_0': {'currentClasses': [self.context_class('ATest', [self.PREDICATE_SHOWN])]},
+             'asserting_split_0': {'invokedMethods': [self.PREDICATE_SHOWN_ASSERTING]},
+             'asserting_in_form_split_0': {'currentClasses': [self.context_class('ATest', [self.PREDICATE_SHOWN_ASSERTING])]}},
+            prefix_records=[self.PREDICATE_SHOWN], test_cases=(T_SPLIT, self.HIDDEN_PREDICATE))
+        self.assertEqual({'plain_split_0': (0, 0, 0), 'plain_in_form_split_0': (0, 0, 0), 'prefix_split_0': (0, 0, 0),
+                          'asserting_split_0': (1, 1, 0), 'asserting_in_form_split_0': (1, 0, 0)},
+                         {identifier: (r['ownHiddenBodyShown'], r['ownHiddenBodyShownOverride'], r['ownTestMethodRecords'])
+                          for identifier, r in marks.items()})
+
+    def test_a_folder_with_a_method_left_whole_described_with_its_body_passes(self):
+        steps = [step('', []), step('assertTrue(', ['Apple'])]
+        steps[1]['contextualInfos'][0]['invokedMethods'] = [self.PREDICATE_SHOWN]
+        record = class_record('ATest', [tokens_datapoint('t_split_0', steps, signature=T_SPLIT['signature'])],
+                              [T_SPLIT, self.HIDDEN_PREDICATE])
+        folder = self.dataset('one', [record])
+        status, out = self.run_tool(folder, folder)
+        self.assertEqual(0, status, out)
+        self.assertIn('bodies of the own test class shown: 0 in 0 datapoints of the new folder', out)
+        self.assertNotIn('problem: ', out)
 
     def test_a_datapoint_without_such_a_body_against_itself(self):
         folder = self.leak_dataset('one', [self.HIDDEN_CHECK, self.CHECK_OTHER])

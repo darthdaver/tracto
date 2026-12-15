@@ -59,8 +59,12 @@ in every test class whose record shows the body of a stub or of a method with an
 record, `auxiliaryMethods` and `setupTearDownMethods` included) and in every datapoint whose context describes such a
 method of its own test class. The comparison across that change is made by another, rule-based tool of the controller,
 not by this one.
-A datapoint of the new folder that shows the body of a method of its own test class that its class record has without
-body is a problem of structure (design item 25; `CandidateLists.java` counts these records, `ownHiddenBodyShown`: in
+A datapoint of the new folder that shows a body holding an assertion of a method of its own test class that its class
+record has without body is a problem of structure (design item 25). A shown body without assertion is not counted by
+this mark: if it is a test method, `ownTestMethodRecords` judges it (unchanged); if it is a method the split leaves whole
+whose name holds `test` and that holds no assertion (`@Override boolean test(String s)` of a test class that implements
+`Predicate<String>`), it is listed in `testCases`, so without body in the class record, and is rightly described with
+its body by the token steps, where it is a helper. `CandidateLists.java` counts these records, `ownHiddenBodyShown`: in
 `testPrefix.invokedMethods`, and in the contextual information of its steps in `invokedMethods`, `invokedConstructors`
 and the `methods` and `constructors` of every class record of a form of the own test class, at any depth; a record of a
 list without class, `testPrefix.invokedMethods`, `invokedMethods` or `invokedConstructors`, may be of another class with
@@ -358,17 +362,17 @@ class Counts:
                     self.differences.append((name, step, field))
 
     def judge_new_datapoint(self, name, new):
-        """Judges the line of a datapoint of the new folder that is compared: one that shows a body of a method of its
-        own test class that its class record has without body (`ownHiddenBodyShown`) is a problem; its field declarators
-        with an assertion are counted."""
+        """Judges the line of a datapoint of the new folder that is compared: one that shows a body holding an assertion
+        of a method of its own test class that its class record has without body (`ownHiddenBodyShown`) is a problem; its
+        field declarators with an assertion are counted."""
         shown = new.get('ownHiddenBodyShown', 0)
         self.field_declarators_datapoints += new.get('fieldDeclaratorWithAssertion', 0)
         if shown > 0:
             self.own_hidden_body += shown
             self.own_hidden_body_datapoints += 1
-            self.problem(f"{name}: shows {shown} bodies of methods of its own test class that its class record has without "
-                         f"body, in the new folder ({new.get('ownHiddenBodyShownOverride', 0)} of them in a list without "
-                         f"class, of a method annotated with Override)")
+            self.problem(f"{name}: shows {shown} bodies with an assertion of methods of its own test class that its class "
+                         f"record has without body, in the new folder ({new.get('ownHiddenBodyShownOverride', 0)} of them "
+                         f"in a list without class, of a method annotated with Override)")
 
     def class_difference(self, file, field):
         """Counts a test class whose datapoints come in another order (a difference of the class, not of one of its

@@ -85,9 +85,15 @@ import java.util.stream.Collectors;
  *       are computed. The signatures are matched after the renaming of the prefix class, when it is asked; a method of
  *       another class with the signature of a test method of the own class is taken for it.</li>
  *   <li>{@code ownHiddenBodyShown} (design item 25): the number of method and constructor records of the datapoint with
- *       a body (a string that is not empty) whose {@code identifier} and {@code signature} (renamed as above, when it is
- *       asked) are those of a record of {@code testCases}, {@code auxiliaryMethods} or {@code setupTearDownMethods} of
- *       its testClass that has none: in {@code testPrefix.invokedMethods}, and in the contextual information of every
+ *       a body (a string that is not empty) that holds an assertion (the code-only search of
+ *       {@code classRecordBodyWithAssertion} below, on that body) and whose {@code identifier} and {@code signature}
+ *       (renamed as above, when it is asked) are those of a record of {@code testCases}, {@code auxiliaryMethods} or
+ *       {@code setupTearDownMethods} of its testClass that has none. A shown body without assertion is not counted: a
+ *       test method shown is counted by {@code ownTestMethodRecords}; a method the split leaves whole whose name holds
+ *       {@code test} and that holds no assertion (an {@code @Override boolean test(String s)} of a test class that
+ *       implements {@code Predicate<String>}) is listed in {@code testCases}, so without body in the class record, and
+ *       is rightly described with its body by the token steps (it is a helper for them, design item 15). The places:
+ *       in {@code testPrefix.invokedMethods}, and in the contextual information of every
  *       step, in {@code invokedMethods}, in {@code invokedConstructors} and in the {@code methods} and
  *       {@code constructors} of every class record inside ({@code currentClasses}, {@code returnClasses},
  *       {@code fields[].clazz}, at any depth) whose {@code identifier} is a form of the own test class (the records of
@@ -271,7 +277,15 @@ public class CandidateLists {
             if (testCase) {
                 return true;
             }
-            String signature = text(record.get("signature"));
+            return bodyHoldsAssertion(body, text(record.get("signature")));
+        }
+
+        /**
+         * Whether the code of a body holds an assertion ({@link #ASSERTION}): the text from its first {@code {}, after
+         * the signature the body starts with, without its comments and literals ({@link #codeOnly}); a body without
+         * {@code {} has no code.
+         */
+        static boolean bodyHoldsAssertion(String body, String signature) {
             int start = signature != null && body.startsWith(signature) ? signature.length() : 0;
             int block = body.indexOf('{', start);
             return block >= 0 && ASSERTION.matcher(codeOnly(body.substring(block))).find();
@@ -686,9 +700,9 @@ public class CandidateLists {
 
         /**
          * Copies an array of method or constructor records (its START_ARRAY is the current token): with
-         * {@code testMethods}, without the test methods if asked (and they are counted); a record with a body whose
-         * identifier and signature are those of a record of the class record without body is counted, but in the class
-         * record of another class ({@link Place#OTHER_CLASS}).
+         * {@code testMethods}, without the test methods if asked (and they are counted); a record whose body holds an
+         * assertion and whose identifier and signature are those of a record of the class record without body is
+         * counted, but in the class record of another class ({@link Place#OTHER_CLASS}).
          */
         private void copyMethods(JsonParser p, Md5s[] targets, boolean testMethods, Place place) throws IOException {
             event(p, targets);
@@ -700,7 +714,7 @@ public class CandidateLists {
                 if (place != Place.OTHER_CLASS && identifier != null && signature != null && strings.get("body") != null
                         && !strings.get("body").isEmpty()) {
                     Boolean override = hidden.get(List.of(identifier, renamedSignature(signature)));
-                    if (override != null) {
+                    if (override != null && TestCase.bodyHoldsAssertion(strings.get("body"), signature)) {
                         hiddenBodyShown++;
                         hiddenBodyShownOverride += place == Place.NO_CLASS && override ? 1 : 0;
                     }
