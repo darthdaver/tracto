@@ -1409,6 +1409,68 @@ class WholeToolTest(unittest.TestCase):
                                                   method('init', None, ['@BeforeEach'])]
         self.assertEqual(5, self.class_line(change)['classRecordBodyWithAssertion'])
 
+    # The coordinator's ruling on Task 23: the search reads the code of the body only, after the signature (from the
+    # first `{`), without comments, string literals, text blocks and character literals, as the module decides that a
+    # method holds an assertion (TestClassScope.holdsAssertion)
+    CODE_ONLY = {  # case -> (kind, record, counted)
+        'an assertion in a line comment only': ('auxiliaryMethods', '{\n    // assertEquals(1, x);\n    x = 1;\n}', 0),
+        'an assertion in a block comment only': ('auxiliaryMethods', '{\n    /* assertTrue(x);\n       assert x > 0; */\n    x = 1;\n}', 0),
+        'an assertion in a string literal only': ('auxiliaryMethods', '{\n    log("assertEquals(1, x); assert x > 0;");\n}', 0),
+        'an assertion in a text block only': ('auxiliaryMethods', '{\n    log("""\n        assertTrue(x);\n        """);\n}', 0),
+        'the word assert in a comment': ('auxiliaryMethods', '{\n    // Most of these tests assert on the request\n    x = 1;\n}', 0),
+        'a call after a line comment': ('auxiliaryMethods', '{\n    // assertEquals(1, x);\n    assertEquals(2, x);\n}', 1),
+        'a call after a block comment': ('auxiliaryMethods', '{\n    /* fail( */ fail("x");\n}', 1),
+        'a call after a string that holds //': ('auxiliaryMethods', '{\n    log("// x"); assertTrue(x);\n}', 1),
+        'a call after a string that holds an escaped quote': ('auxiliaryMethods', '{\n    log("\\" //"); assertTrue(x);\n}', 1),
+        'a call after a character literal of a quote': ('auxiliaryMethods', "{\n    char c = '\"'; assertTrue(c == x);\n}", 1),
+        'an assert statement': ('auxiliaryMethods', '{\n    assert x > 0;\n}', 1),
+        'a qualified call': ('auxiliaryMethods', '{\n    Assert.assertEquals(1, x);\n}', 1),
+        'a longer name': ('auxiliaryMethods', '{\n    xassertEquals(1, x);\n}', 0),
+        'assert after a dot': ('auxiliaryMethods', '{\n    x.assert y;\n}', 0),
+        'a set-up method with a call': ('setupTearDownMethods', '{\n    /* setUp */ fail("no set-up");\n}', 1),
+        'a test case whose body holds only a comment': ('testCases', '{\n    // assertTrue(x);\n}', 1),
+    }
+
+    def class_lines(self, records):
+        """The class lines of CandidateLists.java, by case, for one ATest-like class record per case of `records` (case
+        -> (kind, record)), the record its only method record."""
+        classes, files = [], {}
+        for n, (case, (kind, record)) in enumerate(records.items()):
+            entry = class_record(f'C{n}Test', [tokens_datapoint('t_split_0', copy.deepcopy(self.NEW_STEPS))], [])
+            entry['testClass'][kind] = [record]
+            classes.append(entry)
+            files[entry['testClass']['filePath']] = case
+        folder = self.dataset('cases', classes)
+        with cc.candidate_lines(os.path.join(folder, 'oracles-datapoints-1-0.json'), self.jar) as lines:
+            parsed = [json.loads(text) for text in lines if text.strip()]
+        return {files[r['class']]: r['classRecordBodyWithAssertion'] for r in parsed if 'class' in r}
+
+    def test_the_search_reads_the_code_of_the_body_only(self):
+        self.maxDiff = None
+        records = {case: (kind, self.method('check', block)) for case, (kind, block, _) in self.CODE_ONLY.items()}
+        self.assertEqual({case: counted for case, (_, _, counted) in self.CODE_ONLY.items()}, self.class_lines(records))
+
+    def test_the_search_starts_after_the_signature(self):
+        self.maxDiff = None
+        records = {
+            # a helper named like an assertion (vavr): its own signature does not count
+            'its own name in the signature only': ('auxiliaryMethods', self.method(
+                'assertThat', '{\n    return new BooleanAssert(actual) {\n    };\n}',
+                signature='protected BooleanAssert assertThat(Boolean actual)')),
+            # a body that does not start with its signature (`Assert.` removed from the body): from its first `{`
+            'a body that does not start with its signature': ('auxiliaryMethods', dict(
+                self.method('assertTrue', None, signature='public void assertTrue(Assert.Kind k)'),
+                body='public void assertTrue(Kind k){\n    k = null;\n}')),
+            'a call in such a body': ('auxiliaryMethods', dict(
+                self.method('assertTrue', None, signature='public void assertTrue(Assert.Kind k)'),
+                body='public void assertTrue(Kind k){\n    fail("k");\n}')),
+            'an abstract method named like an assertion': ('auxiliaryMethods', dict(
+                self.method('fail', None, signature='public abstract void fail(String message)'),
+                body='public abstract void fail(String message);'))}
+        self.assertEqual({'its own name in the signature only': 0, 'a body that does not start with its signature': 0,
+                          'a call in such a body': 1, 'an abstract method named like an assertion': 0},
+                         self.class_lines(records))
+
     def test_every_name_of_a_junit_assertion_is_found(self):
         # the names of the module (JUnitAssertionType): CandidateLists.java keeps a copy of them
         with open(os.path.join(MODULE, 'src', 'main', 'java', 'star', 'tracto', 'data', 'enums', 'JUnitAssertionType.java'),

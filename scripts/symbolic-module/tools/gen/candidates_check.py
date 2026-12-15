@@ -46,10 +46,12 @@ block the split writes; none of these rules reads the body of a record of `testC
 writes. A method record of the contextual information is one of them when it has the `identifier` and the `signature`
 of one of them (`CandidateLists.java` prints their names, `ownTestMethods`, and counts these records,
 `ownTestMethodRecords`). A new testClass record must show no body of a record of `testCases` and no body of a record
-of `auxiliaryMethods` or `setupTearDownMethods` that holds an assertion (design item 25; `CandidateLists.java` counts
-them, `classRecordBodyWithAssertion`, by a text search: the name of a JUnit assertion followed by `(`, or `assert`
-followed by a space, after the signature the body starts with): one that does is a problem of structure, whatever the
-old record (the old folder may be of the code before item 25, which wrote these bodies).
+of `auxiliaryMethods` or `setupTearDownMethods` whose code holds an assertion (design item 25; `CandidateLists.java`
+counts them, `classRecordBodyWithAssertion`, in the code of the body as the module decides it: from its first `{`,
+after the signature the body starts with, without comments, string literals, text blocks and character literals, a
+name of a JUnit assertion not preceded by an identifier character and followed by `(`, or the word `assert` not
+preceded by an identifier character or a dot and followed by white space): one that does is a problem of structure,
+whatever the old record (the old folder may be of the code before item 25, which wrote these bodies).
 Every field of the datapoint and of each token step must be equal, except:
 
 - `nextPossibleProjectTokens`, which may differ as Steps 55 and 56 allow: with `old'` the old list without the

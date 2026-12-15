@@ -94,11 +94,13 @@ import java.util.stream.Collectors;
  * {@code prefixFilePath}, that hold the name of the prefix class as a whole identifier, and the next two those, outside
  * the fields {@code filePath} and {@code prefixFilePath}, that hold the name of the normalized class. The last counts
  * the method records of {@code testCases}, {@code auxiliaryMethods} and {@code setupTearDownMethods} of the testClass
- * that have a body (a string that is not empty) and either are in {@code testCases} or have a body that holds an
- * assertion, found as text after the signature the body starts with: the name of a JUnit assertion of the module
- * ({@code JUnitAssertionType}) as a whole identifier followed by {@code (}, or the word {@code assert} followed by a
- * white space (design item 25: the module writes none of these bodies; a comment or a string literal of a body is
- * searched too, so the count can only be too high). The test methods of a class
+ * that have a body (a string that is not empty) and either are in {@code testCases} or have a body whose code holds an
+ * assertion, as the module decides it (design item 25: the module writes none of these bodies). The code is the text
+ * of the body from its first <code>{</code>, after the signature the body starts with, without its comments, string
+ * literals, text blocks and character literals; an assertion in it is the name of a JUnit assertion of the module
+ * ({@code JUnitAssertionType}) not preceded by an identifier character and followed by optional white space and
+ * {@code (}, or the word {@code assert} not preceded by an identifier character or a dot and followed by white space.
+ * The test methods of a class
  * are read from its {@code testClass}, which must come before its {@code datapoints} in the record, and the signature
  * of the test prefix of a datapoint from its {@code testPrefix}, which must come before its {@code tokenSteps}:
  * otherwise the program exits with a message.
@@ -190,9 +192,15 @@ public class CandidateLists {
             "assertEquals", "assertFalse", "assertInstanceOf", "assertIterableEquals", "assertLinesMatch", "assertNotEquals",
             "assertNotNull", "assertNotSame", "assertNull", "assertSame", "assertThat", "assertThrows", "assertThrowsExactly",
             "assertTimeout", "assertTimeoutPreemptively", "assertTrue", "fail");
-    /** A call named like a JUnit assertion (a whole identifier followed by {@code (}), or an {@code assert} statement. */
-    private static final Pattern ASSERTION = Pattern.compile("(?<!\\p{javaJavaIdentifierPart})(?:(?:"
-            + JUNIT_ASSERTIONS.stream().map(Pattern::quote).collect(Collectors.joining("|")) + ")\\s*\\(|assert\\s)");
+    /**
+     * In code (see {@link #codeOnly}): a call named like a JUnit assertion (the name not preceded by an identifier
+     * character, so {@code Assert.assertEquals(} is one and {@code myassertEquals(} is not, followed by optional white
+     * space and {@code (}), or an {@code assert} statement (the word not preceded by an identifier character or a dot,
+     * followed by white space).
+     */
+    private static final Pattern ASSERTION = Pattern.compile("(?<!\\p{javaJavaIdentifierPart})(?:"
+            + JUNIT_ASSERTIONS.stream().map(Pattern::quote).collect(Collectors.joining("|"))
+            + ")\\s*\\(|(?<![\\p{javaJavaIdentifierPart}.])assert\\s");
 
     /**
      * A record of {@code testClass.testCases} or {@code testClass.auxiliaryMethods}: its identifier, its signature,
@@ -227,8 +235,11 @@ public class CandidateLists {
 
         /**
          * Whether a method record of the testClass shows a body that design item 25 hides: it has a body (a string that
-         * is not empty) and it is a record of {@code testCases}, or its body holds an assertion ({@link #ASSERTION}),
-         * searched after the signature the body starts with (a helper named like an assertion is not one).
+         * is not empty) and it is a record of {@code testCases}, or the code of its body holds an assertion
+         * ({@link #ASSERTION}), as the module decides it ({@code TestClassScope.holdsAssertion}: a call or an
+         * {@code assert} statement, not a text in a comment or a literal). The code is the text of the body from its
+         * first {@code {}, after the signature the body starts with (a helper named like an assertion is not one), with
+         * its comments and literals removed ({@link #codeOnly}).
          */
         static boolean showsHiddenBody(Object tree, boolean testCase) {
             if (!(tree instanceof Map<?, ?> record) || !(record.get("body") instanceof String body) || body.isEmpty()) {
@@ -238,8 +249,54 @@ public class CandidateLists {
                 return true;
             }
             String signature = text(record.get("signature"));
-            String code = signature != null && body.startsWith(signature) ? body.substring(signature.length()) : body;
-            return ASSERTION.matcher(code).find();
+            int start = signature != null && body.startsWith(signature) ? signature.length() : 0;
+            int block = body.indexOf('{', start);
+            return ASSERTION.matcher(codeOnly(body.substring(block < 0 ? start : block))).find();
+        }
+
+        /**
+         * The code of a Java text: every comment ({@code //} to the end of the line, {@code /* ... *\/}), text block,
+         * string literal and character literal replaced by one space, an unfinished one taking the rest of the text (as
+         * {@code selection_check.NON_CODE}). Read once from left to right, so a comment mark inside a literal and a quote
+         * inside a comment are not taken for what they are elsewhere; a backslash in a literal escapes the next
+         * character.
+         */
+        static String codeOnly(String text) {
+            StringBuilder code = new StringBuilder(text.length());
+            int n = text.length();
+            int i = 0;
+            while (i < n) {
+                char c = text.charAt(i);
+                int end;
+                if (text.startsWith("//", i)) {
+                    end = i + 2;
+                    while (end < n && text.charAt(end) != '\n' && text.charAt(end) != '\r') {
+                        end++;
+                    }
+                } else if (text.startsWith("/*", i)) {
+                    int close = text.indexOf("*/", i + 2);
+                    end = close < 0 ? n : close + 2;
+                } else if (text.startsWith("\"\"\"", i)) {
+                    end = i + 3;
+                    while (end < n && !text.startsWith("\"\"\"", end)) {
+                        end += text.charAt(end) == '\\' ? 2 : 1;
+                    }
+                    end = Math.min(n, end + 3);
+                } else if (c == '"' || c == '\'') {
+                    end = i + 1;
+                    while (end < n && text.charAt(end) != c) {
+                        end += text.charAt(end) == '\\' ? 2 : 1;
+                    }
+                    end = Math.min(n, end + 1);
+                } else {
+                    code.append(c);
+                    i++;
+                    continue;
+                }
+                code.append(' ');
+                i = end;
+            }
+            return code.toString();
         }
 
         /** The simple name of an annotation written as in the source ({@code @Override}, {@code @java.lang.Override}). */
