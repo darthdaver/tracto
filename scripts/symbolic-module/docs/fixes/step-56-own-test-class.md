@@ -35,7 +35,10 @@
   body), `TestUtils.java` (`splitTest` writes the stub with `overrideStubBody`), `TestClassScope.java` (rule (d)); the
   comparison tool (`CandidateLists.java`, `candidates_check.py`: the stubs of `auxiliaryMethods`); tests:
   `OwnTestClassTokensTest` (7 tests), `TestPrefixMethodTest` (new, 5 tests), `ClassCandidatesOrderTokensTest`,
-  `TestClassScopeTest`, `TestUtilsSplitTest` (1 test each), `test_candidates_check.py` (3 tests)
+  `TestClassScopeTest`, `TestUtilsSplitTest` (1 test each), `test_candidates_check.py` (3 tests); items 3 and 7:
+  `TokensUtils.java` (the removal of the generated and own class names after the catch, `isDeclaredInOwnTestClass` in
+  the catches of the method collectors, the javadoc of `isTestMethodOfOwnTestClass`), `LeakFiltersFailClosedTest` (new,
+  3 tests)
 
 ## Problem
 
@@ -118,12 +121,17 @@ dataset and at inference (`setOwnTestClass` is called by both entry points of th
    `resetDatapointState`, from the method of the prefix class the stage takes as the test prefix, chosen by name and
    signature since fix wave 2: `TokensUtils.testPrefixMethod`, see "Fix wave 2"), and cleared when a test class starts
    (`setOwnTestClass`). For any other class the test methods stay those of (a), as before.
-   - **Lists of members.** Every list of methods of the stage takes the filter `Test` (`TokensUtils.hasAnnotation`),
-     which for a method declared in a form of the own test class is (a) to (e): the methods callable without a
-     receiver (the root: `updateHashMapOfTestClassMethodIdentifiers`, also through `TestClassScope.methodsOneByOne`
-     when the test class cannot be resolved as a whole), after `this.`, after a class name, after a value
-     (`collectMembersOfTypes`, `processReturnClass`), after `X::`. The method records (`invokedMethods`) are built only
-     from the method references, which are filled only from these lists (at the root and after `(` and `,`, from the
+   - **Lists of members.** Every list of methods of the stage read from the members of a class takes the filter
+     `Test` (`TokensUtils.hasAnnotation`), which for a method declared in a form of the own test class is (a) to (e):
+     the methods callable without a receiver (the root: `updateHashMapOfTestClassMethodIdentifiers`, also through
+     `TestClassScope.methodsOneByOne` when the test class cannot be resolved as a whole), after `this.`, after a class
+     name, after a value (`collectMembersOfTypes`, `processReturnClass`), after `X::`. The methods imported statically
+     by the test class (`updateHashMapsOfStaticImportIdentifiers`, `StaticImports`) are added to the methods callable
+     without a receiver without the filter: only static methods are imported that way, and a test method is not static
+     in valid JUnit code (fix wave 2, item 7: this sentence said every list of methods). When the check of the filter
+     throws for a method, the method is kept, but a method declared in a form of the own test class, by the qualified
+     name of its declaring type (fix wave 2, item 3). The method records (`invokedMethods`) are built only from the
+     method references, which are filled only from the lists of methods (at the root and after `(` and `,`, from the
      root methods), so no test method record of a form reaches the contextual information.
    - **Class records.** Every class record of the contextual information is built at one of three places of
      `generateTokenStepContextualInfo` (the current classes, written only when the contextual information is not light,
@@ -464,6 +472,28 @@ recognised and has the text of before, the copy is not a stub); in `test_candida
 difference). Before the change the four Java tests fail (the stub in the record list of `testMul_split_0` in the
 selected run only; the stub described after `assertEquals(`; `shouldSub` among the methods collected one by one; the
 predicate does not exist) and so do the first two Python tests.
+
+**Item 3, the two filters fail closed** (review M1, M2). The removal of the generated classes and of the forms of the
+own test class from the class names of the root was the last statement of `updateHashMapOfRootClassIdentifiers`, inside
+the `try` of `setUpRootTokenIdentifiers`: a collection that threw before it left them among the candidates. It is now
+done after the `catch`, so it always happens (the same operations on the map in the same order otherwise, so the same
+class names). And a method whose test-method check throws in a method collector (`collectMethodUsages`,
+`collectResolvedMethodDeclaration`) was kept; now it is left out when its declaring type is a form of the own test class
+(`isDeclaredInOwnTestClass`, by qualified name, which needs no declaration node), kept as before for any other class.
+`LeakFiltersFailClosedTest`: an input makes the collection of the class names throw (the test class imports first a
+class of the repository whose file the parser cannot read at all: its parse gives no compilation unit, the
+`orElseThrow` of `JavaParserUtils.getCompilationUnit` throws inside the collection of the imported classes, after the
+type of the prefix class file was put among the class names): no generated name and no form of the own test class is
+offered (before: `CalcTestSTARSplitTestPrefix` offered after `assertEquals(`). No input is known to make the check of a
+method of the own test class throw in practice (its declaration has its node; the one case found is the implicit
+accessor of a component of a record test class, whose node is the record declaration: it is now left out): a static mock of `TestClassScope.isTestMethodOfTestClass`, as `StackOverflowRecoveryTest` makes errors throw,
+makes it throw for the helper of the test class when called from a collector: the helper is not offered (before:
+offered after `assertEquals(`); the same with `TestClassScope.isTestMethod` throwing for a method of the focal class: it
+is still offered after the name of a value of the class (before and after).
+
+**Item 7, a sentence wider than the code** (review M9): the javadoc of `TokensUtils.isTestMethodOfOwnTestClass` and
+"Lists of members" above said that every list of methods takes the filter; the methods imported statically do not, and
+the two texts say so. No code change.
 
 ## Verification
 
