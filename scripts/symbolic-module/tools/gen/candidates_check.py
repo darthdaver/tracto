@@ -37,11 +37,19 @@ generated suffix. The test methods of the own class of a datapoint (Step 56, rul
 `testClass.testCases` with an annotation named `Override`, `returnType.isVoid` true and no parameter (the stub and the
 copies the split leaves of a test case that overrides one of the superclass), the records of `testClass.testCases`
 with the `signature` of the test prefix of the datapoint (its own method: a split test, or a method left whole), and the
-records of `testClass.auxiliaryMethods` with an annotation named `Override`, `returnType.isVoid` true, no parameter and
-the `body` of the stub, their `signature` followed by the block the split writes (the stub of an overriding test case
-without copies, whose name has no `test`, is not a test case for the oracles stage; fix wave 2); a
-method record of the contextual information is one of them when it has the `identifier` and the `signature` of one of
-them (`CandidateLists.java` prints their names, `ownTestMethods`, and counts these records, `ownTestMethodRecords`).
+stubs of `testClass.auxiliaryMethods` (the stub of an overriding test case without copies, whose name has no `test`, is
+not a test case for the oracles stage; fix wave 2): the records with an annotation named `Override`,
+`returnType.isVoid` true, no parameter and no `body` (since design item 25 the module writes the stub, a test method of
+the class, without its body; an overriding method whose body holds an assertion is in `testCases`, and every other
+method of the class keeps its body there) or the body of the stub of before item 25, their `signature` followed by the
+block the split writes; none of these rules reads the body of a record of `testCases`, which the module no longer
+writes. A method record of the contextual information is one of them when it has the `identifier` and the `signature`
+of one of them (`CandidateLists.java` prints their names, `ownTestMethods`, and counts these records,
+`ownTestMethodRecords`). A new testClass record must show no body of a record of `testCases` and no body of a record
+of `auxiliaryMethods` or `setupTearDownMethods` that holds an assertion (design item 25; `CandidateLists.java` counts
+them, `classRecordBodyWithAssertion`, by a text search: the name of a JUnit assertion followed by `(`, or `assert`
+followed by a space, after the signature the body starts with): one that does is a problem of structure, whatever the
+old record (the old folder may be of the code before item 25, which wrote these bodies).
 Every field of the datapoint and of each token step must be equal, except:
 
 - `nextPossibleProjectTokens`, which may differ as Steps 55 and 56 allow: with `old'` the old list without the
@@ -464,11 +472,17 @@ def test_classes(lines):
 def compare_pair(name, old, new, counts):
     """Compares a test class that both folders have, given as (the parsed class line, its datapoints): its records
     (`testClass`, `focalClass`: a new record with a string outside `prefixFilePath` that names the prefix class, or
-    outside `filePath` and `prefixFilePath` that names the normalized class, or a record that differs also by the md5s
-    of the forms, is a problem of structure; one that differs only in the form of the name of its own test class is
-    counted), then its datapoints."""
+    outside `filePath` and `prefixFilePath` that names the normalized class, a new testClass record that shows a body
+    of a test case or a body with an assertion (`classRecordBodyWithAssertion`, design item 25), or a record that
+    differs also by the md5s of the forms, is a problem of structure; one that differs only in the form of the name of
+    its own test class is counted), then its datapoints."""
     (old_record, old_datapoints), (new_record, new_datapoints) = old, new
     file, name_form, problem = old_record['class'], False, False
+    shown = new_record['classRecordBodyWithAssertion']
+    if shown > 0:
+        problem = True
+        counts.problem(f'{name}: the testClass record of {file} shows {shown} bodies of a test case or with an assertion in '
+                       f'the new folder (testCases, auxiliaryMethods, setupTearDownMethods)')
     for record in ('testClass', 'focalClass'):
         named = new_record[record + 'PrefixClassNamed']
         if named > 0:

@@ -67,11 +67,16 @@ import java.util.stream.Collectors;
  *   <li>{@code ownTestMethods}: the names of the test methods of the own class of the datapoint (Step 56, rule 2): the
  *       records of {@code testClass.testCases} with an annotation named {@code Override}, {@code returnType.isVoid}
  *       true and no parameter (the stub and the copies of a test case that overrides one of the superclass), and those
- *       with the {@code signature} of the test prefix of the datapoint; and the records of
- *       {@code testClass.auxiliaryMethods} with an annotation named {@code Override}, {@code returnType.isVoid} true, no
- *       parameter and the {@code body} of the stub: their {@code signature} followed by the block the split writes
+ *       with the {@code signature} of the test prefix of the datapoint; and the stubs of
+ *       {@code testClass.auxiliaryMethods}: the records with an annotation named {@code Override},
+ *       {@code returnType.isVoid} true, no parameter and either no {@code body} (null or absent: since design item 25
+ *       the module writes the stub, a test method of the class, without its body) or the body of the stub as the module
+ *       wrote it before item 25, its {@code signature} followed by the block the split writes
  *       ({@code {\n    System.out.println("Method Overriding!");\n}}; fix wave 2: the stub of an overriding test case
- *       without copies, whose name has no {@code test}, is not a test case for the oracles stage);</li>
+ *       without copies, whose name has no {@code test}, is not a test case for the oracles stage). Since item 25 a
+ *       record of {@code auxiliaryMethods} with {@code Override} and no body is the stub: an overriding method whose
+ *       body holds an assertion is a test case for the oracles stage ({@code TestUtils.isTestCase}), so it is in
+ *       {@code testCases}, and the module writes the body of every other method of the class;</li>
  *   <li>{@code ownTestMethodRecords}: the number of method records of the contextual information that are one of these
  *       test methods (the same {@code identifier} and {@code signature}): in {@code invokedMethods} of every object of
  *       the contextual information of every step, and in {@code methods} of a class record of {@code currentClasses}
@@ -83,18 +88,25 @@ import java.util.stream.Collectors;
  * After the datapoints of each test class record it prints one line {@code {"class": <file>, "testClass": <md5 of the
  * testClass without its "testCases">, "focalClass": <md5 of the focalClass, "-" if absent>, "formsTestClass": ...,
  * "formsFocalClass": ..., "testClassPrefixClassNamed": ..., "focalClassPrefixClassNamed": ...,
- * "testClassNormalizedClassNamed": ..., "focalClassNormalizedClassNamed": ...}}: the md5s of the forms computed as for a
- * datapoint, the top-level {@code identifier} of the testClass left as it is too; the next two count the strings of
- * each record (the testClass without its {@code testCases}), outside the fields {@code prefixFilePath}, that hold the
- * name of the prefix class as a whole identifier, and the last two those, outside the fields {@code filePath} and
- * {@code prefixFilePath}, that hold the name of the normalized class. The test methods of a class
+ * "testClassNormalizedClassNamed": ..., "focalClassNormalizedClassNamed": ..., "classRecordBodyWithAssertion": ...}}:
+ * the md5s of the forms computed as for a datapoint, the top-level {@code identifier} of the testClass left as it is
+ * too; the next two count the strings of each record (the testClass without its {@code testCases}), outside the fields
+ * {@code prefixFilePath}, that hold the name of the prefix class as a whole identifier, and the next two those, outside
+ * the fields {@code filePath} and {@code prefixFilePath}, that hold the name of the normalized class. The last counts
+ * the method records of {@code testCases}, {@code auxiliaryMethods} and {@code setupTearDownMethods} of the testClass
+ * that have a body (a string that is not empty) and either are in {@code testCases} or have a body that holds an
+ * assertion, found as text after the signature the body starts with: the name of a JUnit assertion of the module
+ * ({@code JUnitAssertionType}) as a whole identifier followed by {@code (}, or the word {@code assert} followed by a
+ * white space (design item 25: the module writes none of these bodies; a comment or a string literal of a body is
+ * searched too, so the count can only be too high). The test methods of a class
  * are read from its {@code testClass}, which must come before its {@code datapoints} in the record, and the signature
  * of the test prefix of a datapoint from its {@code testPrefix}, which must come before its {@code tokenSteps}:
  * otherwise the program exits with a message.
  * <p>
  * Memory: the datapoints are read one at a time, as a stream. What is held: the testClass record of the current test
  * class whole (its {@code testCases}, and the stubs of its {@code auxiliaryMethods} that join them, reduced to
- * identifier, signature and two flags each: an {@code Override}, {@code void} method without parameters, and the stub)
+ * identifier, signature and two flags each: an {@code Override}, {@code void} method without parameters, and the stub;
+ * its {@code auxiliaryMethods} and {@code setupTearDownMethods} as bytes while they are read)
  * and its focalClass record whole, as bytes; one method record or class record of the contextual information while it
  * is matched; and the whole value of {@code contextualInfos} of the current step, as bytes and as its canonical string
  * (for the md5s of the order). Never more than one datapoint.
@@ -170,10 +182,23 @@ public class CandidateLists {
     private static final String STUB_BLOCK = "{\n    System.out.println(\"Method Overriding!\");\n}";
 
     /**
+     * The names of the JUnit assertions of the module ({@code star.tracto.data.enums.JUnitAssertionType}, which
+     * {@code TestClassScope.holdsAssertion} uses to decide that a body is hidden). A copy: test_candidates_check.py
+     * reads the enum and checks that every name of it is found.
+     */
+    private static final List<String> JUNIT_ASSERTIONS = List.of("assertAll", "assertArrayEquals", "assertDoesNotThrow",
+            "assertEquals", "assertFalse", "assertInstanceOf", "assertIterableEquals", "assertLinesMatch", "assertNotEquals",
+            "assertNotNull", "assertNotSame", "assertNull", "assertSame", "assertThat", "assertThrows", "assertThrowsExactly",
+            "assertTimeout", "assertTimeoutPreemptively", "assertTrue", "fail");
+    /** A call named like a JUnit assertion (a whole identifier followed by {@code (}), or an {@code assert} statement. */
+    private static final Pattern ASSERTION = Pattern.compile("(?<!\\p{javaJavaIdentifierPart})(?:(?:"
+            + JUNIT_ASSERTIONS.stream().map(Pattern::quote).collect(Collectors.joining("|")) + ")\\s*\\(|assert\\s)");
+
+    /**
      * A record of {@code testClass.testCases} or {@code testClass.auxiliaryMethods}: its identifier, its signature,
      * whether it is a method with an annotation named {@code Override}, {@code void} and without parameters (the stub or
-     * a copy of an overriding test case), and whether it is also the stub (its {@code body} is its signature followed by
-     * {@link #STUB_BLOCK}).
+     * a copy of an overriding test case), and whether it is also the stub (no {@code body}, or a {@code body} that is
+     * its signature followed by {@link #STUB_BLOCK}: see {@link #isStub}).
      */
     private record TestCase(String identifier, String signature, boolean overridingVoidWithoutParameters, boolean stub) {
 
@@ -187,9 +212,34 @@ public class CandidateLists {
             boolean noParameter = testCase.get("parameters") instanceof List<?> parameters && parameters.isEmpty();
             String signature = text(testCase.get("signature"));
             boolean overridingVoidWithoutParameters = override && isVoid && noParameter;
-            boolean stub = overridingVoidWithoutParameters && signature != null
-                    && (signature + STUB_BLOCK).equals(text(testCase.get("body")));
+            boolean stub = overridingVoidWithoutParameters && signature != null && isStub(signature, testCase.get("body"));
             return new TestCase(text(testCase.get("identifier")), signature, overridingVoidWithoutParameters, stub);
+        }
+
+        /**
+         * Whether the body of an overriding {@code void} record without parameters is the one of the stub: none (null or
+         * absent: since design item 25 the module writes the stub, a test method of the class, without its body), or
+         * its signature followed by {@link #STUB_BLOCK} (the module before item 25).
+         */
+        private static boolean isStub(String signature, Object body) {
+            return body == null || (signature + STUB_BLOCK).equals(text(body));
+        }
+
+        /**
+         * Whether a method record of the testClass shows a body that design item 25 hides: it has a body (a string that
+         * is not empty) and it is a record of {@code testCases}, or its body holds an assertion ({@link #ASSERTION}),
+         * searched after the signature the body starts with (a helper named like an assertion is not one).
+         */
+        static boolean showsHiddenBody(Object tree, boolean testCase) {
+            if (!(tree instanceof Map<?, ?> record) || !(record.get("body") instanceof String body) || body.isEmpty()) {
+                return false;
+            }
+            if (testCase) {
+                return true;
+            }
+            String signature = text(record.get("signature"));
+            String code = signature != null && body.startsWith(signature) ? body.substring(signature.length()) : body;
+            return ASSERTION.matcher(code).find();
         }
 
         /** The simple name of an annotation written as in the source ({@code @Override}, {@code @java.lang.Override}). */
@@ -208,19 +258,24 @@ public class CandidateLists {
      */
     private record Hashed(String[] md5s, int prefixClassNamed, int normalizedClassNamed) {}
 
-    /** The test class of a record: its file, its own test class, its test cases and the md5s of its record. */
-    private record TestClass(String file, OwnClass own, List<TestCase> testCases, Hashed hashed) {
+    /**
+     * The test class of a record: its file, its own test class, its test cases, the md5s of its record and the number
+     * of its method records that show a body design item 25 hides ({@link TestCase#showsHiddenBody}).
+     */
+    private record TestClass(String file, OwnClass own, List<TestCase> testCases, Hashed hashed, int bodiesWithAssertion) {
 
         /**
          * The testClass whose START_OBJECT is the current token of the parser (read up to its END_OBJECT); its md5s are
          * those of the record without its {@code testCases}. Its test cases are the records of {@code testCases} and
          * the stubs of {@code auxiliaryMethods} (a stub whose name has no {@code test} and that has no copy is not a test
-         * case for the oracles stage).
+         * case for the oracles stage). The records of {@code testCases}, {@code auxiliaryMethods} and
+         * {@code setupTearDownMethods} are counted when they show a body that item 25 hides.
          */
         static TestClass read(JsonParser p) throws IOException {
             String file = "?";
             OwnClass own = null;
             List<TestCase> testCases = new ArrayList<>();
+            int bodiesWithAssertion = 0;
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             try (JsonGenerator g = FACTORY.createGenerator(bytes)) {
                 g.writeStartObject();
@@ -230,7 +285,9 @@ public class CandidateLists {
                     if (field.equals("testCases")) {
                         if (value == JsonToken.START_ARRAY) {
                             while (p.nextToken() != JsonToken.END_ARRAY) {
-                                testCases.add(TestCase.of(tree(p)));
+                                Object record = tree(p);
+                                testCases.add(TestCase.of(record));
+                                bodiesWithAssertion += TestCase.showsHiddenBody(record, true) ? 1 : 0;
                             }
                         } else {
                             p.skipChildren();
@@ -238,18 +295,21 @@ public class CandidateLists {
                         continue;
                     }
                     g.writeFieldName(field);
-                    if (field.equals("auxiliaryMethods") && value == JsonToken.START_ARRAY) {
-                        // Hashed as it is, and read for its stubs
-                        byte[] auxiliaryMethods = buffer(p);
-                        try (JsonParser r = FACTORY.createParser(auxiliaryMethods)) {
+                    boolean auxiliary = field.equals("auxiliaryMethods");
+                    if ((auxiliary || field.equals("setupTearDownMethods")) && value == JsonToken.START_ARRAY) {
+                        // Hashed as it is, and read for its bodies and (the auxiliary methods) its stubs
+                        byte[] methods = buffer(p);
+                        try (JsonParser r = FACTORY.createParser(methods)) {
                             r.nextToken();
                             g.copyCurrentStructure(r);
                         }
-                        try (JsonParser r = FACTORY.createParser(auxiliaryMethods)) {
+                        try (JsonParser r = FACTORY.createParser(methods)) {
                             r.nextToken();
                             while (r.nextToken() != JsonToken.END_ARRAY) {
-                                TestCase method = TestCase.of(tree(r));
-                                if (method.stub()) {
+                                Object record = tree(r);
+                                bodiesWithAssertion += TestCase.showsHiddenBody(record, false) ? 1 : 0;
+                                TestCase method = TestCase.of(record);
+                                if (auxiliary && method.stub()) {
                                     testCases.add(method);
                                 }
                             }
@@ -265,7 +325,7 @@ public class CandidateLists {
                 }
                 g.writeEndObject();
             }
-            return new TestClass(file, own, testCases, hashClassRecord(bytes.toByteArray(), own, true));
+            return new TestClass(file, own, testCases, hashClassRecord(bytes.toByteArray(), own, true), bodiesWithAssertion);
         }
     }
 
@@ -578,6 +638,7 @@ public class CandidateLists {
                     w.writeNumberField("focalClassPrefixClassNamed", focalClassMd5s.prefixClassNamed());
                     w.writeNumberField("testClassNormalizedClassNamed", testClassMd5s.normalizedClassNamed());
                     w.writeNumberField("focalClassNormalizedClassNamed", focalClassMd5s.normalizedClassNamed());
+                    w.writeNumberField("classRecordBodyWithAssertion", testClass == null ? 0 : testClass.bodiesWithAssertion());
                     w.writeEndObject();
                 }
                 out.println(line);

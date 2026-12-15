@@ -25,9 +25,15 @@ Checks (spec "Verification" 3, 4 and 7, and the amendments of the design):
   selected without datapoint  the list `selectedWithoutDatapoint` of the statistics of this generation is the list of
                            the selected rows minus the datapoints here, by file (`<file>#<identifier>`, as many times
                            as missing), computed here;
-  excluded                 the field `excluded` of every row is `names-own-test-class` exactly when the target names the
-                           test class of the row in code (decided here from `class` and `target` alone), and an
-                           excluded row is not eligible, has no key and no rank and is not selected;
+  excluded                 the field `excluded` of every row is the reason decided here from the row alone (design items
+                           22 and 25): `test-case-left-whole` for a row of a test case the split leaves whole (index
+                           -1), else `names-own-test-class` when the target names the test class of the row in code
+                           (from `class` and `target`), else null; any other value fails (also the reasons of the
+                           first build of Task 20). An excluded row is not eligible, has no key and no rank and is not
+                           selected. The line counts the excluded rows by reason, and the rows by origin (`inlinedFrom`:
+                           the signature of the helper method the assertion was copied from, null, or `<unknown>`); a
+                           row of unknown origin fails the line. Every row must have the field `inlinedFrom`: a census
+                           without it (the module before Task 20) is refused with one line, and nothing is checked;
   identifiers <kind>       every datapoint identifier, here and in the reference, is a split test case or the name of
                            a census row of a test case left whole of its file;
   only selected            no datapoint here belongs to a row that is not selected;
@@ -64,6 +70,11 @@ WHOLE = -1
 SPLIT_SUFFIX = '_SplitTest'
 GENERATED_SUFFIXES = ('_NormalizedTest', SPLIT_SUFFIX, '_SplitTestPrefix')
 OWN_TEST_CLASS = 'names-own-test-class'
+LEFT_WHOLE = 'test-case-left-whole'
+# The reasons of the census (design items 22 and 25), in the order in which the module chooses one
+REASONS = (LEFT_WHOLE, OWN_TEST_CLASS)
+# The origin of a row whose test case the module could not match between its origins and the census (item 23)
+UNKNOWN_ORIGIN = '<unknown>'
 # What is not code in Java text: a text block, a string literal, a character literal, a line comment, a block comment
 # (an unfinished one takes the rest of the text)
 NON_CODE = re.compile(r'"""(?:\\.|(?!""").)*(?:"""|\Z)|"(?:\\.|[^"\\])*(?:"|\Z)|\'(?:\\.|[^\'\\])*(?:\'|\Z)'
@@ -283,11 +294,18 @@ def names_own_test_class(clazz, target):
     return any(name in forms for name in IDENTIFIER.findall(NON_CODE.sub(' ', target)))
 
 
+def expected_excluded(row):
+    """The reason a row must have, from the row alone (design items 22 and 25): `test-case-left-whole` for a test case
+    the split leaves whole (index -1), else `names-own-test-class` when the target names the class, else None. When
+    both apply the first is written."""
+    if row['index'] == WHOLE:
+        return LEFT_WHOLE
+    return OWN_TEST_CLASS if names_own_test_class(row['class'], row['target']) else None
+
+
 def excluded_differ(census_rows):
-    """The rows whose `excluded` is not what the rule gives: `names-own-test-class` when the target names the class,
-    `None` (also a missing field) otherwise."""
-    return [r for r in census_rows
-            if r.get('excluded') != (OWN_TEST_CLASS if names_own_test_class(r['class'], r['target']) else None)]
+    """The rows whose `excluded` is not the reason of `expected_excluded` (a missing field is read as None)."""
+    return [r for r in census_rows if r.get('excluded') != expected_excluded(r)]
 
 
 def excluded_inconsistent(census_rows):
@@ -296,9 +314,40 @@ def excluded_inconsistent(census_rows):
             and (r['eligible'] or r['key'] is not None or r['rank'] is not None or r['selected'])]
 
 
-def excluded_verdict(rows, different, inconsistent):
-    """`FAIL` for a row with another value or an excluded row that is eligible, ranked or selected; `EMPTY` with no row."""
-    return 'FAIL' if different or inconsistent else 'EMPTY' if rows == 0 else 'PASS'
+def without_origin(census_rows):
+    """The rows without the field `inlinedFrom` (a census of the module before Task 20)."""
+    return [r for r in census_rows if 'inlinedFrom' not in r]
+
+
+def from_helper_method(census_rows):
+    """The rows whose assertion was copied from a helper method: `inlinedFrom` is its signature."""
+    return [r for r in census_rows if isinstance(r.get('inlinedFrom'), str) and r['inlinedFrom'] != UNKNOWN_ORIGIN]
+
+
+def of_unknown_origin(census_rows):
+    """The rows whose origin the module could not establish (`inlinedFrom` is `<unknown>`)."""
+    return [r for r in census_rows if r.get('inlinedFrom') == UNKNOWN_ORIGIN]
+
+
+def excluded_verdict(rows, different, inconsistent, unknown=0):
+    """`FAIL` for a row with another value, an excluded row that is eligible, ranked or selected, or a row of unknown
+    origin; `EMPTY` with no row."""
+    return 'FAIL' if different or inconsistent or unknown else 'EMPTY' if rows == 0 else 'PASS'
+
+
+def excluded_line(census_rows):
+    """(status, text) of the line `excluded`: the excluded rows by reason (the reasons of the module, then any other
+    value found), the rows with another value, the excluded rows eligible, ranked or selected, and the rows by origin."""
+    different, inconsistent = excluded_differ(census_rows), excluded_inconsistent(census_rows)
+    unknown = of_unknown_origin(census_rows)
+    reasons = collections.Counter(r.get('excluded') for r in census_rows if r.get('excluded') is not None)
+    shown = list(REASONS) + sorted((reason for reason in reasons if reason not in REASONS), key=str)
+    return (excluded_verdict(len(census_rows), len(different), len(inconsistent), len(unknown)),
+            f'{len(census_rows)} rows, {sum(reasons.values())} excluded ('
+            + ', '.join(f'{reason}: {reasons[reason]}' for reason in shown)
+            + f'), {len(different)} with another value, {len(inconsistent)} excluded rows eligible, ranked or selected; '
+              f'{len(from_helper_method(census_rows))} rows from a helper method, {len(unknown)} of unknown origin'
+            + _sample([_case_of(r) for r in different + inconsistent + unknown]))
 
 
 def selected_without_datapoint(census_rows, datapoint_keys):
@@ -560,6 +609,11 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
         line('FAIL', 'census', f'no census file {census_path}')
         return failures[0]
     rows = read_census(census_path)
+    missing = without_origin(rows)
+    if missing:
+        line('FAIL', 'census', f'{len(missing)} of {len(rows)} rows without the field inlinedFrom (a census of the module '
+                               f'before Task 20): refused, nothing checked' + _sample([_case_of(r) for r in missing]))
+        return failures[0]
     selected = [r for r in rows if r['selected']]
     line(census_verdict(len(rows), len(selected)), 'census', f'{len(rows)} rows, {len(selected)} selected')
 
@@ -570,14 +624,10 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
          f'{eligible} eligible rows (seed {seed}, max rank {"none" if limit is None else limit}), {len(differ)} with '
          f'another key, rank or selected' + _sample([_case_of(r) for r in differ]))
 
-    different_excluded = excluded_differ(rows)
-    inconsistent = excluded_inconsistent(rows)
-    # The excluded rows by case: a case of test cases of one name can have several rows (M8)
+    # The excluded rows by case, for the line `new tests`: a case of test cases of one name can have several rows (M8)
     excluded_cases = collections.Counter(_case(r) for r in rows if r.get('excluded') is not None)
-    line(excluded_verdict(len(rows), len(different_excluded), len(inconsistent)), 'excluded',
-         f'{len(rows)} rows, {len(excluded_cases)} excluded, {len(different_excluded)} with another value, '
-         f'{len(inconsistent)} excluded rows eligible, ranked or selected'
-         + _sample([_case_of(r) for r in different_excluded + inconsistent]))
+    status, text = excluded_line(rows)
+    line(status, 'excluded', text)
 
     split = os.path.join(reference, 'test-split', project, 'regular')
     if os.path.isdir(split):

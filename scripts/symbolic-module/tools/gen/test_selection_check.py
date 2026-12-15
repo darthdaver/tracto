@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests of selection_check.py (offline): python3 -m unittest tools/gen/test_selection_check.py"""
 import collections
+import contextlib
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -456,6 +458,123 @@ class ExcludedTest(unittest.TestCase):
 
     def test_empty(self):
         self.assertEqual('EMPTY', sc.excluded_verdict(0, 0, 0))
+
+
+LEFT_WHOLE = 'test-case-left-whole'
+
+
+class ExcludedReasonsTest(unittest.TestCase):
+    """Task 23: the reasons of the census since items 22 and 25 (`test-case-left-whole`, `names-own-test-class`) and
+    the origin of a row (`inlinedFrom`) on the line `excluded`."""
+    NAMING = 'assertEquals(3, CalcTest.three());'
+    PASSING = ('4 rows, 2 excluded (test-case-left-whole: 1, names-own-test-class: 1), 0 with another value, 0 excluded '
+               'rows eligible, ranked or selected; 2 rows from a helper method, 0 of unknown origin')
+
+    def test_the_reason_expected_from_the_row_alone(self):
+        self.assertEqual(LEFT_WHOLE, sc.expected_excluded(excluded_row('p.CalcTest', 'w', -1, 'fail();')))
+        # both apply: the test case left whole is written
+        self.assertEqual(LEFT_WHOLE, sc.expected_excluded(excluded_row('p.CalcTest', 'w', -1, self.NAMING)))
+        self.assertEqual(sc.OWN_TEST_CLASS, sc.expected_excluded(excluded_row('p.CalcTest', 't', 0, self.NAMING)))
+        self.assertIsNone(sc.expected_excluded(excluded_row('p.CalcTest', 't', 0, 'assertTrue(x);')))
+
+    def test_a_row_left_whole_excluded_as_left_whole(self):
+        rows = [excluded_row('p.CalcTest', 'w', -1, self.NAMING, LEFT_WHOLE),
+                excluded_row('p.CalcTest', 'v', -1, 'fail();', LEFT_WHOLE)]
+        self.assertEqual(([], []), (sc.excluded_differ(rows), sc.excluded_inconsistent(rows)))
+
+    def test_a_row_left_whole_not_excluded_or_with_the_other_reason(self):
+        for reason in (None, sc.OWN_TEST_CLASS):
+            rows = [excluded_row('p.CalcTest', 'w', -1, self.NAMING, reason)]
+            self.assertEqual(rows, sc.excluded_differ(rows), reason)
+
+    def test_a_row_excluded_as_left_whole_that_is_split(self):
+        rows = [excluded_row('p.CalcTest', 't', 0, 'assertTrue(x);', LEFT_WHOLE)]
+        self.assertEqual(rows, sc.excluded_differ(rows))
+
+    def test_a_census_of_the_first_task_20_with_the_three_old_reasons_fails_the_line(self):
+        old = (('inlined-from-helper-method', 'check(int)'), ('origin-unknown', '<unknown>'),
+               ('shown-by-method-of-test-class', None))
+        rows = [excluded_row('p.CalcTest', 't', n, 'assertTrue(x);', reason, inlinedFrom=origin)
+                for n, (reason, origin) in enumerate(old)]
+        self.assertEqual(rows, sc.excluded_differ(rows))
+        self.assertEqual(('FAIL', '3 rows, 3 excluded (test-case-left-whole: 0, names-own-test-class: 0, '
+                                  'inlined-from-helper-method: 1, origin-unknown: 1, shown-by-method-of-test-class: 1), 3 '
+                                  'with another value, 0 excluded rows eligible, ranked or selected; 1 rows from a helper '
+                                  'method, 1 of unknown origin e.g. p.CalcTest#t[0]; p.CalcTest#t[1]'),
+                         sc.excluded_line(rows))
+
+    def test_the_line_of_a_census_that_passes(self):
+        rows = [excluded_row('p.CalcTest', 'w', -1, 'fail();', LEFT_WHOLE, inlinedFrom=None),
+                excluded_row('p.CalcTest', 't', 0, self.NAMING, sc.OWN_TEST_CLASS, inlinedFrom='check(int)'),
+                excluded_row('p.CalcTest', 't', 1, 'assertTrue(x);', inlinedFrom='check(int)'),
+                excluded_row('p.CalcTest', 't', 2, 'assertTrue(y);', inlinedFrom=None)]
+        self.assertEqual(('PASS', self.PASSING), sc.excluded_line(rows))
+
+    def test_a_row_of_unknown_origin_fails_the_line(self):
+        rows = [excluded_row('p.CalcTest', 't', 0, 'assertTrue(x);', inlinedFrom='<unknown>'),
+                excluded_row('p.CalcTest', 't', 1, 'assertTrue(y);', inlinedFrom=None)]
+        self.assertEqual(('FAIL', '2 rows, 0 excluded (test-case-left-whole: 0, names-own-test-class: 0), 0 with another '
+                                  'value, 0 excluded rows eligible, ranked or selected; 0 rows from a helper method, 1 of '
+                                  'unknown origin e.g. p.CalcTest#t[0]'),
+                         sc.excluded_line(rows))
+        self.assertEqual('FAIL', sc.excluded_verdict(2, 0, 0, 1))
+
+    def test_the_excluded_rows_are_counted_by_row(self):
+        # two test cases of one name: two rows of one case, both excluded
+        rows = [excluded_row('p.CalcTest', 't', 0, self.NAMING, sc.OWN_TEST_CLASS, inlinedFrom=None, testOrdinal=n)
+                for n in range(2)]
+        self.assertEqual('PASS', sc.excluded_line(rows)[0])
+        self.assertIn('2 rows, 2 excluded (test-case-left-whole: 0, names-own-test-class: 2)', sc.excluded_line(rows)[1])
+
+    def test_an_excluded_row_that_is_selected_fails_the_line(self):
+        rows = [excluded_row('p.CalcTest', 'w', -1, 'fail();', LEFT_WHOLE, inlinedFrom=None, selected=True)]
+        status, text = sc.excluded_line(rows)
+        self.assertEqual('FAIL', status)
+        self.assertIn('0 with another value, 1 excluded rows eligible, ranked or selected;', text)
+
+    def test_an_empty_census(self):
+        self.assertEqual(('EMPTY', '0 rows, 0 excluded (test-case-left-whole: 0, names-own-test-class: 0), 0 with another '
+                                   'value, 0 excluded rows eligible, ranked or selected; 0 rows from a helper method, 0 of '
+                                   'unknown origin'), sc.excluded_line([]))
+
+
+class CensusWithoutOriginTest(unittest.TestCase):
+    """Task 23: a census without the field `inlinedFrom` (the module before Task 20) is refused with one line."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.module = sc.MODULE
+        sc.MODULE = self.folder
+
+    def tearDown(self):
+        sc.MODULE = self.module
+        shutil.rmtree(self.folder)
+
+    def census(self, rows):
+        folder = os.path.join(self.folder, 'tmp', 'gen', 'ab', 'L', '7', 'output', 'oracles-census', '7')
+        os.makedirs(folder)
+        with open(os.path.join(folder, 'census-7.jsonl'), 'w', encoding='utf-8') as f:
+            f.writelines(json.dumps(r) + '\n' for r in rows)
+
+    def test_the_rows_without_the_field(self):
+        rows = [excluded_row('p.A', 't', 0, 'assertTrue(x);'), excluded_row('p.A', 't', 1, 'assertTrue(x);', inlinedFrom=None)]
+        self.assertEqual(rows[:1], sc.without_origin(rows))
+
+    def test_a_census_without_the_field_is_refused_with_one_line(self):
+        self.census([excluded_row('p.A', 't', 0, 'assertTrue(x);'), excluded_row('p.A', 't', 1, 'assertTrue(y);'),
+                     excluded_row('p.A', 't', 2, 'assertTrue(z);', inlinedFrom=None)])
+        lines = []
+        self.assertEqual(1, sc.run('7', 'L', 'reference', None, 'x.jar', out=lines.append))
+        self.assertEqual(['FAIL 7 L census: 2 of 3 rows without the field inlinedFrom (a census of the module before '
+                          'Task 20): refused, nothing checked e.g. p.A#t[0]; p.A#t[1]'], lines)
+
+    def test_the_exit_status_is_1(self):
+        self.census([excluded_row('p.A', 't', 0, 'assertTrue(x);')])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = sc.main(['selection_check.py', '7', 'L'])
+        self.assertEqual(1, status)
+        self.assertEqual(1, len(out.getvalue().splitlines()), out.getvalue())
 
 
 class NewTestsExcludedTest(unittest.TestCase):

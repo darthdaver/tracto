@@ -430,10 +430,15 @@ class StreamsTest(unittest.TestCase):
         result = []
         for file, datapoints in classes:
             result.extend(line(dict(d, file=file)) for d in datapoints)
-            result.append(line({'class': file, 'testClass': 'tc', 'focalClass': 'fc', 'formsTestClass': 'tc',
-                                'formsFocalClass': 'fc', 'testClassPrefixClassNamed': 0, 'focalClassPrefixClassNamed': 0,
-                                'testClassNormalizedClassNamed': 0, 'focalClassNormalizedClassNamed': 0}))
+            result.append(line(StreamsTest.class_line(file)))
         return result
+
+    @staticmethod
+    def class_line(file, **fields):
+        """A parsed class line of CandidateLists.java, with `fields` changed."""
+        return dict({'class': file, 'testClass': 'tc', 'focalClass': 'fc', 'formsTestClass': 'tc', 'formsFocalClass': 'fc',
+                     'testClassPrefixClassNamed': 0, 'focalClassPrefixClassNamed': 0, 'testClassNormalizedClassNamed': 0,
+                     'focalClassNormalizedClassNamed': 0, 'classRecordBodyWithAssertion': 0}, **fields)
 
     def test_the_test_classes_of_a_stream(self):
         dp = datapoint([['A']])
@@ -468,9 +473,7 @@ class StreamsTest(unittest.TestCase):
     def test_another_class_record(self):
         dp = datapoint([['A']])
         new = self.lines(('/a.java', [dp]))
-        new[-1] = line({'class': '/a.java', 'testClass': 'tc', 'focalClass': 'other', 'formsTestClass': 'tc',
-                        'formsFocalClass': 'other', 'testClassPrefixClassNamed': 0, 'focalClassPrefixClassNamed': 0,
-                                'testClassNormalizedClassNamed': 0, 'focalClassNormalizedClassNamed': 0})
+        new[-1] = line(self.class_line('/a.java', focalClass='other', formsFocalClass='other'))
         counts = cc.Counts()
         cc.compare_streams('f.json', iter(self.lines(('/a.java', [dp]))), iter(new), counts)
         self.assertEqual(1, len(counts.problems))
@@ -479,13 +482,32 @@ class StreamsTest(unittest.TestCase):
     def test_a_class_record_that_differs_only_in_the_form_of_the_name(self):
         dp = datapoint([['A']])
         new = self.lines(('/a.java', [dp]))
-        new[-1] = line({'class': '/a.java', 'testClass': 'other', 'focalClass': 'fc', 'formsTestClass': 'tc',
-                        'formsFocalClass': 'fc', 'testClassPrefixClassNamed': 0, 'focalClassPrefixClassNamed': 0,
-                                'testClassNormalizedClassNamed': 0, 'focalClassNormalizedClassNamed': 0})
+        new[-1] = line(self.class_line('/a.java', testClass='other'))
         counts = cc.Counts()
         cc.compare_streams('f.json', iter(self.lines(('/a.java', [dp]))), iter(new), counts)
         self.assertEqual(([], 1, ['/a.java'], 0), (counts.problems, counts.name_form_classes, counts.name_forms,
                                                    counts.exit_status()))
+
+    # Task 23: a class record of the new folder must show no body of a test case and no body with an assertion
+
+    def test_a_new_class_record_with_a_body_that_shows_a_test_or_an_assertion(self):
+        dp = datapoint([['A']])
+        new = self.lines(('/a.java', [dp]))
+        new[-1] = line(self.class_line('/a.java', testClass='other', classRecordBodyWithAssertion=2))
+        counts = cc.Counts()
+        cc.compare_streams('f.json', iter(self.lines(('/a.java', [dp]))), iter(new), counts)
+        self.assertEqual(['f.json: the testClass record of /a.java shows 2 bodies of a test case or with an assertion in '
+                          'the new folder (testCases, auxiliaryMethods, setupTearDownMethods)'], counts.problems)
+        # a problem of the record: not counted as a record that differs only in the form of the name
+        self.assertEqual((0, 1, 1), (counts.name_form_classes, counts.identical, counts.exit_status()))
+
+    def test_an_old_class_record_with_such_bodies_is_not_a_problem(self):
+        dp = datapoint([['A']])
+        old = self.lines(('/a.java', [dp]))
+        old[-1] = line(self.class_line('/a.java', classRecordBodyWithAssertion=3))
+        counts = cc.Counts()
+        cc.compare_streams('f.json', iter(old), iter(self.lines(('/a.java', [dp]))), counts)
+        self.assertEqual(([], 0), (counts.problems, counts.exit_status()))
 
     # Rule 1: a test class that only one folder has
 
@@ -561,11 +583,12 @@ def tokens_datapoint(identifier, steps, target='assertTrue(x);', signature=None)
 
 
 def case_record(identifier, annotations=('@Test',), parameters=(), returns='void'):
-    """A method record of `testClass.testCases`, with its `parameters` given as (type, name)."""
+    """A method record of `testClass.testCases`, with its `parameters` given as (type, name), as the module writes it
+    since design item 25: without its body and its Javadoc (`"body": null`, `"javadoc": ""`)."""
     return {'identifier': identifier, 'annotations': list(annotations),
             'signature': f"public {returns} {identifier}({', '.join(f'{t} {n}' for t, n in parameters)})",
             'parameters': [{'name': n, 'type': {'identifier': t, 'isVoid': False}} for t, n in parameters],
-            'returnType': {'identifier': returns, 'isVoid': returns == 'void'}, 'body': '{ assertTrue(true); }'}
+            'returnType': {'identifier': returns, 'isVoid': returns == 'void'}, 'javadoc': '', 'body': None}
 
 
 def context_record(case):
@@ -585,9 +608,11 @@ CHECK = case_record('check', ['@Override'], [('int', 'index')])
 LIMIT = case_record('limit', [], returns='int')
 TEST_CASES = [REMOVE_COMMON, T_SPLIT, STUB, COPY, CHECK, LIMIT]
 # The stub the split leaves of an overriding test case without split point (or not selected): its body as the records
-# write a body, the signature followed by the one statement of the split
+# of the code before design item 25 write a body, the signature followed by the one statement of the split
 LONE_STUB = dict(case_record('shouldSub', ['@Override']),
                  body='public void shouldSub(){\n    System.out.println("Method Overriding!");\n}')
+# The same stub as the module writes it since design item 25 (a test method of the class): without its body
+HIDDEN_STUB = case_record('shouldSub', ['@Override'])
 
 
 class WholeToolTest(unittest.TestCase):
@@ -1023,6 +1048,41 @@ class WholeToolTest(unittest.TestCase):
         self.assertIn('other differences 1', out)
         self.assertIn('#t_split_0 step 1 field contextualInfos', out)
 
+    # Task 23: since design item 25 the stub has no body in the class record (a test method of the class); it is told
+    # by what it is: a record of `auxiliaryMethods` with `@Override`, `void`, no parameter and no body
+
+    def test_the_stub_without_body_of_an_overriding_test_case_without_copies_removed(self):
+        old = self.stub_dataset('old', [LIMIT, HIDDEN_STUB], ['Apple', 'limit', 'shouldSub', 'x'], [LIMIT, HIDDEN_STUB])
+        status, out = self.run_tool(old, self.stub_dataset('new', [LIMIT], ['Apple', 'limit', 'x'], [LIMIT, HIDDEN_STUB]))
+        self.assertEqual(0, status, out)
+        self.assertIn('compared 1, identical 0, changed as allowed 1 (1 steps changed, 0 generated names removed), '
+                      'name form only 0, another order 0, other differences 0', out)
+
+    def test_the_stub_without_body_still_described_in_the_new_folder(self):
+        old = self.stub_dataset('old', [LIMIT, HIDDEN_STUB], ['Apple', 'limit', 'x'], [LIMIT, HIDDEN_STUB])
+        status, out = self.run_tool(old, self.stub_dataset('new', [LIMIT, HIDDEN_STUB], ['Apple', 'limit', 'x'],
+                                                           [LIMIT, HIDDEN_STUB]))
+        self.assertEqual(1, status, out)
+        self.assertIn('other differences 1', out)
+        self.assertIn('#t_split_0 step - field ownTestMethodRecords', out)
+
+    def test_the_stub_without_body_still_offered_in_the_new_folder(self):
+        old = self.stub_dataset('old', [LIMIT, HIDDEN_STUB], ['Apple', 'limit', 'shouldSub', 'x'], [LIMIT, HIDDEN_STUB])
+        status, out = self.run_tool(old, self.stub_dataset('new', [LIMIT], ['Apple', 'limit', 'shouldSub', 'x'],
+                                                           [LIMIT, HIDDEN_STUB]))
+        self.assertEqual(0, status, out)
+        self.assertIn('own test method names still offered: 1 in 1 datapoints', out)
+
+    def test_an_overriding_method_without_body_that_is_not_void_or_has_a_parameter_is_not_a_stub(self):
+        for record in (case_record('check', ['@Override'], [('int', 'index')]),
+                       case_record('getBuilder', ['@Override'], returns='Builder'),
+                       case_record('reset', ['@Deprecated'])):
+            old = self.stub_dataset('old', [LIMIT, record], ['Apple', 'limit', 'x'], [LIMIT, record])
+            status, out = self.run_tool(old, self.stub_dataset('new', [LIMIT], ['Apple', 'limit', 'x'], [LIMIT, record]))
+            self.assertEqual(1, status, out)
+            self.assertIn('other differences 1', out)
+            self.assertIn('#t_split_0 step 1 field contextualInfos', out)
+
     def test_a_method_of_another_class_with_the_signature_of_a_test_method(self):
         old = self.class_methods_dataset('old', [
             {'identifier': 'BaseTest', 'methods': [context_record(m) for m in (LIMIT, STUB)]}])
@@ -1307,6 +1367,92 @@ class WholeToolTest(unittest.TestCase):
         self.assertIn('compared 1, identical 1', out)
         self.assertIn('differ only in the form of the name of their own test class: 0 datapoints, 1 class records', out)
         self.assertIn('name form: /src/test/java/p/ATest_SplitTest.java\n', out)
+        self.assertNotIn('problem: ', out)
+
+    # Task 23: the class record of a datapoint shows no body of a test case and no body that holds an assertion (design
+    # item 25); `classRecordBodyWithAssertion` counts the records that do
+
+    @staticmethod
+    def method(identifier, block, annotations=(), signature=None):
+        """A method record of a class record whose body is its signature followed by `block` (None: no body)."""
+        signature = signature or f'public void {identifier}()'
+        return {'identifier': identifier, 'annotations': list(annotations), 'modifiers': ['public'], 'signature': signature,
+                'thrownExceptions': [], 'parameters': [], 'returnType': {'identifier': 'void', 'isVoid': True},
+                'javadoc': '', 'body': None if block is None else signature + block, 'invokedMethods': None}
+
+    def class_line(self, change):
+        """The class line of CandidateLists.java for one ATest whose testClass record `change` changes."""
+        record = class_record('ATest', [tokens_datapoint('t_split_0', copy.deepcopy(self.NEW_STEPS))])
+        change(record['testClass'])
+        folder = self.dataset('one', [record])
+        with cc.candidate_lines(os.path.join(folder, 'oracles-datapoints-1-0.json'), self.jar) as lines:
+            return [json.loads(text) for text in lines if text.strip()][-1]
+
+    def test_the_records_with_a_body_that_shows_a_test_or_an_assertion_are_counted(self):
+        method = self.method
+
+        def change(test_class):
+            test_class['testCases'] = [method('t_split_0', '{\n    int x = 1;\n}', ['@Test']),  # a body in testCases
+                                       method('u_split_0', None, ['@Test']),
+                                       dict(method('v_split_0', None, ['@Test']), body='')]  # no body text
+            test_class['auxiliaryMethods'] = [
+                method('check', '{\n    assertEquals(1, x);\n}'),
+                method('verify', '{\n    org.junit.Assert.assertTrue (x);\n}'),  # qualified, a space before (
+                method('positive', '{\n    assert x > 0 : "positive";\n}'),  # an assert statement
+                method('hidden', None),
+                method('helper', '{\n    return failure(x) + myassertTrue(y) + assertion + fail;\n}'),  # no whole name + (
+                # the name of an assertion in the signature only: a helper of the test class named like one
+                method('assertThat', '{\n    return new BooleanAssert(actual) {\n    };\n}',
+                       signature='protected BooleanAssert assertThat(Boolean actual)')]
+            test_class['setupTearDownMethods'] = [method('setUp', '{\n    fail("no set-up");\n}', ['@Before']),
+                                                  method('tearDown', '{\n    x = null;\n}', ['@After']),
+                                                  method('init', None, ['@BeforeEach'])]
+        self.assertEqual(5, self.class_line(change)['classRecordBodyWithAssertion'])
+
+    def test_every_name_of_a_junit_assertion_is_found(self):
+        # the names of the module (JUnitAssertionType): CandidateLists.java keeps a copy of them
+        with open(os.path.join(MODULE, 'src', 'main', 'java', 'star', 'tracto', 'data', 'enums', 'JUnitAssertionType.java'),
+                  encoding='utf-8') as f:
+            names = re.findall(r'^\s*[A-Z_]+\("(\w+)"\)', f.read(), re.MULTILINE)
+        self.assertIn('assertEquals', names)
+        self.assertIn('fail', names)
+
+        def change(test_class):
+            test_class['testCases'] = []
+            test_class['auxiliaryMethods'] = [self.method(f'helper{n}', f'{{\n    {name}(x);\n}}')
+                                              for n, name in enumerate(names)]
+        self.assertEqual(len(names), self.class_line(change)['classRecordBodyWithAssertion'])
+
+    def test_a_class_record_of_the_new_code_counts_none(self):
+        def change(test_class):
+            test_class['testCases'] = [case_record('t_split_0')]
+            test_class['auxiliaryMethods'] = [HIDDEN_STUB, self.method('limit', '{\n    return 3;\n}')]
+            test_class['setupTearDownMethods'] = [self.method('setUp', None, ['@Before'])]
+        self.assertEqual(0, self.class_line(change)['classRecordBodyWithAssertion'])
+
+    def test_a_new_class_record_with_a_body_in_test_cases_is_a_problem(self):
+        folders = []
+        for name in ('old', 'new'):
+            record = class_record('ATest', [tokens_datapoint('t_split_0', copy.deepcopy(self.NEW_STEPS))],
+                                  [self.method('t_split_0', '{\n    int x = 1;\n}', ['@Test'])])
+            folders.append(self.dataset(name, [record]))
+        status, out = self.run_tool(*folders)
+        self.assertEqual(1, status, out)
+        self.assertIn('compared 1, identical 1', out)
+        self.assertEqual([f'problem: oracles-datapoints-1-0.json: the testClass record of {self.SPLIT_FILE} shows 1 bodies '
+                          f'of a test case or with an assertion in the new folder (testCases, auxiliaryMethods, '
+                          f'setupTearDownMethods)'], [text for text in out.splitlines() if text.startswith('problem: ')])
+
+    def test_the_bodies_of_the_test_cases_in_the_old_folder_only_are_not_a_problem(self):
+        # the old folder of the code before design item 25: the bodies of its test cases are not judged (nor hashed)
+        folders = []
+        for name, block in (('old', '{\n    assertTrue(x);\n}'), ('new', None)):
+            record = class_record('ATest', [tokens_datapoint('t_split_0', copy.deepcopy(self.NEW_STEPS))],
+                                  [self.method('t_split_0', block, ['@Test'])])
+            folders.append(self.dataset(name, [record]))
+        status, out = self.run_tool(*folders)
+        self.assertEqual(0, status, out)
+        self.assertIn('compared 1, identical 1', out)
         self.assertNotIn('problem: ', out)
 
 
