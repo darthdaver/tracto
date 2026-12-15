@@ -283,9 +283,12 @@ class AnotherOrderTest(unittest.TestCase):
             self.assertEqual('other', result.status, name)
 
     def test_a_mark_of_the_new_datapoint_stays_a_difference(self):
-        old, new = self.lines(['A', 'x'], ['A', 'x'])
-        new['ownTestMethodRecords'] = 1
-        self.assertEqual('other', cc.compare_datapoints(old, new).status)
+        for mark in ('ownTestMethodRecords', 'prefixClassNamed'):
+            old, new = self.lines(['A', 'x'], ['A', 'x'])
+            new[mark] = 1
+            result = cc.compare_datapoints(old, new)
+            self.assertEqual('other', result.status, mark)
+            self.assertIn(('-', mark), result.differences)
 
     def test_another_difference_in_the_canonical_order(self):
         old, new = self.lines(['A', 'x'], ['A', 'x'])
@@ -300,10 +303,13 @@ class AnotherOrderTest(unittest.TestCase):
         counts.add('o1', cc.Comparison('another order', 1, 0, [(0, 'contextualInfos')], 1, False), file='/a.java')
         counts.add('o2', cc.Comparison('another order', 0, 0, [(0, 'contextualInfos')], 0, False), file='/a.java')
         counts.add('x', cc.Comparison('other', 0, 0, [('-', 'target')], 0, False))
+        counts.class_difference('/b.java', 'the order of the datapoints (...)')
         report = counts.report(list_other=True)
         self.assertEqual('compared 6, identical 1, changed as allowed 1 (1 steps changed, 0 generated names removed), '
-                         'name form only 1, another order 2, other differences 1, only in the old folder 0, only in the '
-                         'new folder 0', report[0])
+                         'name form only 1, another order 2, other differences 1, test classes with datapoints in another '
+                         'order 1, only in the old folder 0, only in the new folder 0', report[0])
+        self.assertEqual(counts.compared, counts.identical + counts.allowed + counts.name_form_datapoints +
+                         counts.another_order + counts.other)
         self.assertEqual('own test class (Step 56): 1 names removed from the candidates, the prefix class renamed in 0 '
                          'old datapoints', report[1])
         self.assertEqual('same content in another order: 2 datapoints in 1 classes', report[4])
@@ -380,7 +386,7 @@ class DatapointOrderTest(unittest.TestCase):
         counts = cc.Counts()
         cc.compare_class(FILE, [('a_split_0', line(a)), ('b_split_0', line(b))],
                          [('b_split_0', line(b)), ('a_split_0', line(a))], counts)
-        self.assertEqual((2, 2, 1), (counts.compared, counts.identical, counts.other))
+        self.assertEqual((2, 2, 0, 1), (counts.compared, counts.identical, counts.other, counts.classes_reordered))
         self.assertEqual((FILE, '-'), counts.differences[0][:2])
         self.assertIn('order of the datapoints', counts.differences[0][2])
         self.assertEqual(1, counts.exit_status())
@@ -418,7 +424,7 @@ class StreamsTest(unittest.TestCase):
         for file, datapoints in classes:
             result.extend(line(dict(d, file=file)) for d in datapoints)
             result.append(line({'class': file, 'testClass': 'tc', 'focalClass': 'fc', 'formsTestClass': 'tc',
-                                'formsFocalClass': 'fc'}))
+                                'formsFocalClass': 'fc', 'testClassPrefixClassNamed': 0, 'focalClassPrefixClassNamed': 0}))
         return result
 
     def test_the_test_classes_of_a_stream(self):
@@ -455,7 +461,7 @@ class StreamsTest(unittest.TestCase):
         dp = datapoint([['A']])
         new = self.lines(('/a.java', [dp]))
         new[-1] = line({'class': '/a.java', 'testClass': 'tc', 'focalClass': 'other', 'formsTestClass': 'tc',
-                        'formsFocalClass': 'other'})
+                        'formsFocalClass': 'other', 'testClassPrefixClassNamed': 0, 'focalClassPrefixClassNamed': 0})
         counts = cc.Counts()
         cc.compare_streams('f.json', iter(self.lines(('/a.java', [dp]))), iter(new), counts)
         self.assertEqual(1, len(counts.problems))
@@ -465,7 +471,7 @@ class StreamsTest(unittest.TestCase):
         dp = datapoint([['A']])
         new = self.lines(('/a.java', [dp]))
         new[-1] = line({'class': '/a.java', 'testClass': 'other', 'focalClass': 'fc', 'formsTestClass': 'tc',
-                        'formsFocalClass': 'fc'})
+                        'formsFocalClass': 'fc', 'testClassPrefixClassNamed': 0, 'focalClassPrefixClassNamed': 0})
         counts = cc.Counts()
         cc.compare_streams('f.json', iter(self.lines(('/a.java', [dp]))), iter(new), counts)
         self.assertEqual(([], 1, ['/a.java'], 0), (counts.problems, counts.name_form_classes, counts.name_forms,
@@ -610,8 +616,8 @@ class WholeToolTest(unittest.TestCase):
         status, out = self.run_tool(old, self.dataset('new', self.two_datapoints(self.OLD_STEPS)))
         self.assertEqual(0, status, out)
         self.assertIn('compared 3, identical 3, changed as allowed 0 (0 steps changed, 0 generated names removed), '
-                      'name form only 0, another order 0, other differences 0, only in the old folder 0, only in '
-                      'the new folder 0', out)
+                      'name form only 0, another order 0, other differences 0, test classes with datapoints in '
+                      'another order 0, only in the old folder 0, only in the new folder 0', out)
 
     def test_class_names_sorted_and_generated_names_removed(self):
         old = self.dataset('old', self.two_datapoints(self.OLD_STEPS))
@@ -796,6 +802,7 @@ class WholeToolTest(unittest.TestCase):
         status, out = self.run_tool(old, new)
         self.assertEqual(1, status, out)
         self.assertIn('compared 2, identical 2', out)
+        self.assertIn('other differences 0, test classes with datapoints in another order 1, only in the old folder 0', out)
         self.assertIn('other difference: /src/test/java/p/ATestSTARSplitTest.java step - field the order of the datapoints', out)
 
     def test_a_decompression_that_fails_after_its_output(self):
@@ -837,8 +844,8 @@ class WholeToolTest(unittest.TestCase):
         status, out = self.run_tool(old, self.dataset('new', self.classes('ATest', 'BTest', 'CTest')))
         self.assertEqual(1, status, out)
         self.assertIn('compared 2, identical 2, changed as allowed 0 (0 steps changed, 0 generated names removed), '
-                      'name form only 0, another order 0, other differences 0, only in the old folder 0, only in '
-                      'the new folder 1', out)
+                      'name form only 0, another order 0, other differences 0, test classes with datapoints in '
+                      'another order 0, only in the old folder 0, only in the new folder 1', out)
         self.assertIn('only in the new folder: test class /src/test/java/p/BTestSTARSplitTest.java (1 datapoints)', out)
         self.assertNotIn('problem: ', out)
 
@@ -1057,6 +1064,23 @@ class WholeToolTest(unittest.TestCase):
         self.assertIn('same content in another order: 1 datapoints in 1 classes', out)
         self.assertIn('another order: /src/test/java/p/ATestSTARSplitTest.java#t_split_0', out)
 
+    def test_the_objects_of_the_contextual_information_of_a_step_in_another_order(self):
+        # only the arrays inside the objects of `contextualInfos` are sorted, not the list of the objects
+        folders = []
+        for name, records, candidates in (('old', self.ORDER_OLD, self.ORDER_OLD_CANDIDATES),
+                                          ('new', self.ORDER_NEW, self.ORDER_NEW_CANDIDATES)):
+            steps = self.method_steps([], candidates)
+            context = steps[1]['contextualInfos']
+            context[0]['invokedMethods'] = records
+            second = {'infoType': 'METHOD_CALL', 'currentClasses': [], 'enumConstants': []}
+            context.insert(0 if name == 'new' else 1, second)
+            folders.append(self.dataset(name, [class_record('ATest', [tokens_datapoint('t_split_0', steps,
+                                                                                       signature=T_SPLIT['signature'])],
+                                                            TEST_CASES)]))
+        status, out = self.run_tool(*folders)
+        self.assertEqual(1, status, out)
+        self.assertIn('another order 0, other differences 1', out)
+
     def test_the_same_reordering_in_a_datapoint_without_a_test_method_removed(self):
         old_records = [r for r in self.ORDER_OLD if r['identifier'] not in ('testSetFormat', 'testSetFormat_split_0')]
         old_candidates = [c for c in self.ORDER_OLD_CANDIDATES if c != 'testSetFormat']
@@ -1081,6 +1105,105 @@ class WholeToolTest(unittest.TestCase):
         self.assertEqual(1, status, out)
         self.assertIn('another order 0, other differences 1', out)
         self.assertIn('#t_split_0 step 1 field nextPossibleJavaTokens', out)
+
+    # Fix round 2: the forms are never reduced in a file path nor in the identifier of the testClass record, and the
+    # line of a class has its own guard of the prefix class
+
+    PREFIX_FILE = '/src/test/java/p/ATestSTARSplitTestPrefix.java'
+    SPLIT_FILE = '/src/test/java/p/ATestSTARSplitTest.java'
+
+    def records(self, change_new):
+        """Two folders of one ATest datapoint; `change_new` changes the record of the new one."""
+        folders = []
+        for name in ('old', 'new'):
+            record = class_record('ATest', [tokens_datapoint('t_split_0', copy.deepcopy(self.NEW_STEPS))])
+            if name == 'new':
+                change_new(record)
+            folders.append(self.dataset(name, [record]))
+        return self.run_tool(*folders, '--list-other')
+
+    def assert_not_a_name_form(self, out):
+        self.assertIn('differ only in the form of the name of their own test class: 0 datapoints, 0 class records', out)
+        self.assertNotIn('name form: ', out)
+
+    def test_the_prefix_file_path_of_the_test_class_changed_into_another_form(self):
+        status, out = self.records(lambda record: record['testClass'].update(prefixFilePath=self.SPLIT_FILE))
+        self.assertEqual(1, status, out)
+        self.assertIn(f'problem: oracles-datapoints-1-0.json: the testClass record of {self.SPLIT_FILE} differs', out)
+        self.assert_not_a_name_form(out)
+
+    def test_the_prefix_file_path_of_a_datapoint_changed_into_another_form(self):
+        def change(record):
+            record['datapoints'][0]['testPrefix']['prefixFilePath'] = self.SPLIT_FILE
+        old = class_record('ATest', [tokens_datapoint('t_split_0', copy.deepcopy(self.NEW_STEPS))])
+        old['datapoints'][0]['testPrefix']['prefixFilePath'] = self.PREFIX_FILE
+        new = copy.deepcopy(old)
+        change(new)
+        status, out = self.run_tool(self.dataset('old', [old]), self.dataset('new', [new]), '--list-other')
+        self.assertEqual(1, status, out)
+        self.assertIn('name form only 0, another order 0, other differences 1', out)
+        self.assertIn('#t_split_0 step - field testPrefix', out)
+        self.assert_not_a_name_form(out)
+
+    def test_a_file_path_of_the_contextual_information_changed_into_another_form(self):
+        def steps(file):
+            steps_ = copy.deepcopy(self.NEW_STEPS)
+            steps_[1]['contextualInfos'][0]['currentClasses'] = [{'identifier': 'Helper', 'filePath': file, 'methods': []}]
+            return steps_
+        old = class_record('ATest', [tokens_datapoint('t_split_0', steps(self.SPLIT_FILE))])
+        new = class_record('ATest', [tokens_datapoint('t_split_0', steps('/src/test/java/p/ATest.java'))])
+        status, out = self.run_tool(self.dataset('old', [old]), self.dataset('new', [new]), '--list-other')
+        self.assertEqual(1, status, out)
+        self.assertIn('name form only 0, another order 0, other differences 1', out)
+        self.assertIn('#t_split_0 step 1 field contextualInfos', out)
+        self.assert_not_a_name_form(out)
+
+    def test_the_identifier_of_the_test_class_changed_into_another_form(self):
+        status, out = self.records(lambda record: record['testClass'].update(identifier='ATestSTARSplitTestPrefix'))
+        self.assertEqual(1, status, out)
+        self.assertIn(f'problem: oracles-datapoints-1-0.json: the testClass record of {self.SPLIT_FILE} differs', out)
+        self.assertIn(f'problem: oracles-datapoints-1-0.json: the testClass record of {self.SPLIT_FILE} names the prefix '
+                      f'class in the new folder (1 strings outside prefixFilePath)', out)
+        self.assert_not_a_name_form(out)
+
+    def test_a_type_record_that_differs_only_in_the_form_of_the_name_is_still_a_name_form(self):
+        def accept(type_):
+            return {'identifier': 'accept', 'signature': 'void accept(Consumer c)',
+                    'parameters': [{'name': 'c', 'type': {'identifier': type_, 'isVoid': False}}]}
+        folders = []
+        for name, type_ in (('old', 'Consumer<ATest>'), ('new', 'Consumer<ATestSTARSplitTest>')):
+            steps = copy.deepcopy(self.NEW_STEPS)
+            steps[1]['contextualInfos'][0]['invokedMethods'] = [accept(type_)]
+            record = class_record('ATest', [tokens_datapoint('t_split_0', steps)])
+            record['testClass']['auxiliaryMethods'] = [accept(type_)]
+            folders.append(self.dataset(name, [record]))
+        status, out = self.run_tool(*folders, '--list-other')
+        self.assertEqual(0, status, out)
+        self.assertIn('name form only 1, another order 0, other differences 0', out)
+        self.assertIn('differ only in the form of the name of their own test class: 1 datapoints, 1 class records', out)
+
+    def test_a_new_test_class_record_that_names_the_prefix_class(self):
+        folders = []
+        for name, body in (('old', '{ return ATestSTARSplitTest.LIMIT; }'), ('new', '{ return ATestSTARSplitTestPrefix.LIMIT; }')):
+            record = class_record('ATest', [tokens_datapoint('t_split_0', copy.deepcopy(self.NEW_STEPS))])
+            record['testClass']['auxiliaryMethods'] = [{'identifier': 'limit', 'signature': 'int limit()', 'body': body}]
+            folders.append(self.dataset(name, [record]))
+        status, out = self.run_tool(*folders, '--list-other')
+        self.assertEqual(1, status, out)
+        self.assertIn(f'problem: oracles-datapoints-1-0.json: the testClass record of {self.SPLIT_FILE} names the prefix '
+                      f'class in the new folder (1 strings outside prefixFilePath)', out)
+        self.assert_not_a_name_form(out)
+
+    def test_a_focal_class_record_that_names_the_prefix_class_in_both_folders(self):
+        folders = []
+        for name in ('old', 'new'):
+            record = class_record('ATest', [tokens_datapoint('t_split_0', copy.deepcopy(self.NEW_STEPS))])
+            record['focalClass']['fields'] = [{'declarator': 'ATestSTARSplitTestPrefix helper'}]
+            folders.append(self.dataset(name, [record]))
+        status, out = self.run_tool(*folders)
+        self.assertEqual(1, status, out)
+        self.assertIn(f'problem: oracles-datapoints-1-0.json: the focalClass record of {self.SPLIT_FILE} names the prefix '
+                      f'class in the new folder (1 strings outside prefixFilePath)', out)
 
     def test_a_class_record_that_differs_only_in_the_form_of_the_name_of_the_own_test_class(self):
         records = []

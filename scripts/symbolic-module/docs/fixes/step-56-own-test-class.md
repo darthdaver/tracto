@@ -282,9 +282,14 @@ every generated form of the own test class (a whole identifier) is replaced by t
 the other replacements. A datapoint or a test class record that is not equal under the rules above but is equal by
 these md5s is counted (`differ only in the form of the name of their own test class: <n> datapoints, <k> class
 records`; a datapoint as `name form only` in the counts line), listed by `--list-other` (`name form: <class file>#<test>`, `name
-form: <class file>`), and keeps the exit status 0. So that this cannot hide the prefix class, `CandidateLists.java`
-counts the strings of a datapoint, outside the fields `prefixFilePath`, that hold the name of the prefix class as a whole
-identifier (`prefixClassNamed`): in a new datapoint a count above 0 is another difference. **A test class that only one
+form: <class file>`), and keeps the exit status 0. The forms are never replaced in the value of a field `filePath` or
+`prefixFilePath`, wherever it is, nor in the top-level `identifier` of the testClass record (fix round 2: Task 14 never
+touches a file path or the name of the test class record; the `identifier` of a type record, `Consumer<ATest>`, is
+still reduced). So that this cannot hide the prefix class, `CandidateLists.java` counts the strings of a datapoint,
+outside the fields `prefixFilePath`, that hold the name of the prefix class as a whole identifier (`prefixClassNamed`):
+in a new datapoint a count above 0 is another difference; and it counts the same in the testClass record (without its
+`testCases`) and in the focalClass record of the line of a class (`testClassPrefixClassNamed`,
+`focalClassPrefixClassNamed`): in the new folder a count above 0 is a problem of structure, whatever the md5s. **A test class that only one
 folder has** no longer stops the comparison of its file: it is reported (`only in the new folder: test class <file> (<n>
 datapoints)`), its datapoints count as datapoints of that folder only, the exit status is 1, and every other test class
 of the file is compared, each with the test class of the same file of the other folder; the test classes that both
@@ -299,15 +304,18 @@ datapoint from which own test methods were removed (its old datapoint has `ownTe
 included, the datapoint is compared once more with its lists in a canonical order: the candidates of each step as
 multisets (the old list after all the removals, the new list without a generated name or a form of the own test class),
 and every other field by a third set of md5s of `CandidateLists.java` (`orderMd5`, `orderFields`, `orderSteps`: the md5s
-of the forms with every JSON array inside the field `contextualInfos` of a step, at any depth, its value included, sorted
-by the canonical JSON text of its elements; the arrays outside `contextualInfos` keep their order). A datapoint equal
+of the forms with every JSON array inside the objects of the field `contextualInfos` of a step, at any depth, sorted by
+the canonical JSON text of its elements; the list of those objects keeps its order, and so do the arrays outside
+`contextualInfos`; fix round 2 left the list of the objects out, the narrower rule: the ffmpeg datapoints of the corrected
+jar give the same 14 `another order` without its sort, every step there holding at most one object). A datapoint equal
 this way is counted (`same content in another order: <n> datapoints in <k> classes`), listed by `--list-other`
 (`another order: <class file>#<test>`), and keeps the exit status 0; for a datapoint from which no own test method was
 removed a list in another order stays another difference. The statuses are disjoint: each datapoint is counted once,
 under the first that holds of identical, changed as allowed, name form only, another order, other differences, and the
 counts line names the five (`compared N, identical I, changed as allowed A (…), name form only F, another order G, other
-differences O, …`; `other differences` also counts, as before, the test classes whose datapoints come in another
-order). Known limits, stated in the docstring: the class records of `fields[].clazz` are not searched for the test
+differences O, test classes with datapoints in another order C, …`): N = I + A + F + G + O. A test class whose
+datapoints come in another order is counted apart (C, fix round 2; before, it was added to O), still reported among the
+other differences and with exit status 1. Known limits, stated in the docstring: the class records of `fields[].clazz` are not searched for the test
 methods, and a test method with a test annotation is not in the set; a record of either that leaves the new datapoint is
 another difference.
 
@@ -323,6 +331,9 @@ differences are printed); 64 tests. Task 19: 100 tests; changed: the four tests 
 more field, `still_offered`, 0 there), the parsed lines of the unit tests carry the md5s of the forms (equal to the
 plain ones unless a test sets them). Fix round 1: 112 tests; changed: the expected counts lines name the five statuses,
 a datapoint of the name form is no longer counted as changed as allowed, the parsed lines carry the md5s of the order.
+Fix round 2: 120 tests; changed: the counts lines carry the count of the test classes with datapoints in another order
+(that test expects it there, not in `other`), the class lines written by the tests carry the two counts of the prefix
+class, the rule-4 mark test covers both marks.
 
 Sanity runs on real data: a tokens dataset of the jar of 2026-12-13 (`tmp/gen/ab/sel2-off/963617`) against itself:
 34 compared, 34 other differences (every datapoint offers its own test class), the prefix class renamed in 17 old

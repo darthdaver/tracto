@@ -41,12 +41,13 @@ import java.util.stream.Collectors;
  *   <li>{@code formsMd5}, {@code formsFields}, {@code formsSteps}: the same md5s computed after every form of the own
  *       test class (its original name followed by the suffix of a generated class, a whole identifier) was replaced by
  *       its original name in every string, after the other replacements (Task 14 names the own test class in two forms:
- *       a string literal keeps the original name, a type argument is renamed);</li>
+ *       a string literal keeps the original name, a type argument is renamed), but in the values of the fields
+ *       {@code filePath} and {@code prefixFilePath}, wherever they are;</li>
  *   <li>{@code orderMd5}, {@code orderFields}, {@code orderSteps}: the md5s of the forms with, in addition, every JSON
- *       array inside the field {@code contextualInfos} of a step, at any depth (the value of the field included), sorted
- *       by the canonical JSON text of its elements (their compact text, their own arrays sorted first, the fields of an
- *       object in their order); the arrays outside {@code contextualInfos} keep their order (rule 4 of
- *       candidates_check.py, another order);</li>
+ *       array inside the objects of the field {@code contextualInfos} of a step, at any depth, sorted by the canonical
+ *       JSON text of its elements (their compact text, their own arrays sorted first, the fields of an object in their
+ *       order); the list of those objects keeps its order, and so do the arrays outside {@code contextualInfos} (rule 4
+ *       of candidates_check.py, another order);</li>
  *   <li>{@code candidates}: the {@code nextPossibleProjectTokens} of each step ({@code null} for a step without that
  *       array);</li>
  *   <li>{@code ownClass}: the original name of the test class of the datapoint (the identifier of the test class
@@ -73,17 +74,25 @@ import java.util.stream.Collectors;
  * </ul>
  * After the datapoints of each test class record it prints one line {@code {"class": <file>, "testClass": <md5 of the
  * testClass without its "testCases">, "focalClass": <md5 of the focalClass, "-" if absent>, "formsTestClass": ...,
- * "formsFocalClass": ...}}, the last two computed after the forms of the own test class were replaced by its original
- * name, as for a datapoint. The test methods of a class are read from its {@code testClass}, which must come before its
- * {@code datapoints} in the record, and the signature of the test prefix of a datapoint from its {@code testPrefix},
- * which must come before its {@code tokenSteps}: otherwise the program exits with a message. Only one datapoint is
- * read at a time, as a stream; a method record or a class record of the contextual information is held in memory
- * while it is matched.
+ * "formsFocalClass": ..., "testClassPrefixClassNamed": ..., "focalClassPrefixClassNamed": ...}}: the md5s of the forms
+ * computed as for a datapoint, the top-level {@code identifier} of the testClass left as it is too; the last two count
+ * the strings of each record (the testClass without its {@code testCases}), outside the fields
+ * {@code prefixFilePath}, that hold the name of the prefix class as a whole identifier. The test methods of a class
+ * are read from its {@code testClass}, which must come before its {@code datapoints} in the record, and the signature
+ * of the test prefix of a datapoint from its {@code testPrefix}, which must come before its {@code tokenSteps}:
+ * otherwise the program exits with a message.
+ * <p>
+ * Memory: the datapoints are read one at a time, as a stream. What is held: the testClass record of the current test
+ * class whole (its {@code testCases} reduced to identifier, signature and one flag each) and its focalClass record
+ * whole, as bytes; one method record or class record of the contextual information while it is matched; and the whole
+ * value of {@code contextualInfos} of the current step, as bytes and as its canonical string (for the md5s of the
+ * order). Never more than one datapoint.
  */
 public class CandidateLists {
 
     private static final String CANDIDATES = "nextPossibleProjectTokens";
     private static final String PREFIX_FILE_PATH = "prefixFilePath";
+    private static final String FILE_PATH = "filePath";
     private static final String PREFIX_SUFFIX = "STARSplitTestPrefix";
     private static final String SPLIT_SUFFIX = "STARSplitTest";
     private static final List<String> GENERATED_SUFFIXES = List.of(PREFIX_SUFFIX, SPLIT_SUFFIX, "STARNormalizedTest");
@@ -163,8 +172,11 @@ public class CandidateLists {
         }
     }
 
+    /** The md5s of a class record (plain, forms, order) and the number of its strings that name the prefix class. */
+    private record Hashed(String[] md5s, int prefixClassNamed) {}
+
     /** The test class of a record: its file, its own test class, its test cases and the md5s of its record. */
-    private record TestClass(String file, OwnClass own, List<TestCase> testCases, String[] md5s) {
+    private record TestClass(String file, OwnClass own, List<TestCase> testCases, Hashed hashed) {
 
         /**
          * The testClass whose START_OBJECT is the current token of the parser (read up to its END_OBJECT); its md5s are
@@ -200,7 +212,7 @@ public class CandidateLists {
                 }
                 g.writeEndObject();
             }
-            return new TestClass(file, own, testCases, bufferedMd5s(bytes.toByteArray(), own));
+            return new TestClass(file, own, testCases, hashClassRecord(bytes.toByteArray(), own, true));
         }
     }
 
@@ -299,8 +311,17 @@ public class CandidateLists {
                 }
                 return;
             }
-            String text = p.getText();
-            if (own != null && !PREFIX_FILE_PATH.equals(p.currentName())) {
+            string(p.getText(), p.currentName(), true, targets);
+        }
+
+        /**
+         * Writes a string value of the field {@code field} to every target: renamed if asked (but in
+         * {@code prefixFilePath}), counted if it names the prefix class (but in {@code prefixFilePath}), and with the
+         * forms of the own test class replaced for the md5s of the forms and of the order when it is {@code reducible}
+         * and not the value of a field {@code filePath} or {@code prefixFilePath}.
+         */
+        private void string(String text, String field, boolean reducible, Md5s[] targets) throws IOException {
+            if (own != null && !PREFIX_FILE_PATH.equals(field)) {
                 if (own.namesPrefixClass(text)) {
                     prefixClassNamed++;
                 }
@@ -312,7 +333,8 @@ public class CandidateLists {
                     text = renamedText;
                 }
             }
-            String formsText = own == null ? text : own.formsReplaced(text);
+            boolean filePath = FILE_PATH.equals(field) || PREFIX_FILE_PATH.equals(field);
+            String formsText = own == null || filePath || !reducible ? text : own.formsReplaced(text);
             for (Md5s target : targets) {
                 target.plain.writeString(text);
                 target.forms.writeString(formsText);
@@ -333,10 +355,10 @@ public class CandidateLists {
         }
 
         /**
-         * Copies the value whose first token is the current token of the parser to every target; with {@code capture},
-         * keeps there the texts of its top-level string fields.
+         * Copies the value whose first token is the current token of the parser to every target; with
+         * {@code topStrings}, keeps there the texts of its top-level string fields.
          */
-        void copy(JsonParser p, Map<String, String> capture, Md5s... targets) throws IOException {
+        void copy(JsonParser p, Map<String, String> topStrings, Md5s... targets) throws IOException {
             int depth = 0;
             String field = null;
             JsonToken t = p.currentToken();
@@ -345,7 +367,7 @@ public class CandidateLists {
                 if (t.isStructStart()) depth++;
                 else if (t.isStructEnd()) depth--;
                 else if (t == JsonToken.FIELD_NAME && depth == 1) field = p.currentName();
-                else if (capture != null && t == JsonToken.VALUE_STRING && depth == 1 && field != null) capture.put(field, p.getText());
+                else if (topStrings != null && t == JsonToken.VALUE_STRING && depth == 1 && field != null) topStrings.put(field, p.getText());
                 if (depth == 0) break;
                 t = p.nextToken();
             }
@@ -480,16 +502,19 @@ public class CandidateLists {
                     }
                 }
                 OwnClass own = testClass == null ? null : testClass.own();
-                String[] testClassMd5s = testClass == null ? new String[] {"-", "-"} : testClass.md5s();
-                String[] focalClassMd5s = focalClass == null ? new String[] {"-", "-"} : bufferedMd5s(focalClass, own);
+                Hashed absent = new Hashed(new String[] {"-", "-", "-"}, 0);
+                Hashed testClassMd5s = testClass == null ? absent : testClass.hashed();
+                Hashed focalClassMd5s = focalClass == null ? absent : hashClassRecord(focalClass, own, false);
                 StringWriter line = new StringWriter();
                 try (JsonGenerator w = FACTORY.createGenerator(line)) {
                     w.writeStartObject();
                     w.writeStringField("class", testClass == null ? "?" : testClass.file());
-                    w.writeStringField("testClass", testClassMd5s[0]);
-                    w.writeStringField("focalClass", focalClassMd5s[0]);
-                    w.writeStringField("formsTestClass", testClassMd5s[1]);
-                    w.writeStringField("formsFocalClass", focalClassMd5s[1]);
+                    w.writeStringField("testClass", testClassMd5s.md5s()[0]);
+                    w.writeStringField("focalClass", focalClassMd5s.md5s()[0]);
+                    w.writeStringField("formsTestClass", testClassMd5s.md5s()[1]);
+                    w.writeStringField("formsFocalClass", focalClassMd5s.md5s()[1]);
+                    w.writeNumberField("testClassPrefixClassNamed", testClassMd5s.prefixClassNamed());
+                    w.writeNumberField("focalClassPrefixClassNamed", focalClassMd5s.prefixClassNamed());
                     w.writeEndObject();
                 }
                 out.println(line);
@@ -641,14 +666,33 @@ public class CandidateLists {
         return bytes.toByteArray();
     }
 
-    /** The md5s (plain, forms, order) of a value buffered by {@link #buffer}, its strings as they are (no renaming). */
-    private static String[] bufferedMd5s(byte[] value, OwnClass own) throws IOException {
+    /**
+     * The md5s (plain, forms, order) of a class record buffered by {@link #buffer}, its strings as they are (no
+     * renaming), and the number of its strings that name the prefix class; for the testClass record
+     * ({@code testClassRecord}) its top-level {@code identifier} keeps its form in the md5s of the forms.
+     */
+    private static Hashed hashClassRecord(byte[] value, OwnClass own, boolean testClassRecord) throws IOException {
         Md5s md5s = new Md5s();
+        Md5s[] targets = {md5s};
+        Copier copier = new Copier(own, false, false, List.of());
         try (JsonParser r = FACTORY.createParser(value)) {
-            r.nextToken();
-            new Copier(own, false, false, List.of()).copy(r, null, md5s);
+            if (r.nextToken() != JsonToken.START_OBJECT || !testClassRecord) {
+                copier.copy(r, null, targets);
+            } else {
+                copier.event(r, targets);
+                while (r.nextToken() == JsonToken.FIELD_NAME) {
+                    String field = r.currentName();
+                    copier.event(r, targets);
+                    if (r.nextToken() == JsonToken.VALUE_STRING && field.equals("identifier")) {
+                        copier.string(r.getText(), field, false, targets);
+                    } else {
+                        copier.copy(r, null, targets);
+                    }
+                }
+                copier.event(r, targets);
+            }
         }
-        return md5s.digests();
+        return new Hashed(md5s.digests(), copier.prefixClassNamed);
     }
 
     /** The texts of the given top-level fields of a buffered value that are strings (none if it is not an object). */
@@ -670,11 +714,20 @@ public class CandidateLists {
         return strings;
     }
 
-    /** The canonical JSON text of a value written by a generator: see {@link #canonical(JsonParser)}. */
+    /**
+     * The canonical text of the contextual information of a step, written by a generator: the canonical text (see
+     * {@link #canonical(JsonParser)}) of each of its objects, the list of the objects in its order.
+     */
     private static String canonical(byte[] value) throws IOException {
         try (JsonParser r = FACTORY.createParser(value)) {
-            r.nextToken();
-            return canonical(r);
+            if (r.nextToken() != JsonToken.START_ARRAY) {
+                return canonical(r);
+            }
+            List<String> objects = new ArrayList<>();
+            while (r.nextToken() != JsonToken.END_ARRAY) {
+                objects.add(canonical(r));
+            }
+            return "[" + String.join(",", objects) + "]";
         }
     }
 
