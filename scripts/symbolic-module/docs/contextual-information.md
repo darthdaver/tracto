@@ -59,6 +59,16 @@ library methods, the methods inherited from `Object` after every value.
 | focal class constructors | **no**: never read, although the prompt label says "Constructors and methods" | |
 | test class other test cases (`testCases`) | no | **contain the targets** (369 of 369 in uuid): must never be added to the prompt |
 
+*Note of 2026-12-15* (design item 25 of `docs/superpowers/specs/2026-12-11-selection-before-split-design.md`): the
+table above describes the data as it was written before that date. Since then a method or constructor of the test
+class (or of a type nested in it) that is a test method or holds an assertion is written without its body and its
+Javadoc (`"body": null`, `"javadoc": ""`): every record of `testCases`, which therefore no longer holds the targets; the
+records of `auxiliaryMethods` and `setupTearDownMethods` that hold an assertion; such methods in `testPrefix.invokedMethods`
+(the row "methods called in the prefix … body" no longer gives their body); and the same records in the contextual
+information of the token steps. Helpers and set-up methods without assertion, the methods of other classes and the
+initializers of the fields are written as before. Details and limits: `docs/oracles-dataset-config.md`, section
+"What a datapoint shows of its own test class".
+
 ## Dynamic information, by state of the partial oracle
 
 The state is what the symbolic module already knows at the step (today's `infoType`: `INIT`, `CLASS_CALL`, `FIELD_CALL`,

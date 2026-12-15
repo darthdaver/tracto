@@ -71,6 +71,14 @@ token of its target is missing from the candidates offered at that step). Measur
 | After Step 55 | the class names offered at a step in the order of `String.compareTo` (they were the keys of a `HashMap`, whose order depended on which test classes had been split: with the selection, 6 of the 2,820 oracles of the corpus check of 2026-12-11 had them in another order), and no generated class after the name of a package (jctools, 1 oracle); nothing else moves; A/B on the corpus: `docs/issta2027-dataset-numbers.md`, section 8; comparison of two tokens datasets under this rule: `tools/gen/candidates_check.py` |
 | After Step 56 | a split test never meets its own test class: its original name is no longer a class candidate (it was a class of the package; with the census exclusion of Task 13 no selected target names it), the test methods of the class are never offered nor described (annotated, test cases of the oracles stage such as an `@Override` test case of a superclass, their split copies and stubs, and the method a datapoint is made from; a method the split leaves whole, `@Override` and not `void` or with parameters, is a helper offered and described to the other datapoints of its class, fix round 2 of 2026-12-15: hidden from all of them before, the oracle `assertEquals(removeCommon(command).size(), 0)` of ffmpeg lost its step `removeCommon`; a value of the prefix class, `CalcTest other` in the test, wrote the bodies of the split tests, one holding the target of another, and the copies of an `@Override` test case were written into every step after `(`), and the records built from the prefix class file name the split class (`…STARSplitTestPrefix.CONTENT_LENGTH` 948 times in one project of the first pass); one project (963617, jar of the commit before vs this step): oracles identical, tokens 34 of 34 changed as allowed (246 steps lose the own test class, 17 datapoints renamed), 0 other differences; `docs/fixes/step-56-own-test-class.md` |
 
+*Note of 2026-12-15 on the row "After Step 56"* (design item 25 of
+`docs/superpowers/specs/2026-12-11-selection-before-split-design.md`): the bodies that row speaks of are no longer
+written. A method of the test class (or of a type nested in it) that is a test method or holds an assertion is now
+written without its body and its Javadoc in every place of a datapoint (the class record, where every record of
+`testCases` has no body, `testPrefix.invokedMethods`, and the contextual information of the token steps); a method
+the split leaves whole is still offered and described to the other datapoints of its class, without body when it
+holds an assertion. What the row measured is unchanged.
+
 Steps committed on 2026-11-05 (one commit each, a document each in `docs/fixes/`):
 
 | Step | What | Effect on the dataset |

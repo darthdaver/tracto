@@ -91,8 +91,37 @@ no parameter and no body). In the `invokedMethods` of a test prefix, the rule ap
 declared in a form of the test class (original, normalized, split or prefix class, in the package of the test class)
 or in a type nested in it at any depth (`TestClassScope.isOfTestClass`); it is judged on the split class before the
 targets are removed from it, and applied after the removal of the duplicates (the records and their order are those
-of before). Helpers and set-up methods without assertion are written in full. So no datapoint shows an oracle through
-the body of another method of its class, in particular an oracle the normalization copied from a helper.
+of before). Helpers and set-up methods without assertion are written in full.
+
+The token steps (the tokens dataset, and inference) follow the same rule in their contextual information: the record
+of a method or constructor declared in a form of the test class or in a type nested in it is written without body and
+Javadoc by the same predicate (`TestClassScope.bodyIsHidden`) in `invokedMethods`, in `invokedConstructors` and in the
+`methods` and `constructors` of the class records of `currentClasses`, `returnClasses` and `fields[].clazz`; a callable
+of the test class whose declaration cannot be read is written without body. The test methods of the class are left out
+of the context and of the candidates altogether (item 15); in a type nested in the test class only its methods with a
+test annotation are (a `@Test` of a `@Nested` class); its other methods stay, without body when they hold an assertion.
+
+So a datapoint shows no body of a method of its own test class (or of a type nested in it) that is a test method or
+holds an assertion, in particular not the helper an oracle was copied from by the normalization. What this does **not**
+cover:
+
+- the initializers of the fields: the `fields` records of a class record write each field with its initializer
+  (`declarator`), and so do those of the context; none is hidden (on the corpus none holds an assertion; the check tool
+  counts them, `tools/gen/candidates_check.py`, a note);
+- the methods of an ancestor of the test class or of another test class: they are context like the methods of any
+  other class, with their bodies, assertions included (the normalization copies no oracle from them);
+- a text that is only in a method of another class (JUnit's own code, a utility class, a base class: texts like
+  `assertEquals(expected, actual)`).
+
+A test case the split leaves whole (`@Override` only, with parameters or a returned value) is excluded by the census
+(`"excluded": "test-case-left-whole"`, design item 22): with a selection no datapoint is built for it. A full run
+without a selection still builds its datapoint, as before.
+
+How it is checked on one folder, without an earlier output: `tools/gen/candidates_check.py` (a folder compared with
+itself) fails on a class record that shows a body of `testCases` or a body with an assertion
+(`classRecordBodyWithAssertion`) and on a datapoint that shows, in its test prefix or its token steps, the body of a
+method that its class record has without body (`ownHiddenBodyShown`); `tools/gen/selection_check.py`, line `origins`,
+fails when the helper of a selected oracle (`inlinedFrom`) is not a record of the class record without body.
 
 ## Keys in detail
 
