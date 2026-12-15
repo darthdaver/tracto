@@ -121,12 +121,12 @@ public class OraclesDataset {
         logger.info("1. Repository classes analysis...");
         // Setup the repository root path for JavaParser
         JavaParserUtils.setRepoJavaParser(repoRootPath, classpath);
-        // The Java files that already have the name of a generated class (Task 16), from the root of the repository,
-        // sorted: listed before the stage deletes such files (the files of an earlier run) and writes its own. On a
-        // fresh copy of a clone a file listed is a class of the project that the module takes for a generated one;
-        // the stage goes on
+        // The Java files that already have the name of a generated class (Task 16), written as the other files of the
+        // statistics (the path from the root of the repository, with the leading slash), sorted: listed before the
+        // stage deletes such files (the files of an earlier run) and writes its own. On a fresh copy of a clone a file
+        // listed is a class of the project that the module takes for a generated one; the stage goes on
         List<String> generatedNamesAlreadyPresent = JavaFileCollector.collectGeneratedNamePaths(repoRootPath).stream()
-                .map(path -> repoRootPath.relativize(path).toString())
+                .map(path -> path.toString().replace(repoRootPath.toString(), ""))
                 .sorted()
                 .toList();
         if (!generatedNamesAlreadyPresent.isEmpty()) {

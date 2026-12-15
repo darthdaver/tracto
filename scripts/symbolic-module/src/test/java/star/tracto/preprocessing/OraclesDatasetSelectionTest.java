@@ -300,7 +300,7 @@ class OraclesDatasetSelectionTest {
 
             JsonNode listed = readJson(reported.statistics()).get("generatedNamesAlreadyPresent");
             assertNotNull(listed, "no generatedNamesAlreadyPresent in the statistics of " + label);
-            assertEquals("[\"src/test/java/com/acme/Odd_SplitTest.java\"]", listed.toString(), label);
+            assertEquals("[\"/src/test/java/com/acme/Odd_SplitTest.java\"]", listed.toString(), label);
             JsonNode none = readJson(plain.statistics()).get("generatedNamesAlreadyPresent");
             assertNotNull(none, "no generatedNamesAlreadyPresent in the statistics of " + label);
             assertEquals("[]", none.toString(), label);

@@ -324,8 +324,10 @@ are ordered by key; the round of a row is the number of rows before it with its 
 ordering by round and then by key, from 1. A row is selected when its rank is at most `max-rank` (with new tests: every
 eligible row).
 
-**The statistics** (`statistics-<id>.json`) get these keys, only with a selection. A row or a datapoint is named
-`<file>#<identifier>`, the identifier being `<test>_split_<index>`, or `<test>` for a test case left whole.
+**The statistics** (`statistics-<id>.json`) get these keys, only with a selection. A file is written, here and in the
+keys `classesNotNormalized` and `generatedNamesAlreadyPresent` below, as its path from the root of the repository with a
+leading `/` (`/src/test/java/com/acme/CalcTest.java`). A row or a datapoint is named `<file>#<identifier>`, the
+identifier being `<test>_split_<index>`, or `<test>` for a test case left whole.
 
 | Key | Content |
 |-----|---------|
@@ -346,9 +348,8 @@ With a selection, the existing key `oracleDatapoints` counts the datapoints writ
 
 With or without a selection (fix wave 2 after the final review 2, item 4), the statistics also get
 `classesNotNormalized`: the test classes dropped at normalization, by an exception or by a stack overflow (a
-`StackOverflowError` of the symbol solver), in the order met, each as `{"file": <the file of the class from the root of
-the repository>, "message": <the exception or error and its message, the path of the repository on the machine
-removed>}`; `[]` when none. Before, such a class left only a line in the log: no row in the census, not in
+`StackOverflowError` of the symbol solver), in the order met, each as `{"file": <the file of the class>, "message": <the
+exception or error and its message, the path of the repository on the machine removed>}`; `[]` when none. Before, such a class left only a line in the log: no row in the census, not in
 `classesNotListed`, no other entry. The list of the test classes the tokens stage could not process comes with the new
 layout of the datasets (part 2: `index.json` of the tokens dataset, `"failed": "<reason>"`); until then such a class
 leaves the line in the log of the tokens stage, and it is a class of the oracles dataset that the tokens dataset does
@@ -359,10 +360,11 @@ The classes the stage generates from a test class `<Test>` are `<Test>_Normalize
 was `STAR`: `<Test>STARNormalizedTest`, `<Test>STARSplitTest`, `<Test>STARSplitTestPrefix`). With or without a selection
 (Task 16), the statistics also get `generatedNamesAlreadyPresent`: the Java files of the repository whose name ends with
 `_NormalizedTest.java`, `_SplitTest.java` or `_SplitTestPrefix.java`, listed before the stage deletes the generated files
-of an earlier run and writes its own, as paths from the root of the repository, sorted; `[]` when none, and one warning
-in the log when not. On a fresh copy of a clone the list is empty; a file in it is a class of the project that the
-module takes for a generated one: it is deleted with the generated files of an earlier run, as before, and the stage
-goes on. A second run on the same copy lists the files of the first.
+of an earlier run and writes its own, as files, sorted; `[]` when none, and one warning in the log when not. On a fresh
+copy of a clone the list is empty; a file in it is a class of the project that the module takes for a generated one: it
+is deleted with the generated files of an earlier run, as before, and the stage goes on. A second run on the same copy
+lists the files of the first. A walk of the repository that fails stops the stage (logged, `UncheckedIOException`)
+instead of giving a partial list.
 
 The checks of a generation with the selection against the first pass: `tools/gen/selection_ab.sh` and
 `tools/gen/selection_check.py`.

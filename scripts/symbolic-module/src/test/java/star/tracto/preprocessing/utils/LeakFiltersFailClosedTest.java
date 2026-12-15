@@ -176,7 +176,8 @@ class LeakFiltersFailClosedTest {
     /**
      * M2, the collector of the declared methods: the test-method check of a method of another class (the focal class)
      * throws there, for a method only that collector lists, offered after a value of the class ({@code calc.}): the
-     * method is kept, as before.
+     * method is kept, as before. And the control of the test above: {@code provider}, whose check does not throw here,
+     * is offered after {@code self.}.
      */
     @Test
     void aMethodOfAnotherClassWhoseTestMethodCheckThrowsInTheCollectorOfTheDeclaredMethodsIsKept() throws IOException {
@@ -194,6 +195,10 @@ class LeakFiltersFailClosedTest {
         List<String> afterCalc = candidatesAfter(tokensDatapoint("testHelper_split_0"), "assertEquals(1,calc.");
         assertTrue(afterCalc.contains("make"), "make not offered after calc.: " + afterCalc);
         assertTrue(afterCalc.contains("value"), afterCalc.toString());
+        // The control of the test above: when its check does not throw, provider is offered after self. (by the
+        // collector of the declared methods only), so its absence there comes from the throw
+        List<String> afterSelf = candidatesAfter(tokensDatapoint("testHelper_split_0"), "assertEquals(1,calc.value()*self.");
+        assertTrue(afterSelf.contains("provider"), "provider not offered after self.: " + afterSelf);
     }
 
     // ---------------------------------------------------------------------------------------------------------

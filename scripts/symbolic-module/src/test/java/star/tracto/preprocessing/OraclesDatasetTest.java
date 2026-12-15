@@ -236,8 +236,8 @@ class OraclesDatasetTest {
         // lists them (Task 16, generatedNamesAlreadyPresent); the rest of the statistics has the same bytes
         ObjectMapper mapper = new ObjectMapper();
         assertEquals("[]", mapper.readTree(firstStatistics).get("generatedNamesAlreadyPresent").toString());
-        assertEquals("[\"src/test/java/com/acme/CalcTest_NormalizedTest.java\",\"src/test/java/com/acme/CalcTest_SplitTest.java\","
-                        + "\"src/test/java/com/acme/CalcTest_SplitTestPrefix.java\"]",
+        assertEquals("[\"/src/test/java/com/acme/CalcTest_NormalizedTest.java\",\"/src/test/java/com/acme/CalcTest_SplitTest.java\","
+                        + "\"/src/test/java/com/acme/CalcTest_SplitTestPrefix.java\"]",
                 mapper.readTree(secondStatistics).get("generatedNamesAlreadyPresent").toString());
         assertEquals(withoutTheLineOf("generatedNamesAlreadyPresent", firstStatistics),
                 withoutTheLineOf("generatedNamesAlreadyPresent", secondStatistics));
