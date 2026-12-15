@@ -68,8 +68,15 @@ class OraclesDatasetSelectionTest {
             assertFalse(statistics.has(key), "Key " + key + " only with a selection");
         }
         assertFalse(datapointNames(today).isEmpty());
-        // With every assertion selected the datapoints are those of today
-        assertEquals(datapointNames(today), datapointNames(everything));
+        // With every assertion selected the datapoints are those of today, but for the excluded rows (Task 20: the test
+        // case left whole of the fixture is excluded, a full run generates it)
+        Set<String> excluded = readCensus(everything).stream().filter(row -> !row.get("excluded").isNull())
+                .map(OraclesDatasetSelectionTest::name).collect(Collectors.toCollection(TreeSet::new));
+        assertEquals(Set.of(WHOLE), excluded);
+        assertTrue(datapointNames(today).containsAll(excluded));
+        Set<String> todayButExcluded = new TreeSet<>(datapointNames(today));
+        todayButExcluded.removeAll(excluded);
+        assertEquals(todayButExcluded, datapointNames(everything));
     }
 
     @Test
@@ -166,9 +173,12 @@ class OraclesDatasetSelectionTest {
         assertFalse(excluded.get("eligible").asBoolean());
         JsonNode statistics = readJson(run.statistics());
         assertEquals(1, statistics.get("assertionsExcluded").get("names-own-test-class").asInt());
-        assertEquals(1, statistics.get("assertionsExcluded").size());
-        // The fixture has 22 other assertions, all eligible (see theStatisticsCountTheSelection)
-        assertEquals(23, statistics.get("assertionsEligible").asInt());
+        // The test case left whole of the fixture is excluded too (Task 20)
+        assertEquals(1, statistics.get("assertionsExcluded").get("test-case-left-whole").asInt());
+        assertEquals(2, statistics.get("assertionsExcluded").size());
+        // The fixture has 22 other assertions, all eligible but the one of the test case left whole (see
+        // theStatisticsCountTheSelection)
+        assertEquals(22, statistics.get("assertionsEligible").asInt());
         assertEquals(24, statistics.get("assertionsListed").asInt());
         assertEquals(0, statistics.get("selectedWithoutDatapoint").size());
         assertEquals(0, statistics.get("targetMismatches").size());
@@ -232,13 +242,21 @@ class OraclesDatasetSelectionTest {
         assertEquals(10, statistics.get("selection").get("maxRank").asInt());
         assertEquals("kinds-v1", statistics.get("selection").get("rules").asText());
         assertEquals(0, statistics.get("selectedWithoutDatapoint").size());
-        assertEquals(0, statistics.get("datapointsNotSelected").size());
+        // The row of the test case left whole is excluded (Task 20; before, it was selected): the split keeps the test
+        // case whole in the split class of ShapeTest, whose testArea is selected, and its datapoint is built, not written
+        assertEquals("[\"/src/test/java/com/acme/ShapeTest.java#onValue\"]", statistics.get("datapointsNotSelected").toString());
+        assertEquals(1, statistics.get("assertionsExcluded").get("test-case-left-whole").asInt());
+        assertEquals(1, statistics.get("assertionsExcluded").size());
         assertEquals(0, statistics.get("targetMismatches").size());
         assertEquals(0, statistics.get("classFailures").size());
     }
 
+    /**
+     * Before Task 20 the row of a test case left whole was eligible and its selected datapoint was the one of a full run
+     * ({@code aTestCaseLeftWholeHasOneRowAndItsSelectedDatapointIsTheOneOfAFullRun}); now it is excluded.
+     */
     @Test
-    void aTestCaseLeftWholeHasOneRowAndItsSelectedDatapointIsTheOneOfAFullRun() throws IOException {
+    void aTestCaseLeftWholeHasOneExcludedRowAndNoDatapoint() throws IOException {
         Run full = run("full", COMMITTED_CONFIG, Optional.empty());
         Run selecting = run("selecting", config("all", 1000), Optional.empty());
 
@@ -246,10 +264,81 @@ class OraclesDatasetSelectionTest {
         assertEquals(1, rows.size());
         assertEquals(-1, rows.get(0).get("index").asInt());
         assertEquals("assertEquals(1, v);", rows.get(0).get("target").asText());
-        assertTrue(rows.get(0).get("selected").asBoolean());
-        JsonNode fullDatapoint = datapoints(full).get(WHOLE);
-        assertNotNull(fullDatapoint, "The full run has a datapoint for the test case left whole");
-        assertEquals(fullDatapoint.toString(), datapoints(selecting).get(WHOLE).toString());
+        assertEquals("test-case-left-whole", rows.get(0).get("excluded").asText());
+        assertTrue(rows.get(0).get("inlinedFrom").isNull());
+        assertFalse(rows.get(0).get("eligible").asBoolean());
+        assertFalse(rows.get(0).get("selected").asBoolean());
+        assertNotNull(datapoints(full).get(WHOLE), "The full run has a datapoint for the test case left whole");
+        // The split keeps the test case whole in its class: its datapoint is built and not written
+        assertNull(datapoints(selecting).get(WHOLE));
+        JsonNode statistics = readJson(selecting.statistics());
+        assertEquals("[\"/src/test/java/com/acme/ShapeTest.java#onValue\"]", statistics.get("datapointsNotSelected").toString());
+        assertEquals(0, statistics.get("selectedWithoutDatapoint").size());
+    }
+
+    @Test
+    void anOracleCopiedFromAHelperIsNotGeneratedAndAnotherOracleOfItsTestIs() throws IOException {
+        ExtraFiles counter = repo -> {
+            write(repo, "src/main/java/com/acme/Counter.java", """
+                    package com.acme;
+
+                    public class Counter {
+                        public int value() {
+                            return 3;
+                        }
+                    }
+                    """);
+            write(repo, "src/test/java/com/acme/CounterTest.java", """
+                    package com.acme;
+
+                    import org.junit.jupiter.api.Test;
+                    import static org.junit.jupiter.api.Assertions.*;
+
+                    public class CounterTest {
+                        private void check(Counter counter) {
+                            assertEquals(3, counter.value());
+                        }
+
+                        @Test
+                        public void testValue() {
+                            Counter counter = new Counter();
+                            check(counter);
+                            assertNotNull(counter);
+                        }
+                    }
+                    """);
+        };
+        Run run = run("run", config("all", 1000), Optional.empty(), counter);
+        Run full = run("full", COMMITTED_CONFIG, Optional.empty(), counter);
+
+        List<String> lines = Files.readAllLines(run.census());
+        assertFalse(lines.isEmpty());
+        for (String line : lines) {
+            assertTrue(line.contains(",\"inlinedFrom\":"), line);
+        }
+        Map<String, JsonNode> rows = new LinkedHashMap<>();
+        readCensus(run).stream().filter(row -> row.get("class").asText().equals("com.acme.CounterTest"))
+                .forEach(row -> rows.put(name(row), row));
+        assertEquals(List.of("com.acme.CounterTest#testValue_split_0", "com.acme.CounterTest#testValue_split_1"),
+                List.copyOf(rows.keySet()));
+        JsonNode copied = rows.get("com.acme.CounterTest#testValue_split_0");
+        assertEquals("assertEquals(3, counter.value());", copied.get("target").asText());
+        assertEquals("check(Counter)", copied.get("inlinedFrom").asText());
+        assertEquals("inlined-from-helper-method", copied.get("excluded").asText());
+        assertFalse(copied.get("selected").asBoolean());
+        JsonNode written = rows.get("com.acme.CounterTest#testValue_split_1");
+        assertTrue(written.get("inlinedFrom").isNull());
+        assertTrue(written.get("excluded").isNull());
+        assertTrue(written.get("selected").asBoolean());
+        // The selection writes the other oracle of the test only; a full run writes both
+        assertEquals(Set.of("com.acme.CounterTest#testValue_split_1"), datapointNames(run).stream()
+                .filter(name -> name.startsWith("com.acme.CounterTest#")).collect(Collectors.toSet()));
+        assertEquals(Set.of("com.acme.CounterTest#testValue_split_0", "com.acme.CounterTest#testValue_split_1"),
+                datapointNames(full).stream().filter(name -> name.startsWith("com.acme.CounterTest#")).collect(Collectors.toSet()));
+        JsonNode statistics = readJson(run.statistics());
+        assertEquals(1, statistics.get("assertionsExcluded").get("inlined-from-helper-method").asInt());
+        assertEquals(0, statistics.get("selectedWithoutDatapoint").size());
+        assertEquals(0, statistics.get("targetMismatches").size());
     }
 
     @Test

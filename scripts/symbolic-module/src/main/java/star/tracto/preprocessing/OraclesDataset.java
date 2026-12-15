@@ -13,6 +13,7 @@ import star.tracto.preprocessing.components.OracleDatapoint;
 import star.tracto.preprocessing.components.TestClazzDatapoints;
 import star.tracto.preprocessing.components.TestStats;
 import star.tracto.preprocessing.utils.JavaFileCollector;
+import star.tracto.preprocessing.utils.OracleOrigins;
 import star.tracto.preprocessing.utils.OracleSelection;
 import star.tracto.preprocessing.utils.TestUtils;
 import star.tracto.utils.ChunkedJsonArrayWriter;
@@ -178,6 +179,9 @@ public class OraclesDataset {
         statistics.put("perfectMatches", mappedTests.size());
         statistics.put("perfectMatchesNotFound", perfectMatchNotFounds.size());
         List<Pair<Path,Path>> normalizedTestFilePaths = new ArrayList<>();
+        // The origins of the rows of the census of each normalized class, by normalized file (for the selection; lookups
+        // only)
+        Map<Path, List<OracleOrigins.TestCase>> origins = new HashMap<>();
         List<TestStats> testStatsList = new ArrayList<>();
         // The test classes dropped at normalization, in the order met: their file and the message (fix wave 2)
         List<Map<String, String>> classesNotNormalized = new ArrayList<>();
@@ -197,17 +201,18 @@ public class OraclesDataset {
                         }
                     }
                 }
-                Pair<Path,List<TestStats>> normalizedTestClassresult = TestUtils.normalizeTest(
+                TestUtils.NormalizedTest normalizedTestClassresult = TestUtils.normalizeTestClass(
                         oraclesDatasetConfig,
                         repoRootPath,
                         testClassPath,
                         Paths.get(outputPath.toString(), "test-normalize", projectIdentifier),
                         testCaseFilterList
                 );
-                Path normalizedTestClassPath = normalizedTestClassresult.getValue0();
-                testStatsList.addAll(normalizedTestClassresult.getValue1());
+                Path normalizedTestClassPath = normalizedTestClassresult.path();
+                testStatsList.addAll(normalizedTestClassresult.testStats());
                 // Store the normalized test class path and the original test class path
                 normalizedTestFilePaths.add(new Pair<>(normalizedTestClassPath, testClassPath));
+                origins.put(normalizedTestClassPath, normalizedTestClassresult.origins());
             } catch (Exception | StackOverflowError e) {
                 logger.error("Error while normalizing test class: {}", testClassPath.toString().replace(repoRootPath.toString(), ""));
                 logger.error("Error message: {}", e.getMessage() != null ? e.getMessage() : e.toString());
@@ -232,7 +237,7 @@ public class OraclesDataset {
         OracleSelection selection = null;
         if (oraclesDatasetConfig.selection() != null) {
             logger.info("Selection of the assertions...");
-            selection = OracleSelection.of(oraclesDatasetConfig, repoRootPath, normalizedTestFilePaths, newTestsPath, projectIdentifier);
+            selection = OracleSelection.of(oraclesDatasetConfig, repoRootPath, normalizedTestFilePaths, origins, newTestsPath, projectIdentifier);
             selection.write(outputPath.resolve("oracles-census").resolve(projectIdentifier).resolve(String.format("census-%s.jsonl", projectIdentifier)));
             statistics.putAll(selection.statistics());
         }

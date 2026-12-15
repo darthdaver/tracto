@@ -15,6 +15,8 @@ import star.tracto.utils.javaParser.JavaParserUtils;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -41,6 +43,8 @@ class OracleCensusTest {
     Path tempDir;
 
     private FixtureRepo repo;
+    /** The origins of the classes normalized by the test, by normalized file. */
+    private final Map<Path, List<OracleOrigins.TestCase>> origins = new HashMap<>();
 
     @BeforeEach
     void setUp() throws IOException {
@@ -51,13 +55,19 @@ class OracleCensusTest {
     private Pair<Path, Path> normalized(String members) throws IOException {
         Path original = repo.writeTestClass("pkg/CalcTest.java", HEADER + "public class CalcTest {\n" + members + "\n}\n");
         repo.refreshParser();
-        Pair<Path, ?> result = TestUtils.normalizeTest(FixtureRepo.CONFIG, repo.root, original, repo.output, Optional.empty());
-        return Pair.with(result.getValue0(), original);
+        TestUtils.NormalizedTest result = TestUtils.normalizeTestClass(FixtureRepo.CONFIG, repo.root, original, repo.output, Optional.empty());
+        origins.put(result.path(), result.origins());
+        return Pair.with(result.path(), original);
     }
 
     private OracleCensus.Census list(OraclesDatasetConfig config, Pair<Path, Path> pair, Optional<Set<String>> newTests) {
+        return list(config, pair, origins, newTests);
+    }
+
+    private OracleCensus.Census list(OraclesDatasetConfig config, Pair<Path, Path> pair,
+                                     Map<Path, List<OracleOrigins.TestCase>> origins, Optional<Set<String>> newTests) {
         repo.refreshParser();
-        return OracleCensus.list(config, repo.root, List.of(pair), newTests);
+        return OracleCensus.list(config, repo.root, List.of(pair), origins, newTests);
     }
 
     private OracleCensus.Census list(String members) throws IOException {
@@ -101,7 +111,7 @@ class OracleCensusTest {
     }
 
     @Test
-    void theAssertionsOfAnInlinedHelperAreRowsOfTheTest() throws IOException {
+    void aRowCopiedFromAHelperHasItsOriginAndIsExcluded() throws IOException {
         OracleCensus.Census census = list("""
                 private void check(int x) {
                     assertEquals(1, x);
@@ -112,12 +122,217 @@ class OracleCensusTest {
                 public void testTwice() {
                     check(1);
                     check(1);
+                    assertNotNull("x");
                 }
                 """);
 
-        assertEquals(4, census.rows().size());
-        assertTrue(census.rows().stream().allMatch(r -> r.test().equals("testTwice")));
-        assertEquals(List.of(0, 1, 2, 3), census.rows().stream().map(CensusRow::index).toList());
+        // The rows are all there
+        List<CensusRow> rows = census.rows();
+        assertEquals(5, rows.size());
+        assertTrue(rows.stream().allMatch(r -> r.test().equals("testTwice")));
+        assertEquals(List.of(0, 1, 2, 3, 4), rows.stream().map(CensusRow::index).toList());
+        // Those of the helper have its signature and are excluded (the reason comes before the text shown by the helper)
+        for (CensusRow row : rows.subList(0, 4)) {
+            assertEquals("check(int)", row.inlinedFrom(), row.toString());
+            assertEquals(CensusRow.INLINED_FROM_HELPER_METHOD, row.excluded(), row.toString());
+            assertEquals("inlined-from-helper-method", row.excluded());
+            assertFalse(row.eligible(), row.toString());
+        }
+        // The row written in the test case has no origin
+        CensusRow written = rows.get(4);
+        assertEquals("assertNotNull(\"x\");", written.target());
+        assertNull(written.inlinedFrom());
+        assertNull(written.excluded());
+        assertTrue(written.eligible());
+        assertEquals(Map.of("inlined-from-helper-method", 4), census.assertionsExcluded());
+    }
+
+    @Test
+    void theFirstReasonThatAppliesIsWritten() throws IOException {
+        List<CensusRow> rows = list("""
+                static int three() {
+                    return 3;
+                }
+
+                private void check() {
+                    assertEquals(3, CalcTest.three());
+                }
+
+                @Override
+                public void onValue(int value) {
+                    assertEquals(3, CalcTest.three());
+                }
+
+                @Test
+                public void t() {
+                    check();
+                }
+                """).rows();
+
+        assertEquals(2, rows.size(), rows.toString());
+        CensusRow whole = rows.get(0);
+        assertEquals("onValue", whole.test());
+        assertEquals(CensusRow.TEST_CASE_LEFT_WHOLE, whole.excluded());
+        assertNull(whole.inlinedFrom());
+        CensusRow copied = rows.get(1);
+        assertEquals("t", copied.test());
+        assertEquals(CensusRow.NAMES_OWN_TEST_CLASS, copied.excluded());
+        assertEquals("check()", copied.inlinedFrom());
+        assertFalse(whole.eligible());
+        assertFalse(copied.eligible());
+    }
+
+    @Test
+    void originsThatDoNotAgreeExcludeTheRowsOfTheTestCase() throws IOException {
+        Pair<Path, Path> pair = normalized("""
+                @Test
+                public void first() {
+                    assertEquals(1, 1);
+                    assertTrue(true);
+                }
+
+                @Test
+                public void second() {
+                    assertEquals(2, 2);
+                }
+                """);
+        Path file = pair.getValue0();
+        assertEquals(List.of(new OracleOrigins.TestCase("first", Arrays.asList(null, null)),
+                new OracleOrigins.TestCase("second", Arrays.asList((String) null))), origins.get(file));
+        OracleOrigins.TestCase second = origins.get(file).get(1);
+
+        // No entry for the class: every row
+        assertJudged(list(FixtureRepo.CONFIG, pair, Map.of(), Optional.empty()).rows(), true, true);
+        // No element for the second test case
+        assertJudged(list(FixtureRepo.CONFIG, pair, Map.of(file, List.of(origins.get(file).get(0))), Optional.empty()).rows(),
+                false, true);
+        // The entry of the first test case has another name, another number of origins, a null list
+        for (OracleOrigins.TestCase wrong : List.of(new OracleOrigins.TestCase("other", Arrays.asList(null, null)),
+                new OracleOrigins.TestCase("first", Arrays.asList((String) null)),
+                new OracleOrigins.TestCase("first", Arrays.asList(null, null, null)),
+                new OracleOrigins.TestCase("first", null))) {
+            assertJudged(list(FixtureRepo.CONFIG, pair, Map.of(file, List.of(wrong, second)), Optional.empty()).rows(),
+                    true, false);
+        }
+        // The real origins: every row is judged normally
+        assertJudged(list(FixtureRepo.CONFIG, pair, Optional.empty()).rows(), false, false);
+    }
+
+    /** Asserts the three rows of first (two) and second (one): unknown origin or judged normally (eligible). */
+    private static void assertJudged(List<CensusRow> rows, boolean firstUnknown, boolean secondUnknown) {
+        assertEquals(List.of("first", "first", "second"), rows.stream().map(CensusRow::test).toList());
+        List<Boolean> unknown = List.of(firstUnknown, firstUnknown, secondUnknown);
+        for (int i = 0; i < rows.size(); i++) {
+            CensusRow row = rows.get(i);
+            if (unknown.get(i)) {
+                assertEquals(OracleOrigins.UNKNOWN, row.inlinedFrom(), row.toString());
+                assertEquals("<unknown>", row.inlinedFrom());
+                assertEquals(CensusRow.ORIGIN_UNKNOWN, row.excluded(), row.toString());
+                assertEquals("origin-unknown", row.excluded());
+                assertFalse(row.eligible(), row.toString());
+            } else {
+                assertNull(row.inlinedFrom(), row.toString());
+                assertNull(row.excluded(), row.toString());
+                assertTrue(row.eligible(), row.toString());
+            }
+        }
+    }
+
+    @Test
+    void aRowWhoseTextIsInAShownMethodIsExcluded() throws IOException {
+        List<CensusRow> rows = list("""
+                static int[] make() {
+                    return new int[4];
+                }
+
+                // @Test
+                public void testOld() {
+                    int[] r = make();
+                    assertEquals(4, r.length);
+                }
+
+                @Test
+                public void testNew() {
+                    int[] r = make();
+                    assertEquals(4, r.length);
+                    assertEquals(5, r.length + 1);
+                }
+                """).rows();
+
+        assertEquals(List.of("assertEquals(4, r.length);", "assertEquals(5, r.length + 1);"),
+                rows.stream().map(CensusRow::target).toList());
+        assertEquals(CensusRow.SHOWN_BY_METHOD_OF_TEST_CLASS, rows.get(0).excluded());
+        assertEquals("shown-by-method-of-test-class", rows.get(0).excluded());
+        assertNull(rows.get(0).inlinedFrom());
+        assertFalse(rows.get(0).eligible());
+        assertNull(rows.get(1).excluded());
+        assertTrue(rows.get(1).eligible());
+    }
+
+    @Test
+    void theShownTextIsComparedWithoutQualifierCommentsAndSpaces() throws IOException {
+        List<CensusRow> rows = list("""
+                private void old(int[] r) {
+                    Assert.assertEquals( 4, /* n */ r.length );
+                }
+
+                @Test
+                public void testNew() {
+                    int[] r = new int[4];
+                    assertEquals(4, r.length);
+                }
+                """).rows();
+
+        assertEquals(1, rows.size());
+        assertEquals(CensusRow.SHOWN_BY_METHOD_OF_TEST_CLASS, rows.get(0).excluded());
+    }
+
+    @Test
+    void aTextInATestMethodOrInACommentDoesNotExclude() throws IOException {
+        List<CensusRow> rows = list("""
+                @Test
+                public void testOther() {
+                    int[] r = new int[4];
+                    assertEquals(4, r.length);
+                }
+
+                /** assertEquals(4, r.length); */
+                private void helper() {
+                    // assertEquals(4, r.length);
+                    int x = 1; /* assertEquals(4, r.length); */
+                }
+
+                @Test
+                public void testNew() {
+                    int[] r = new int[4];
+                    assertEquals(4, r.length);
+                }
+                """).rows();
+
+        assertEquals(List.of("testOther", "testNew"), rows.stream().map(CensusRow::test).toList());
+        assertEquals(Arrays.asList(null, null), rows.stream().map(CensusRow::excluded).toList());
+        assertEquals(List.of(true, true), rows.stream().map(CensusRow::eligible).toList());
+    }
+
+    @Test
+    void aTextInAHookLeftWholeExcludes() throws IOException {
+        List<CensusRow> rows = list("""
+                @Override
+                public void onValue(int value) {
+                    assertEquals(3, value);
+                }
+
+                @Test
+                public void testValue() {
+                    int value = 3;
+                    assertEquals(3, value);
+                }
+                """).rows();
+
+        assertEquals(List.of("onValue", "testValue"), rows.stream().map(CensusRow::test).toList());
+        assertEquals(CensusRow.TEST_CASE_LEFT_WHOLE, rows.get(0).excluded());
+        assertEquals(CensusRow.SHOWN_BY_METHOD_OF_TEST_CLASS, rows.get(1).excluded());
+        assertEquals("assertEquals(3, value);", rows.get(1).target());
     }
 
     @Test
@@ -190,7 +405,7 @@ class OracleCensusTest {
         repo.refreshParser();
 
         OracleCensus.Census census = OracleCensus.list(FixtureRepo.CONFIG, repo.root,
-                List.of(Pair.with(brokenNormalized, brokenOriginal), good), Optional.empty());
+                List.of(Pair.with(brokenNormalized, brokenOriginal), good), origins, Optional.empty());
 
         assertEquals(List.of("fine"), census.rows().stream().map(CensusRow::test).toList());
         assertEquals(List.of("/src/test/java/pkg/BrokenTest.java"), census.classesNotListed());
@@ -240,11 +455,13 @@ class OracleCensusTest {
     void theFileHasOneLinePerRowAndReadsBack() throws IOException {
         List<CensusRow> rows = List.of(
                 new CensusRow("pkg.A", "/src/test/java/pkg/A.java", "t", 0, 0,
-                        "assertEquals(\"a\\nb é \\\"q\\\"\", x);", "g", "v", true, null, null, null, false),
+                        "assertEquals(\"a\\nb é \\\"q\\\"\", x);", "g", "v", true, null, null, null, null, false),
                 new CensusRow("pkg.A", "/src/test/java/pkg/A.java", "t", 0, 1,
-                        "assertEquals(\"a\nb\", x);", "g", "v", true, null, "abc", 1, true),
+                        "assertEquals(\"a\nb\", x);", "g", "v", true, null, null, "abc", 1, true),
                 new CensusRow("pkg.A", "/src/test/java/pkg/A.java", "t", 0, 2,
-                        "assertEquals(3, A.three());", "g", "v", false, OwnTestClass.REASON, null, null, false));
+                        "assertEquals(3, A.three());", "g", "v", false, OwnTestClass.REASON, null, null, null, false),
+                new CensusRow("pkg.A", "/src/test/java/pkg/A.java", "t", 0, 3,
+                        "check(x);", "g", "v", false, CensusRow.INLINED_FROM_HELPER_METHOD, "check(Invocation)", null, null, false));
         Path file = tempDir.resolve("census/census-x.jsonl");
 
         OracleCensus.write(file, rows);
@@ -256,9 +473,35 @@ class OracleCensusTest {
             assertEquals(rows.get(i), mapper.readValue(lines.get(i), CensusRow.class));
         }
         assertFalse(Files.readString(file).contains("\r"));
-        assertTrue(lines.get(2).contains("\"eligible\":false,\"excluded\":\"names-own-test-class\",\"key\":null,"
-                + "\"rank\":null,\"selected\":false"), lines.get(2));
-        assertTrue(lines.get(0).contains("\"excluded\":null"), lines.get(0));
+        assertTrue(lines.get(2).contains("\"eligible\":false,\"excluded\":\"names-own-test-class\",\"inlinedFrom\":null,"
+                + "\"key\":null,\"rank\":null,\"selected\":false"), lines.get(2));
+        assertTrue(lines.get(0).contains("\"excluded\":null,\"inlinedFrom\":null,\"key\":null,"), lines.get(0));
+        assertTrue(lines.get(3).contains("\"excluded\":\"inlined-from-helper-method\",\"inlinedFrom\":\"check(Invocation)\","
+                + "\"key\":null,"), lines.get(3));
+    }
+
+    @Test
+    void theFileHasTheOriginOfEveryRow() throws IOException {
+        OracleCensus.Census census = list("""
+                private void check(int x) {
+                    assertEquals(1, x);
+                }
+
+                @Test
+                public void t() {
+                    check(1);
+                    assertNotNull("x");
+                }
+                """);
+        Path file = tempDir.resolve("census/census-y.jsonl");
+
+        OracleCensus.write(file, census.rows());
+
+        List<String> lines = Files.readAllLines(file);
+        assertEquals(2, lines.size());
+        assertTrue(lines.get(0).contains(",\"excluded\":\"inlined-from-helper-method\",\"inlinedFrom\":\"check(int)\",\"key\":null,"),
+                lines.get(0));
+        assertTrue(lines.get(1).contains(",\"excluded\":null,\"inlinedFrom\":null,\"key\":null,"), lines.get(1));
     }
 
     @Test
@@ -345,16 +588,17 @@ class OracleCensusTest {
         List<CensusRow> rows = list(FixtureRepo.CONFIG, pair, Optional.empty()).rows();
 
         assertEquals(4, rows.size(), rows.toString());
-        // Every row that names the class (the first, the second and the one left whole) is excluded; the third is not
-        assertEquals(List.of(OwnTestClass.REASON, OwnTestClass.REASON, "-", OwnTestClass.REASON),
+        // Every row that names the class (the first, the second) is excluded; the third is not; the one left whole is
+        // excluded for that first (Task 20: a test case left whole is excluded before the name of the class is checked)
+        assertEquals(List.of(OwnTestClass.REASON, OwnTestClass.REASON, "-", CensusRow.TEST_CASE_LEFT_WHOLE),
                 rows.stream().map(r -> r.excluded() == null ? "-" : r.excluded()).toList());
         assertEquals(List.of(false, false, true, false), rows.stream().map(CensusRow::eligible).toList());
 
         OracleCensus.Census withNewTests = list(FixtureRepo.CONFIG, pair,
                 Optional.of(Set.of("pkg.CalcTest#testThree", "pkg.CalcTest#onValue")));
         assertEquals(List.of(false, false, true, false), withNewTests.rows().stream().map(CensusRow::eligible).toList());
-        assertEquals(Map.of(OwnTestClass.REASON, 3), withNewTests.assertionsExcluded());
-        assertEquals(Map.of(OwnTestClass.REASON, 3), list(members).assertionsExcluded());
+        assertEquals(Map.of(OwnTestClass.REASON, 2, CensusRow.TEST_CASE_LEFT_WHOLE, 1), withNewTests.assertionsExcluded());
+        assertEquals(Map.of(OwnTestClass.REASON, 2, CensusRow.TEST_CASE_LEFT_WHOLE, 1), list(members).assertionsExcluded());
         assertEquals(Map.of(), list(FixtureRepo.CONFIG, pair, Optional.of(Set.of("pkg.CalcTest#other"))).assertionsExcluded());
     }
 
@@ -409,7 +653,7 @@ class OracleCensusTest {
     }
 
     @Test
-    void aTestCaseLeftWholeHasOneRowForItsLastAssertion() throws IOException {
+    void aTestCaseLeftWholeIsExcluded() throws IOException {
         OracleCensus.Census census = list("""
                 @Override
                 public void setValue(int value) {
@@ -444,8 +688,14 @@ class OracleCensusTest {
         assertEquals(0, whole.testOrdinal());
         assertEquals("assertEquals(1, value, \"one\");", whole.target());
         assertEquals("assertEquals(<number>, <name>, <string>)", whole.group());
+        assertEquals(CensusRow.TEST_CASE_LEFT_WHOLE, whole.excluded());
+        assertEquals("test-case-left-whole", whole.excluded());
+        assertFalse(whole.eligible());
+        assertNull(whole.inlinedFrom());
         assertEquals(List.of(0, 1), census.rows().subList(1, 3).stream().map(CensusRow::index).toList());
+        assertEquals(List.of(true, true), census.rows().subList(1, 3).stream().map(CensusRow::eligible).toList());
         assertEquals(List.of(), census.testCasesNotListed());
+        assertEquals(Map.of("test-case-left-whole", 1), census.assertionsExcluded());
     }
 
     @Test
@@ -499,6 +749,6 @@ class OracleCensusTest {
     }
 
     private static CensusRow row(String clazz, String file, String test, int ordinal, int index, boolean selected) {
-        return new CensusRow(clazz, file, test, ordinal, index, "t", "g", "v", true, null, "k", 1, selected);
+        return new CensusRow(clazz, file, test, ordinal, index, "t", "g", "v", true, null, null, "k", 1, selected);
     }
 }

@@ -13,8 +13,8 @@ import java.util.Set;
  */
 final class OwnTestClass {
 
-    /** The reason of an excluded census row. */
-    static final String REASON = "names-own-test-class";
+    /** The reason of an excluded census row ({@link CensusRow#NAMES_OWN_TEST_CLASS}, where the reasons are listed). */
+    static final String REASON = CensusRow.NAMES_OWN_TEST_CLASS;
 
     private static final List<String> SUFFIXES = List.of(
             NamingConvention.NORMALIZED_TEST_CLASS.getConventionName(),

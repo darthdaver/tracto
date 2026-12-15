@@ -13,6 +13,7 @@ import star.tracto.preprocessing.components.OracleDatapoint;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -32,6 +33,8 @@ class OracleSelectionTest {
     Path tempDir;
 
     private FixtureRepo repo;
+    /** The origins of the classes normalized by the test, by normalized file. */
+    private final Map<Path, List<OracleOrigins.TestCase>> origins = new HashMap<>();
 
     @BeforeEach
     void setUp() throws IOException {
@@ -103,7 +106,7 @@ class OracleSelectionTest {
                 }
                 """);
         OracleSelection selection = OracleSelection.of(new ConfigBuilder().selection(SELECTION).build(), repo.root, List.of(pair),
-                Optional.empty(), "p");
+                origins, Optional.empty(), "p");
         List<OracleDatapoint> datapoints = List.of(datapoint("t_split_0", "assertEquals(1, 1);"),
                 datapoint("t_split_1", "assertEquals(3, 3);"), datapoint("u", "assertTrue(true);"));
 
@@ -130,7 +133,7 @@ class OracleSelectionTest {
                 }
                 """);
         OracleSelection selection = OracleSelection.of(new ConfigBuilder().selection(SELECTION).build(), repo.root, List.of(pair),
-                Optional.empty(), "p");
+                origins, Optional.empty(), "p");
 
         assertEquals(List.of("/src/test/java/pkg/ATest.java#t_split_0"),
                 selection.datapointStatistics().get("selectedWithoutDatapoint"));
@@ -153,8 +156,8 @@ class OracleSelectionTest {
         OraclesDatasetConfig strict = new ConfigBuilder().numAssertionsMatch(NumAssertionsMatchStrategyType.STRICT).selection(SELECTION).build();
         Path newTests = Files.writeString(tempDir.resolve("new-tests.txt"), "pkg.ATest#fine\n\npkg.ATest#gone\npkg.ATest#fine\n");
 
-        Map<String, Object> withNewTests = OracleSelection.of(strict, repo.root, List.of(pair), Optional.of(newTests), "p").statistics();
-        Map<String, Object> without = OracleSelection.of(strict, repo.root, List.of(pair), Optional.empty(), "p").statistics();
+        Map<String, Object> withNewTests = OracleSelection.of(strict, repo.root, List.of(pair), origins, Optional.of(newTests), "p").statistics();
+        Map<String, Object> without = OracleSelection.of(strict, repo.root, List.of(pair), origins, Optional.empty(), "p").statistics();
 
         assertEquals(1, withNewTests.get("testCasesNotListed"));
         assertEquals(List.of("/src/test/java/pkg/ATest.java#refused"), withNewTests.get("testCasesNotListedNames"));
@@ -175,11 +178,58 @@ class OracleSelectionTest {
         Pair<Path, Path> outside = Pair.with(tempDir.resolve("BTest_NormalizedTest.java"), Path.of("relative/BTest.java"));
 
         OracleSelection selection = OracleSelection.of(new ConfigBuilder().selection(SELECTION).build(), repo.root,
-                List.of(outside, good), Optional.empty(), "p");
+                List.of(outside, good), origins, Optional.empty(), "p");
 
         assertEquals(List.of("relative/BTest.java"), selection.statistics().get("classesNotListed"));
         assertEquals(Map.of(0, java.util.Set.of(0)), selection.selectedOf(good.getValue0()));
         assertEquals(Map.of(), selection.selectedOf(outside.getValue0()));
+    }
+
+    @Test
+    void theExcludedRowsAreCountedByReason() throws IOException {
+        Pair<Path, Path> pair = normalized("pkg/ATest.java", """
+                static int three() {
+                    return 3;
+                }
+
+                private void check(int x) {
+                    assertEquals(1, x);
+                }
+
+                @Override
+                public void onValue(int value) {
+                    assertEquals(3, value);
+                }
+
+                @Test
+                public void t() {
+                    int a = 1;
+                    check(a);
+                    assertEquals(3, ATest.three());
+                    assertTrue(a > 0);
+                }
+
+                @Test
+                public void u() {
+                    int b = 1;
+                    check(b);
+                }
+                """);
+        OraclesDatasetConfig config = new ConfigBuilder().selection(SELECTION).build();
+        Path newTests = Files.writeString(tempDir.resolve("new-tests.txt"), "pkg.ATest#t\n");
+
+        Map<String, Object> statistics = OracleSelection.of(config, repo.root, List.of(pair), origins, Optional.empty(), "p")
+                .statistics();
+        Map<String, Object> withNewTests = OracleSelection.of(config, repo.root, List.of(pair), origins, Optional.of(newTests), "p")
+                .statistics();
+
+        assertEquals(5, statistics.get("assertionsListed"));
+        assertEquals(1, statistics.get("assertionsEligible"));
+        assertEquals(Map.of(CensusRow.INLINED_FROM_HELPER_METHOD, 2, CensusRow.NAMES_OWN_TEST_CLASS, 1,
+                CensusRow.TEST_CASE_LEFT_WHOLE, 1), statistics.get("assertionsExcluded"));
+        // With new tests only the excluded rows of the new tests are counted
+        assertEquals(Map.of(CensusRow.INLINED_FROM_HELPER_METHOD, 1, CensusRow.NAMES_OWN_TEST_CLASS, 1),
+                withNewTests.get("assertionsExcluded"));
     }
 
     // ------------------------------------------------------------------------------------------- helpers
@@ -197,13 +247,14 @@ class OracleSelectionTest {
                 }
                 """.formatted(simpleName, members));
         repo.refreshParser();
-        Pair<Path, ?> result = TestUtils.normalizeTest(FixtureRepo.CONFIG, repo.root, original, repo.output, Optional.empty());
+        TestUtils.NormalizedTest result = TestUtils.normalizeTestClass(FixtureRepo.CONFIG, repo.root, original, repo.output, Optional.empty());
+        origins.put(result.path(), result.origins());
         repo.refreshParser();
-        return Pair.with(result.getValue0(), original);
+        return Pair.with(result.path(), original);
     }
 
     private static CensusRow row(String test, int ordinal, int index, String target, boolean selected) {
-        return new CensusRow("pkg.A", FILE, test, ordinal, index, target, "g", "v", true, null, "k", 1, selected);
+        return new CensusRow("pkg.A", FILE, test, ordinal, index, target, "g", "v", true, null, null, "k", 1, selected);
     }
 
     private static OracleDatapoint datapoint(String identifier, String target) {

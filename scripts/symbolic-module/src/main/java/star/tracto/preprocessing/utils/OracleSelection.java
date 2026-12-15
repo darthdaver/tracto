@@ -60,20 +60,25 @@ public final class OracleSelection {
      * @param config                     the configuration, with a {@code selection}
      * @param repoRootPath               the root of the repository
      * @param normalizedAndOriginalPaths the pairs (normalized class file, original class file)
+     * @param origins                    the origins of the rows of each normalized class, by normalized file, as the
+     *                                   normalization computed them ({@link TestUtils.NormalizedTest#origins()}): the
+     *                                   rows copied from a helper method are excluded, and so are the rows of a test case
+     *                                   the origins do not cover ({@link OracleCensus#list})
      * @param newTestsPath               the "new tests" file; when present only its test cases are eligible and all of
      *                                   their assertions are selected, otherwise the ranks up to the {@code max-rank}
      * @param projectIdentifier          the identifier of the project (part of the seeded key)
      * @return the selection
      */
     public static OracleSelection of(OraclesDatasetConfig config, Path repoRootPath,
-                                     List<Pair<Path, Path>> normalizedAndOriginalPaths, Optional<Path> newTestsPath,
+                                     List<Pair<Path, Path>> normalizedAndOriginalPaths,
+                                     Map<Path, List<OracleOrigins.TestCase>> origins, Optional<Path> newTestsPath,
                                      String projectIdentifier) {
         SelectionConfig selection = config.selection();
         if (selection == null) {
             throw new IllegalArgumentException("The configuration has no \"selection\".");
         }
         Optional<Set<String>> newTests = newTestsPath.map(NewTests::read);
-        OracleCensus.Census census = OracleCensus.list(config, repoRootPath, normalizedAndOriginalPaths, newTests);
+        OracleCensus.Census census = OracleCensus.list(config, repoRootPath, normalizedAndOriginalPaths, origins, newTests);
         Integer maxRank = newTestsPath.isPresent() ? null : selection.maxRank();
         List<CensusRow> ranked = OracleRanking.rank(census.rows(), selection.seed(), projectIdentifier, maxRank);
         OracleSelection result = new OracleSelection(selection, newTests.map(Set::size).orElse(null), census, ranked);
@@ -196,7 +201,7 @@ public final class OracleSelection {
 
     /**
      * The numbers of the selection, for the statistics of the stage: the selection itself, the assertions listed,
-     * eligible, excluded (by reason, those that today's rule alone would make eligible) and selected, the groups of the eligible ones, the test cases not listed (with their names), the new
+     * eligible, excluded (by reason, see {@link CensusRow#excluded}; those that today's rule alone would make eligible) and selected, the groups of the eligible ones, the test cases not listed (with their names), the new
      * tests given (with a "new tests" file only) and not listed, and the classes the census could not read.
      */
     public Map<String, Object> statistics() {

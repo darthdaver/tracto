@@ -258,7 +258,7 @@ class StackOverflowRecoveryTest {
     @Test
     void aStackOverflowInTheNormalizationOfOneClassDropsOnlyThatClass() throws IOException {
         try (MockedStatic<TestUtils> ignored = Mockito.mockStatic(TestUtils.class, throwsFor(inv ->
-                inv.getMethod().getName().equals("normalizeTest") && fileName(inv, 2).startsWith("BetaTest")))) {
+                inv.getMethod().getName().equals("normalizeTestClass") && fileName(inv, 2).startsWith("BetaTest")))) {
             generateOracles(selectionConfig());
         }
 
@@ -285,10 +285,10 @@ class StackOverflowRecoveryTest {
                 .toList();
         assertEquals(2, walked.size(), walked.toString());
         try (MockedStatic<TestUtils> ignored = Mockito.mockStatic(TestUtils.class, invocation -> {
-            if (invocation.getMethod().getName().equals("normalizeTest") && fileName(invocation, 2).startsWith("AlphaTest")) {
+            if (invocation.getMethod().getName().equals("normalizeTestClass") && fileName(invocation, 2).startsWith("AlphaTest")) {
                 throw new IllegalStateException("not normalized: " + invocation.getArgument(2));
             }
-            if (invocation.getMethod().getName().equals("normalizeTest") && fileName(invocation, 2).startsWith("BetaTest")) {
+            if (invocation.getMethod().getName().equals("normalizeTestClass") && fileName(invocation, 2).startsWith("BetaTest")) {
                 throw new StackOverflowError();
             }
             return invocation.callRealMethod();

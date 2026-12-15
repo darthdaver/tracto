@@ -193,9 +193,44 @@ public class TestUtils {
      * @param testFilePath the path to the test class file
      * @param outputPath the path to the normalized test class file
      * @param testCaseFilterList the list of test cases to process in the class
-     * @return the path to the normalized test class file
+     * @return the path to the normalized test class file and the statistics of its test cases
+     * @see #normalizeTestClass
      */
     public static Pair<Path, List<TestStats>> normalizeTest(
+            OraclesDatasetConfig config,
+            Path repoRootPath,
+            Path testFilePath,
+            Path outputPath,
+            Optional<List<RepositoryTrack.TestCase>> testCaseFilterList
+    ) {
+        NormalizedTest normalized = normalizeTestClass(config, repoRootPath, testFilePath, outputPath, testCaseFilterList);
+        return new Pair<>(normalized.path(), normalized.testStats());
+    }
+
+    /**
+     * The result of the normalization of a test class.
+     *
+     * @param path      the path to the normalized test class file
+     * @param testStats the statistics of the test cases of the class
+     * @param origins   the origins of the rows of the census of the normalized class, by test case
+     *                  ({@link OracleOrigins#ofClass}); empty when the class could not be read
+     */
+    public record NormalizedTest(Path path, List<TestStats> testStats, List<OracleOrigins.TestCase> origins) {
+    }
+
+    /**
+     * Normalizes a test class as {@link #normalizeTest} does, and computes the origins of the rows of its census on the
+     * normalized class in memory, before it is printed ({@link OracleOrigins#ofClass}: the marks of the statements copied
+     * from the helper methods are not in the printed file). The normalized file is written as by {@link #normalizeTest}.
+     *
+     * @param config the configuration options for the dataset to generate
+     * @param repoRootPath the path to the root of the repository
+     * @param testFilePath the path to the test class file
+     * @param outputPath the path to the normalized test class file
+     * @param testCaseFilterList the list of test cases to process in the class
+     * @return the path to the normalized test class file, the statistics of its test cases and the origins of its rows
+     */
+    public static NormalizedTest normalizeTestClass(
             OraclesDatasetConfig config,
             Path repoRootPath,
             Path testFilePath,
@@ -216,6 +251,8 @@ public class TestUtils {
         Path testRepoOutputPath = Paths.get(testFilePath.toString().replace(".java", NamingConvention.NORMALIZED_TEST_FILE.getConventionName()));
         // Create a list to store the normalized test cases generated from the original test cases of the given test class
         List<MethodDeclaration> normalizedTestCases = new ArrayList<>();
+        // The origins of the rows of the census, by test case: computed before the class is printed
+        List<OracleOrigins.TestCase> origins = List.of();
         try {
             // Parse the test class
             CompilationUnit cu = JavaParserUtils.getCompilationUnit(testFilePath);
@@ -339,6 +376,9 @@ public class TestUtils {
             }
             // The other top-level types of the file are dropped: they stay in the original file, in the same package
             cu.setTypes(new NodeList<>(testClass));
+            // The marks of the statements copied from the helper methods are lost by the printing: the origins are
+            // computed now, on the class in memory (they change nothing in it)
+            origins = OracleOrigins.ofClass(testClass, config);
             CompilationUnit refactoredCu = refactorCompilationUnitModified(cu, testClass, NamingConvention.NORMALIZED_TEST_CLASS);
             // Save the split test class to the output paths (regular and test repository)
             FilesUtils.writeJavaFile(regularOutputPath, refactoredCu);
@@ -346,7 +386,7 @@ public class TestUtils {
         } catch (IOException e) {
             logger.error("Error reading file: " + testFilePath);
         }
-        return new Pair<>(testRepoOutputPath, testStatsList);
+        return new NormalizedTest(testRepoOutputPath, testStatsList, origins);
     }
 
     /**
@@ -1147,6 +1187,9 @@ public class TestUtils {
         } finally {
             context.inliningStack().pop();
         }
+        // Every statement of the copy, once normalized, records the helper it comes from (the census reads it, the
+        // normalized file does not show it)
+        OracleOrigins.mark(inlinedBlock, signature);
         new ArrayList<>(inlinedBlock.getStatements()).forEach(currentBlockStmt::addStatement);
         return new InliningResult(true, thrownedException);
     }

@@ -83,10 +83,10 @@ final class OracleRanking {
             CensusRow row = rows.get(i);
             if (!row.eligible()) {
                 result.add(new CensusRow(row.clazz(), row.file(), row.test(), row.testOrdinal(), row.index(),
-                        row.target(), row.group(), row.variant(), false, row.excluded(), null, null, false));
+                        row.target(), row.group(), row.variant(), false, row.excluded(), row.inlinedFrom(), null, null, false));
             } else {
                 result.add(new CensusRow(row.clazz(), row.file(), row.test(), row.testOrdinal(), row.index(),
-                        row.target(), row.group(), row.variant(), true, row.excluded(), keys[i], ranks[i],
+                        row.target(), row.group(), row.variant(), true, row.excluded(), row.inlinedFrom(), keys[i], ranks[i],
                         maxRank == null || ranks[i] <= maxRank));
             }
         }
