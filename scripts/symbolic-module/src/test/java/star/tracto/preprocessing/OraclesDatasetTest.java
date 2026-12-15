@@ -131,6 +131,10 @@ class OraclesDatasetTest {
         assertEquals(5, statistics.get("oracleDatapoints").asInt());
         // The test case checking that no exception is thrown (fail() in the catch block) is discarded
         assertEquals(1, statistics.get("discardedTestCases").asInt());
+        // No test class dropped at normalization: an empty list (fix wave 2, item 4)
+        assertNotNull(statistics.get("classesNotNormalized"), "no classesNotNormalized in the statistics");
+        assertTrue(statistics.get("classesNotNormalized").isArray(), statistics.toString());
+        assertEquals(0, statistics.get("classesNotNormalized").size());
         JsonNode testStats = readJson(outputPath.resolve("statistics-oracles-dataset-training/fixture/test-stats-fixture.json"));
         List<String> discarded = new ArrayList<>();
         for (JsonNode testCaseStats : testStats) {

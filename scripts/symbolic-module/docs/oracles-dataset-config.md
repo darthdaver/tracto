@@ -344,6 +344,15 @@ eligible row).
 
 With a selection, the existing key `oracleDatapoints` counts the datapoints written.
 
+With or without a selection (fix wave 2 after the final review 2, item 4), the statistics also get
+`classesNotNormalized`: the test classes dropped at normalization, by an exception or by a stack overflow (a
+`StackOverflowError` of the symbol solver), in the order met, each as `{"file": <the file of the class from the root of
+the repository>, "message": <the exception or error and its message, the path of the repository on the machine
+removed>}`; `[]` when none. Before, such a class left only a line in the log: no row in the census, not in
+`classesNotListed`, no other entry. (The same list for the test classes dropped by the tokens stage is not written: the
+statistics files of the tokens stage map each test class file to its errors, and the tools that read them take every
+key for a test class file; see the report of the fix wave.)
+
 The checks of a generation with the selection against the first pass: `tools/gen/selection_ab.sh` and
 `tools/gen/selection_check.py`.
 

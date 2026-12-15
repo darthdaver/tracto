@@ -167,6 +167,8 @@ public class OraclesDataset {
         statistics.put("perfectMatchesNotFound", perfectMatchNotFounds.size());
         List<Pair<Path,Path>> normalizedTestFilePaths = new ArrayList<>();
         List<TestStats> testStatsList = new ArrayList<>();
+        // The test classes dropped at normalization, in the order met: their file and the message (fix wave 2)
+        List<Map<String, String>> classesNotNormalized = new ArrayList<>();
         // Remove the test classes that are not perfect matches
         testFilePaths.removeAll(perfectMatchNotFounds);
         // Iterate over the original test class files and normalize them
@@ -197,6 +199,11 @@ public class OraclesDataset {
             } catch (Exception | StackOverflowError e) {
                 logger.error("Error while normalizing test class: {}", testClassPath.toString().replace(repoRootPath.toString(), ""));
                 logger.error("Error message: {}", e.getMessage() != null ? e.getMessage() : e.toString());
+                // Listed in the statistics (before, the class left only these lines)
+                Map<String, String> classNotNormalized = new LinkedHashMap<>();
+                classNotNormalized.put("file", testClassPath.toString().replace(repoRootPath.toString(), ""));
+                classNotNormalized.put("message", failureMessage(e, repoRootPath));
+                classesNotNormalized.add(classNotNormalized);
             }
             // }
         }
@@ -309,7 +316,7 @@ public class OraclesDataset {
                         errorsStatistics.put(splitTestClassPath.toString().replace(repoRootPath.toString(), ""), splitTestClassErrorsStatistics);
                     } catch (Exception | StackOverflowError e) {
                         logger.error("Error while processing split test class: {}", splitTestClassPath.toString().replace(repoRootPath.toString(), ""));
-                        logger.error("Error message: {}", e.getMessage());
+                        logger.error("Error message: {}", e.getMessage() != null ? e.getMessage() : e.toString());
                         if (selection != null) {
                             // The selected rows of the class have no datapoint: this is their reason
                             selection.classFailed(normalizedOfSplit.get(splitTestClassPath), failureMessage(e, repoRootPath));
@@ -334,6 +341,8 @@ public class OraclesDataset {
             // class failures), the datapoints dropped, the targets that differ from their row, the class failures
             statistics.putAll(selection.datapointStatistics());
         }
+        // The test classes dropped at normalization (fix wave 2, put after the other keys); an empty list when none
+        statistics.put("classesNotNormalized", classesNotNormalized);
         String statisticsJSON = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(statistics);
         String errorsStatisticsJSON = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(errorsStatistics);
         String testStatsJSON = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(testStatsList);

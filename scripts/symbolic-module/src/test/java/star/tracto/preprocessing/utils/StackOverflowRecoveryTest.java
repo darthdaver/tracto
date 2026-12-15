@@ -271,6 +271,34 @@ class StackOverflowRecoveryTest {
         assertEquals(Set.of(ALPHA_FILE), new TreeSet<>(censusFiles));
     }
 
+    /**
+     * Fix wave 2, item 4 (final review 2, M4): a test class dropped at normalization, by an exception or by a stack
+     * overflow, is listed in the statistics of the stage ({@code classesNotNormalized}: its file and the message, without
+     * the path of the repository, in the order met). Before, it left only a log line.
+     */
+    @Test
+    void aClassDroppedAtNormalizationIsListedInTheStatistics() throws IOException {
+        try (MockedStatic<TestUtils> ignored = Mockito.mockStatic(TestUtils.class, invocation -> {
+            if (invocation.getMethod().getName().equals("normalizeTest") && fileName(invocation, 2).startsWith("AlphaTest")) {
+                throw new IllegalStateException("not normalized: " + invocation.getArgument(2));
+            }
+            if (invocation.getMethod().getName().equals("normalizeTest") && fileName(invocation, 2).startsWith("BetaTest")) {
+                throw new StackOverflowError();
+            }
+            return invocation.callRealMethod();
+        })) {
+            generateOracles(FixtureRepo.COMMITTED_CONFIG_PATH);
+        }
+
+        JsonNode classes = statistics().get("classesNotNormalized");
+        assertNotNull(classes, "no classesNotNormalized in the statistics");
+        Set<String> entries = new TreeSet<>();
+        classes.forEach(entry -> entries.add(entry.get("file").asText() + " | " + entry.get("message").asText()));
+        assertEquals(Set.of(ALPHA_FILE + " | java.lang.IllegalStateException: not normalized: " + ALPHA_FILE,
+                BETA_FILE + " | java.lang.StackOverflowError"), entries);
+        assertEquals(2, classes.size());
+    }
+
     @Test
     void aStackOverflowInTheStepsOfAnOracleOfTheInferenceIsRecordedLikeAnException() throws Exception {
         String classpath = classpath();
