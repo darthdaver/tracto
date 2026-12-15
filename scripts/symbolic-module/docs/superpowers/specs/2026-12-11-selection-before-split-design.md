@@ -540,9 +540,11 @@ is removed from the census: an oracle that is skipped keeps its row, with the re
     class record, the methods of the context): its body shows the oracle, as it is written or as it was before the
     normalization rewrote it. So:
     - *The origin is recorded.* When the normalization copies the body of an auxiliary method into a test case,
-      every statement of the copy is marked with the signature of that method (for a helper called by a helper, the
-      innermost one, whose body holds the statement). The mark is kept in memory only: the normalized class is
-      written exactly as before.
+      every statement of the copy of the body is marked with the signature of that method (for a helper called by a
+      helper, the innermost one, whose body holds the statement). A statement that belongs to an ARGUMENT of the
+      call is not a copy: when the test passes a lambda to a helper, or an assertion (`check(assertThrows(…))`),
+      that text is the test's own and has no origin. The mark is kept in memory only: the normalized class is
+      written exactly as before; and nothing of this runs without a selection.
     - *The census has it.* A row has the field `"inlinedFrom"`: the signature of the helper method its assertion was
       copied from (for example `"check(Invocation)"`), or `null` for an assertion written in the test case.
     - *The oracle is skipped.* A row with an origin is excluded with `"excluded": "inlined-from-helper-method"`.
@@ -550,14 +552,14 @@ is removed from the census: an oracle that is skipped keeps its row, with the re
       the census uses, and the census reads the normalized file: when the two do not agree on a test case (its
       name, the number of its rows), the rows of that test case get `"inlinedFrom": "<unknown>"` and are excluded
       with `"excluded": "origin-unknown"`.
-    On the corpus (measured before the change with an instrumented copy of the module): 21,597 of 74,816 rows come
-    from a helper method (28.9%; 18 of 40 projects; druid 24.4%, firebase-admin-java 64.0%). Of the 6,530 oracles
-    selected before the change, 775 do: 728 in the fine-tuning projects, where other oracles of the same groups take
-    their place (54 of 1,221 groups have no other oracle), and 47 of the 1,298 of the experiment and validation
-    projects, all in firebase-admin-java, which are lost. A comparison of texts cannot find these oracles: only
-    3,434 of the 21,597 have the text of a statement of the helper, even with every variable name ignored, because
-    the normalization rewrites the copy (`Assert.assertEquals(…)` in the helper, `assertEquals(…)` in the test).
-
+    On the corpus (the module, checked row by row against an instrumented copy of it): 22,811 of 74,816 rows are
+    copies of a statement of a helper method (30.5%; 18 of 40 projects; 385 helpers). Of the 6,530 oracles selected
+    before the change, 784 are; with items 22 to 24 the fine-tuning projects go from 5,232 selected oracles to
+    4,655 (many groups have no other oracle to take the place; 56 of 1,221 groups disappear) and the experiment and
+    validation projects from 1,298 to 1,248 (all 50 in firebase-admin-java). A comparison of texts cannot find these
+    oracles: of a first count of 21,597 copies, only 3,434 had the text of a statement of the helper, even with
+    every variable name ignored, because the normalization rewrites the copy (`Assert.assertEquals(…)` in the
+    helper, `assertEquals(…)` in the test).
 24. **An oracle whose text is in a method of its test class that the datasets show is not generated.** Some oracles
     are written in the test case and are also, with the same text, in another method of the class: a test whose
     `@Test` is commented out or that is disabled without a test annotation (the module takes it for a helper or a
@@ -586,6 +588,68 @@ The other way to remove this leak, not taken: keep the oracle and hide, for its 
 from. It would keep these oracles (12,826 of the 57,609 eligible rows of the corpus), but the class record is shared
 by the datapoints of a class, so the code that builds the prompt would have to hide the helper too. The author's rule
 is to skip; the origin recorded in the census is what the other way would need, should it be wanted later.
+
+## Proposed on 2026-12-15 (evening), NOT decided: hide the bodies instead of skipping the oracles
+
+After the numbers of items 23 and 24 the author asked whether, instead of skipping these oracles, the datasets could
+simply not show the helper methods that hold assertions (as the other tests of the class are already not shown).
+This section is the proposal for that; nothing of it is built. If it is approved it replaces the exclusions of items
+23 and 24 (the origin of item 23 stays recorded) and becomes item 25.
+
+**What the skip rule costs (measured on the corpus with the module of item 23, origins as the module records
+them).** 22,811 of 74,816 oracles (30.5%) are copies of a statement of a helper method; 291 more have their text in
+a method of their class that is shown. With them excluded: eligible rows 57,609 → 44,428; selected oracles 6,530 →
+5,903. The fine-tuning projects lose 11% of their selected oracles (5,232 → 4,655: many groups have no other oracle
+to take the place), 56 of 1,221 groups disappear, and the experiment and validation projects lose 50 of 1,298 (all
+in firebase-admin-java, 174 → 124). 1,055 of 18,553 test cases have all their oracles from helpers and would give
+no datapoint.
+
+**How much these oracles weigh.** They are repetitive: 801 distinct variants for 22,811 oracles (28 per variant),
+against 15,424 variants for the 52,005 oracles written in the tests (3.4 per variant). Five helpers hold 53% of
+them (one helper of druid: 3,933 copies). The ranking already limits them: 784 of the 6,530 oracles selected before
+this round (12%) come from a helper.
+
+**What a datapoint shows of its own test class today** (read in the code on 2026-12-15):
+
+| Place | Today |
+|---|---|
+| Class record, `testCases` | every split test case of the class, **with its body and its target** |
+| Class record, `auxiliaryMethods`, `setupTearDownMethods` | every helper and set-up method with its body; a test whose `@Test` is commented out is a helper here |
+| `invokedMethods` of the test prefix | the full record, with body, of every method of the class the prefix calls: a helper, and also another test |
+| Context of a token step (`invokedMethods`, the methods of a class record) | the test methods are left out (item 15); helpers, set-up methods and hooks are written with their bodies; constructors are not filtered; the methods of a type nested in the test class are not filtered at all, its test methods included |
+
+**The rule proposed.** For the datapoints of a test class, in the dataset and at inference, in every place of the
+table: the record of a method (or constructor) declared in a form of that class, or in a type nested in it, is
+written **without its body and without its Javadoc** when the method
+
+- (a) is one of its test methods (item 15; in the context they stay left out altogether, as today), or
+- (b) holds an assertion: a call whose name is the name of a JUnit assertion, or an `assert` statement, anywhere
+  inside it (the definition the module uses to find the oracles).
+
+The record itself stays where it is written today (name, signature, parameters, return type, modifiers,
+annotations), and the method stays offered as a candidate where it is today: an oracle can call it. A record without
+body is written as the records of library methods already are (`"body": null`, `"javadoc": ""`). Helpers and
+set-up methods without assertion are written in full, as today.
+
+**What it changes.** 694 of the 7,088 methods of the test classes of the corpus that are not annotated tests hold
+an assertion (in 398 of 2,808 classes; 26% of the text of these bodies). Every helper an oracle is copied from holds
+one (385 of 385 on the corpus).
+The census keeps `inlinedFrom` as information and no longer excludes for it; the reasons left are
+`test-case-left-whole` and `names-own-test-class`. The oracles of items 23 and 24 are selectable again.
+
+**What the model loses.** The body of one helper in ten. When the call was copied into the test, the prefix holds
+those statements already. When the helper is only called inside an expression, or could not be copied, the model no
+longer reads what it checks.
+
+**Not a leak, but to know.** An oracle copied from a helper is often one of many copies (one test of druid calls a
+helper more than 400 times), and the earlier copies are in its prefix. The limit of 10 per group bounds this for
+the training; for the evaluation `inlinedFrom` lets the results be reported with and without these oracles.
+
+**How it would be checked.** (1) Old and new datasets compared record by record: every difference is the body or
+the Javadoc of a method of the own test class that is a test method or holds an assertion. (2) A scan of the new
+datasets: no such record has a body; no datapoint has the text of its target in a method of its own test class.
+(3) For every project, every helper named by `inlinedFrom` is one whose body is hidden. (4) The selection is the
+one of before items 23 and 24, but for the test cases left whole.
 
 ## Decisions and who made them
 
