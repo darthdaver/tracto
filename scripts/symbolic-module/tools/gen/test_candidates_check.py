@@ -25,12 +25,12 @@ FILE = '/src/test/java/p/ATestSTARSplitTest.java'
 
 def datapoint(candidates, identifier='t_split_0', md5='m', fields=None, steps=None):
     """A parsed datapoint line of CandidateLists.java: one step per list of candidates; the md5s of the forms (rule 3,
-    the form of the name of the own test class) are the plain ones."""
+    the form of the name of the own test class) and of the canonical order (rule 4) are the plain ones."""
     fields = fields if fields is not None else {'testPrefix': 'p', 'target': 'g'}
     steps = steps if steps is not None else [{'partialSnippet': 's%d' % i, 'target': 't%d' % i} for i in range(len(candidates))]
-    return {'file': FILE, 'identifier': identifier, 'md5': md5, 'formsMd5': md5,
-            'fields': fields, 'formsFields': copy.deepcopy(fields), 'steps': steps, 'formsSteps': copy.deepcopy(steps),
-            'candidates': candidates}
+    return {'file': FILE, 'identifier': identifier, 'md5': md5, 'formsMd5': md5, 'orderMd5': md5,
+            'fields': fields, 'formsFields': copy.deepcopy(fields), 'orderFields': copy.deepcopy(fields),
+            'steps': steps, 'formsSteps': copy.deepcopy(steps), 'orderSteps': copy.deepcopy(steps), 'candidates': candidates}
 
 
 def line(record):
@@ -226,16 +226,90 @@ class NameFormTest(unittest.TestCase):
         self.assertEqual('other', result.status)
         self.assertIn(('-', 'prefixClassNamed'), result.differences)
 
-    def test_counted_as_changed_as_allowed_and_listed_on_request(self):
+    def test_counted_apart_and_listed_on_request(self):
         counts = cc.Counts()
         counts.add('a', cc.compare_datapoints(*self.lines('ATestSTARSplitTest.json', 'ATest.json')))
         counts.class_name_form('f')
-        self.assertEqual((1, 1, 0, 0), (counts.compared, counts.allowed, counts.other, counts.exit_status()))
+        self.assertEqual((1, 0, 1, 0, 0), (counts.compared, counts.allowed, counts.name_form_datapoints, counts.other,
+                                           counts.exit_status()))
         self.assertEqual('differ only in the form of the name of their own test class: 1 datapoints, 1 class records',
                          counts.report()[3])
         self.assertNotIn('name form: a', counts.report())
         self.assertEqual(['name form: a', 'name form: f'],
                          [line for line in counts.report(list_other=True) if line.startswith('name form: ')])
+
+
+class AnotherOrderTest(unittest.TestCase):
+    """Rule 4: a datapoint from which own test methods were removed, compared once more with its lists in a canonical
+    order (`orderMd5`, `orderFields`, `orderSteps`; the candidates as multisets)."""
+
+    @staticmethod
+    def lines(old_candidates, new_candidates, old_records=1, context_reordered=True):
+        """The lines of a datapoint of one step; with `context_reordered`, its contextual information in another order
+        (other plain and forms md5s, the same md5 in the canonical order)."""
+        old = dict(datapoint([old_candidates]), ownClass='ATest', ownTestMethodRecords=old_records,
+                   ownTestMethods=['t_split_0', 'testSetFormat'])
+        new = dict(datapoint([new_candidates]), ownClass='ATest', ownTestMethodRecords=0,
+                   ownTestMethods=['t_split_0', 'testSetFormat'])
+        for line_, context in ((old, 'c1'), (new, 'c2' if context_reordered else 'c1')):
+            line_['steps'][0]['contextualInfos'] = line_['formsSteps'][0]['contextualInfos'] = context
+            line_['orderSteps'][0]['contextualInfos'] = 'sorted'
+        return old, new
+
+    def test_records_of_test_methods_removed_and_the_context_in_another_order(self):
+        result = cc.compare_datapoints(*self.lines(['A', 'x'], ['A', 'x']))
+        self.assertEqual(('another order', [(0, 'contextualInfos')]), (result.status, result.differences))
+
+    def test_a_name_of_a_test_method_removed_and_the_candidates_in_another_order(self):
+        result = cc.compare_datapoints(*self.lines(['B', 'A', 'testSetFormat', 'x', 'y'], ['A', 'B', 'y', 'x'], 0, False))
+        self.assertEqual(('another order', [(0, 'nextPossibleProjectTokens')]), (result.status, result.differences))
+
+    def test_the_same_reordering_without_a_test_method_removed(self):
+        self.assertEqual('other', cc.compare_datapoints(*self.lines(['A', 'x'], ['A', 'x'], 0)).status)
+        self.assertEqual('other', cc.compare_datapoints(*self.lines(['B', 'A', 'x', 'y'], ['A', 'B', 'y', 'x'], 0, False)).status)
+        # a name of a test method that the new list still holds did not leave the candidates
+        result = cc.compare_datapoints(*self.lines(['testSetFormat', 'x', 'y'], ['testSetFormat', 'y', 'x'], 0, False))
+        self.assertEqual('other', result.status)
+
+    def test_a_name_missing_besides_the_order(self):
+        self.assertEqual('other', cc.compare_datapoints(*self.lines(['A', 'x', 'y', 'z'], ['A', 'y', 'x'])).status)
+        # the same names, not the same number of times
+        self.assertEqual('other', cc.compare_datapoints(*self.lines(['A', 'x', 'x', 'y'], ['A', 'y', 'x'])).status)
+        self.assertEqual('other', cc.compare_datapoints(*self.lines(['A', 'x', 'y'], ['A', 'y', 'x', 'x'])).status)
+
+    def test_the_requirements_of_the_new_list_that_do_not_depend_on_its_order(self):
+        for name in ('ATest', 'ATestSTARSplitTest', 'ZTestSTARSplitTest'):
+            result = cc.compare_datapoints(*self.lines(['A', name, 'x', 'y'], ['A', name, 'y', 'x']))
+            self.assertEqual('other', result.status, name)
+
+    def test_a_mark_of_the_new_datapoint_stays_a_difference(self):
+        old, new = self.lines(['A', 'x'], ['A', 'x'])
+        new['ownTestMethodRecords'] = 1
+        self.assertEqual('other', cc.compare_datapoints(old, new).status)
+
+    def test_another_difference_in_the_canonical_order(self):
+        old, new = self.lines(['A', 'x'], ['A', 'x'])
+        new['orderSteps'][0]['contextualInfos'] = 'other'
+        self.assertEqual('other', cc.compare_datapoints(old, new).status)
+
+    def test_the_statuses_are_disjoint_and_the_counts_add_up(self):
+        counts = cc.Counts()
+        counts.add('i', cc.Comparison('identical', 0, 0, [], 0, False))
+        counts.add('a', cc.Comparison('allowed', 1, 0, [], 1, False))
+        counts.add('n', cc.Comparison('name form', 1, 0, [('-', 'target')], 1, False))
+        counts.add('o1', cc.Comparison('another order', 1, 0, [(0, 'contextualInfos')], 1, False), file='/a.java')
+        counts.add('o2', cc.Comparison('another order', 0, 0, [(0, 'contextualInfos')], 0, False), file='/a.java')
+        counts.add('x', cc.Comparison('other', 0, 0, [('-', 'target')], 0, False))
+        report = counts.report(list_other=True)
+        self.assertEqual('compared 6, identical 1, changed as allowed 1 (1 steps changed, 0 generated names removed), '
+                         'name form only 1, another order 2, other differences 1, only in the old folder 0, only in the '
+                         'new folder 0', report[0])
+        self.assertEqual('own test class (Step 56): 1 names removed from the candidates, the prefix class renamed in 0 '
+                         'old datapoints', report[1])
+        self.assertEqual('same content in another order: 2 datapoints in 1 classes', report[4])
+        self.assertEqual(['another order: o1', 'another order: o2'], [l for l in report if l.startswith('another order: ')])
+        self.assertNotIn('another order: o1', counts.report())
+        self.assertEqual(1, counts.exit_status())
 
 
 class CompareDatapointsTest(unittest.TestCase):
@@ -536,14 +610,15 @@ class WholeToolTest(unittest.TestCase):
         status, out = self.run_tool(old, self.dataset('new', self.two_datapoints(self.OLD_STEPS)))
         self.assertEqual(0, status, out)
         self.assertIn('compared 3, identical 3, changed as allowed 0 (0 steps changed, 0 generated names removed), '
-                      'other differences 0, only in the old folder 0, only in the new folder 0', out)
+                      'name form only 0, another order 0, other differences 0, only in the old folder 0, only in '
+                      'the new folder 0', out)
 
     def test_class_names_sorted_and_generated_names_removed(self):
         old = self.dataset('old', self.two_datapoints(self.OLD_STEPS))
         status, out = self.run_tool(old, self.dataset('new', self.two_datapoints(self.NEW_STEPS)))
         self.assertEqual(0, status, out)
         self.assertIn('compared 3, identical 0, changed as allowed 3 (3 steps changed, 6 generated names removed), '
-                      'other differences 0', out)
+                      'name form only 0, another order 0, other differences 0', out)
 
     def test_another_field_of_a_step(self):
         changed = copy.deepcopy(self.NEW_STEPS)
@@ -551,7 +626,8 @@ class WholeToolTest(unittest.TestCase):
         old = self.dataset('old', self.two_datapoints(self.OLD_STEPS))
         status, out = self.run_tool(old, self.dataset('new', self.two_datapoints(changed)))
         self.assertEqual(1, status, out)
-        self.assertIn('changed as allowed 0 (0 steps changed, 0 generated names removed), other differences 3', out)
+        self.assertIn('changed as allowed 0 (0 steps changed, 0 generated names removed), name form only 0, another '
+                      'order 0, other differences 3', out)
         self.assertIn('/src/test/java/p/ATestSTARSplitTest.java#t_split_0 step 1 field contextualInfos', out)
 
     def test_a_candidate_removed_that_is_not_generated(self):
@@ -604,7 +680,7 @@ class WholeToolTest(unittest.TestCase):
         status, out = self.run_tool(old, self.own_class_dataset('new', self.NEW_OWN, self.NEW_BODY))
         self.assertEqual(0, status, out)
         self.assertIn('compared 2, identical 0, changed as allowed 2 (2 steps changed, 2 generated names removed), '
-                      'other differences 0', out)
+                      'name form only 0, another order 0, other differences 0', out)
         self.assertIn('own test class (Step 56): 2 names removed from the candidates, the prefix class renamed in 1 '
                       'old datapoints', out)
 
@@ -760,8 +836,9 @@ class WholeToolTest(unittest.TestCase):
         old = self.dataset('old', self.classes('ATest', 'CTest'))
         status, out = self.run_tool(old, self.dataset('new', self.classes('ATest', 'BTest', 'CTest')))
         self.assertEqual(1, status, out)
-        self.assertIn('compared 2, identical 2, changed as allowed 0 (0 steps changed, 0 generated names removed), other '
-                      'differences 0, only in the old folder 0, only in the new folder 1', out)
+        self.assertIn('compared 2, identical 2, changed as allowed 0 (0 steps changed, 0 generated names removed), '
+                      'name form only 0, another order 0, other differences 0, only in the old folder 0, only in '
+                      'the new folder 1', out)
         self.assertIn('only in the new folder: test class /src/test/java/p/BTestSTARSplitTest.java (1 datapoints)', out)
         self.assertNotIn('problem: ', out)
 
@@ -810,8 +887,8 @@ class WholeToolTest(unittest.TestCase):
         old = self.methods_dataset('old', self.OLD_METHODS, self.OLD_CANDIDATES)
         status, out = self.run_tool(old, self.methods_dataset('new', [LIMIT, REMOVE_COMMON, CHECK], self.NEW_CANDIDATES))
         self.assertEqual(0, status, out)
-        self.assertIn('compared 1, identical 0, changed as allowed 1 (1 steps changed, 0 generated names removed), other '
-                      'differences 0', out)
+        self.assertIn('compared 1, identical 0, changed as allowed 1 (1 steps changed, 0 generated names removed), '
+                      'name form only 0, another order 0, other differences 0', out)
         self.assertIn('own test method names still offered: 0 in 0 datapoints', out)
 
     def test_the_stub_still_described_in_the_new_folder(self):
@@ -850,8 +927,8 @@ class WholeToolTest(unittest.TestCase):
         status, out = self.run_tool(old, self.methods_dataset('new', [LIMIT, CHECK], ['Apple'],
                                                               datapoint_records=[LIMIT, REMOVE_COMMON]))
         self.assertEqual(0, status, out)
-        self.assertIn('compared 2, identical 1, changed as allowed 1 (0 steps changed, 0 generated names removed), other '
-                      'differences 0', out)
+        self.assertIn('compared 2, identical 1, changed as allowed 1 (0 steps changed, 0 generated names removed), '
+                      'name form only 0, another order 0, other differences 0', out)
 
     def test_the_method_of_a_datapoint_matched_after_the_renaming_of_the_prefix_class(self):
         # Before Step 56 the record built from the file of the prefix class names the prefix class in its signature; the
@@ -873,7 +950,8 @@ class WholeToolTest(unittest.TestCase):
         still = ['Apple', 'limit', 'removeCommon', 'testSetFormat', 'x']
         status, out = self.run_tool(old, self.methods_dataset('new', [LIMIT, REMOVE_COMMON, CHECK], still))
         self.assertEqual(0, status, out)
-        self.assertIn('changed as allowed 1 (1 steps changed, 0 generated names removed), other differences 0', out)
+        self.assertIn('changed as allowed 1 (1 steps changed, 0 generated names removed), name form only 0, another '
+                      'order 0, other differences 0', out)
         self.assertIn('own test method names still offered: 1 in 1 datapoints', out)
 
     def class_methods_dataset(self, name, classes):
@@ -933,8 +1011,8 @@ class WholeToolTest(unittest.TestCase):
         old = self.form_dataset('old', *self.OLD_FORM)
         status, out = self.run_tool(old, self.form_dataset('new', *self.NEW_FORM), '--list-other')
         self.assertEqual(0, status, out)
-        self.assertIn('compared 1, identical 0, changed as allowed 1 (0 steps changed, 0 generated names removed), other '
-                      'differences 0', out)
+        self.assertIn('compared 1, identical 0, changed as allowed 0 (0 steps changed, 0 generated names removed), '
+                      'name form only 1, another order 0, other differences 0', out)
         self.assertIn('differ only in the form of the name of their own test class: 1 datapoints, 0 class records', out)
         self.assertIn('name form: /src/test/java/p/ATestSTARSplitTest.java#t_split_0', out)
 
@@ -951,6 +1029,58 @@ class WholeToolTest(unittest.TestCase):
         self.assertEqual(1, status, out)
         self.assertIn('other differences 1', out)
         self.assertIn('#t_split_0 step - field prefixClassNamed', out)
+
+    # Rule 4: another order of the lists of a datapoint from which own test methods were removed
+
+    def order_dataset(self, name, records, candidates, java_tokens=('(',)):
+        steps = self.method_steps([], candidates)
+        steps[1]['contextualInfos'][0]['invokedMethods'] = records
+        steps[1]['nextPossibleJavaTokens'] = list(java_tokens)
+        return self.dataset(name, [class_record('ATest', [tokens_datapoint('t_split_0', steps, signature=T_SPLIT['signature'])],
+                                                TEST_CASES)])
+
+    # the old records: a stub and a copy, `check` with two annotations; the new ones: without the stub and the copy, in
+    # another order, the annotations of `check` (an array two levels down) in another order too
+    ORDER_OLD = [context_record(LIMIT), context_record(STUB), context_record(REMOVE_COMMON), context_record(COPY),
+                 dict(context_record(CHECK), annotations=['@Override', '@Deprecated'])]
+    ORDER_NEW = [dict(context_record(CHECK), annotations=['@Deprecated', '@Override']), context_record(REMOVE_COMMON),
+                 context_record(LIMIT)]
+    ORDER_OLD_CANDIDATES = ['Apple', 'limit', 'removeCommon', 'testSetFormat', 'x']
+    ORDER_NEW_CANDIDATES = ['Apple', 'removeCommon', 'limit', 'x']
+
+    def test_a_stub_removed_and_the_other_methods_in_another_order(self):
+        old = self.order_dataset('old', self.ORDER_OLD, self.ORDER_OLD_CANDIDATES)
+        status, out = self.run_tool(old, self.order_dataset('new', self.ORDER_NEW, self.ORDER_NEW_CANDIDATES), '--list-other')
+        self.assertEqual(0, status, out)
+        self.assertIn('compared 1, identical 0, changed as allowed 0 (0 steps changed, 0 generated names removed), name '
+                      'form only 0, another order 1, other differences 0', out)
+        self.assertIn('same content in another order: 1 datapoints in 1 classes', out)
+        self.assertIn('another order: /src/test/java/p/ATestSTARSplitTest.java#t_split_0', out)
+
+    def test_the_same_reordering_in_a_datapoint_without_a_test_method_removed(self):
+        old_records = [r for r in self.ORDER_OLD if r['identifier'] not in ('testSetFormat', 'testSetFormat_split_0')]
+        old_candidates = [c for c in self.ORDER_OLD_CANDIDATES if c != 'testSetFormat']
+        old = self.order_dataset('old', old_records, old_candidates)
+        status, out = self.run_tool(old, self.order_dataset('new', self.ORDER_NEW, self.ORDER_NEW_CANDIDATES))
+        self.assertEqual(1, status, out)
+        self.assertIn('another order 0, other differences 1', out)
+        self.assertIn('same content in another order: 0 datapoints in 0 classes', out)
+
+    def test_a_reordering_and_a_record_missing(self):
+        old = self.order_dataset('old', self.ORDER_OLD, self.ORDER_OLD_CANDIDATES)
+        new_records = [r for r in self.ORDER_NEW if r['identifier'] != 'removeCommon']
+        status, out = self.run_tool(old, self.order_dataset('new', new_records, self.ORDER_NEW_CANDIDATES))
+        self.assertEqual(1, status, out)
+        self.assertIn('another order 0, other differences 1', out)
+        self.assertIn('#t_split_0 step 1 field contextualInfos', out)
+
+    def test_a_reordered_array_outside_the_contextual_information(self):
+        old = self.order_dataset('old', self.ORDER_OLD, self.ORDER_OLD_CANDIDATES, java_tokens=('(', ')'))
+        status, out = self.run_tool(old, self.order_dataset('new', self.ORDER_NEW, self.ORDER_NEW_CANDIDATES,
+                                                            java_tokens=(')', '(')))
+        self.assertEqual(1, status, out)
+        self.assertIn('another order 0, other differences 1', out)
+        self.assertIn('#t_split_0 step 1 field nextPossibleJavaTokens', out)
 
     def test_a_class_record_that_differs_only_in_the_form_of_the_name_of_the_own_test_class(self):
         records = []

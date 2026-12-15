@@ -2,7 +2,8 @@
 """Compares two tokens datasets of one project under the rules of Step 55 (the class names of a step in alphabetical
 order, no generated class after the name of a package), Step 56 (a split test never meets its own test class: its
 original name is not a candidate, the context names the prefix class as the split class, the test methods of the class
-are neither offered nor described) and Task 14 (the own test class named in another form).
+are neither offered nor described), Task 14 (the own test class named in another form) and the ruling on the order of
+the members of the test class (not content: the candidates are shuffled when a prompt is built).
 
 Usage: candidates_check.py <old tokens dataset folder> <new tokens dataset folder> [--jar <jar with Jackson>] [--list-other]
 
@@ -51,32 +52,53 @@ Every field of the datapoint and of each token step must be equal, except:
   information of every step, and in `methods` of a class record of `currentClasses` and `returnClasses` whose
   `identifier` is a form of the own test class; the signatures are matched after the renaming of the prefix class. A new
   datapoint that holds such a record is another difference (`field ownTestMethodRecords`), whatever the old one.
-  Limit: the match is by name and signature, so a method of another class with the signature of a test method of the
-  own class is taken for it (in `invokedMethods`), and a candidate with the name of a test method is taken for it;
+  Known limits: the match is by name and signature, so a method of another class with the signature of a test method
+  of the own class is taken for it (in `invokedMethods`), and a candidate with the name of a test method is taken for
+  it; the class records of `fields[].clazz` (the class of a field or variable, where the module also writes the record
+  of a form) are not searched, and a test method with a test annotation (a split test of another test case) is not in
+  the set: a record of either that leaves the new datapoint is reported as another difference;
 - a datapoint (or the record of a test class: `testClass` without its `testCases`, `focalClass`) that is not equal
   under the rules above but is equal by the md5s computed after every form of the own test class (a whole identifier:
   the name followed by a generated suffix) was replaced by the original name in every string, after the other
   replacements (`formsMd5`, `formsFields`, `formsSteps`, `formsTestClass`, `formsFocalClass`), differs only in the form
   of the name of its own test class (Task 14: a string literal keeps the original name, a type argument is renamed): it
-  is counted apart, and as changed as allowed for a datapoint, not as another difference (nor as a problem of structure
-  for a test class record). So that this cannot hide the prefix class, a new datapoint with a string outside the fields
-  `prefixFilePath` that holds the name of the prefix class as a whole identifier (`prefixClassNamed`) is another
-  difference (`field prefixClassNamed`), whatever the old one.
+  is counted apart (`name form only`), not as another difference (nor as a problem of structure for a test class
+  record). So that this cannot hide the prefix class, a new datapoint with a string outside the fields `prefixFilePath`
+  that holds the name of the prefix class as a whole identifier (`prefixClassNamed`) is another difference (`field
+  prefixClassNamed`), whatever the old one;
+- rule 4, another order: a datapoint from which own test methods were removed (its old datapoint has
+  `ownTestMethodRecords` above 0, or a name of `ownTestMethods` left the candidates of one of its steps) that is not
+  equal under the rules above, the name form included, is compared once more with its lists in a canonical order: for
+  each step, the old candidates after all the removals above and the new candidates hold the same names the same number
+  of times (compared sorted), and the new list holds no generated name and no form of the own test class; every other
+  field is compared by the md5s of the forms computed with every JSON array inside the field `contextualInfos` of a
+  step, at any depth (its value included), sorted by the canonical JSON text of its elements (`orderMd5`,
+  `orderFields`, `orderSteps`); the arrays outside `contextualInfos` keep their order, and the marks
+  `ownTestMethodRecords` and `prefixClassNamed` of the new datapoint stay differences. A datapoint equal this way has
+  the same content in another order (the names hidden by Step 56 can change the size of a hash map of the stage, and so
+  the order in which it lists the members of the class): it is counted apart (`another order`), not as another
+  difference. A datapoint from which no own test method was removed never gets this status: for it a list in another
+  order stays another difference.
+
+Each datapoint compared is counted once, under the first status that holds in this order: identical, changed as
+allowed, name form only, another order, other differences; so the datapoints compared are the sum of the five counts,
+but that `other differences` also counts, once each, the test classes whose datapoints come in another order.
 
 Prints one line of counts (datapoints compared, identical, changed as allowed with the number of steps changed and of
-generated names removed, other differences (of datapoints, and of test classes whose datapoints come in another order),
-only in the old folder, only in the new folder), one line of Step 56 (the names of the own test class removed from the
-candidates of the datapoints changed as allowed, and the datapoints compared whose old strings named the prefix class,
-whatever their status), one line of the names of test methods still offered (`own test method names still offered: <n>
-in <m> datapoints`, one per step and name, whatever the status of the datapoint), one line of the form of the name
-(`differ only in the form of the name of their own test class: <n> datapoints, <k> class records`), then the problems
+generated names removed, name form only, another order, other differences (of datapoints, and of test classes whose
+datapoints come in another order), only in the old folder, only in the new folder), one line of Step 56 (the names of
+the own test class removed from the candidates of the datapoints changed as allowed, and the datapoints compared whose
+old strings named the prefix class, whatever their status), one line of the names of test methods still offered (`own
+test method names still offered: <n> in <m> datapoints`, one per step and name, whatever the status of the datapoint),
+one line of the form of the name (`differ only in the form of the name of their own test class: <n> datapoints, <k>
+class records`), one line of rule 4 (`same content in another order: <n> datapoints in <k> classes`), then the problems
 of structure, the first 10 other differences (datapoint or test class, step, field), the test classes of one folder
 only and the first 10 datapoints of one folder only; with `--list-other`, then one line for every datapoint (and test
 class) with another difference, `other datapoint: <class file>#<test> (<n> differences, the first: step <s> field <f>)`,
 so that a check over many projects can list them (for example the datapoints whose context Step 56 changed beyond its
 allowed changes, docs/fixes/step-56-own-test-class.md), and one line for every datapoint and test class record that
 differs only in the form of the name of its own test class, `name form: <class file>#<test>` and `name form: <class
-file>`.
+file>`, and one line for every datapoint with the same content in another order, `another order: <class file>#<test>`.
 Exit status: 0 when there is no other difference, no datapoint or test class in one folder only and no problem of
 structure; 1 otherwise; 2 on a usage error, an unreadable, missing or empty folder, a failed decompression, an order of
 the fields of a record that `CandidateLists.java` cannot read as a stream (the datapoints of a test class record before
@@ -143,10 +165,11 @@ def _union(first, second):
     return list(first) + [key for key in second if key not in first]
 
 
-def _md5_differences(old, new, forms):
-    """The fields whose md5s differ, by the plain md5s or (`forms`) by those computed after the forms of the own test
-    class were replaced by its name: (the differences of the datapoint, the differences of each step)."""
-    fields, steps = ('formsFields', 'formsSteps') if forms else ('fields', 'steps')
+def _md5_differences(old, new, kind=''):
+    """The fields whose md5s differ: (the differences of the datapoint, the differences of each step). By the plain md5s
+    (`kind` ''), by those computed after the forms of the own test class were replaced by its name (`forms`), or by
+    those computed also with the arrays of the contextual information in their canonical order (`order`)."""
+    fields, steps = (kind + 'Fields', kind + 'Steps') if kind else ('fields', 'steps')
     datapoint = [('-', field) for field in _union(old[fields], new[fields]) if old[fields].get(field) != new[fields].get(field)]
     if len(old[steps]) != len(new[steps]):
         datapoint.append(('-', f"tokenSteps ({len(old[steps])} steps in the old folder, {len(new[steps])} in the new)"))
@@ -154,52 +177,75 @@ def _md5_differences(old, new, forms):
                        for step, (old_step, new_step) in enumerate(zip(old[steps], new[steps]))]
 
 
+def same_names(old, new, own=None, test_methods=()):
+    """Whether `new` is `old` changed as rule 4 allows for the candidates of a step: `old` without the generated names,
+    the own test class `own` and the names of `test_methods` that `new` does not hold, and `new` hold the same names the
+    same number of times, in any order, and `new` holds no generated name and no form of the own test class."""
+    if any(is_generated(name) or name in own_forms(own) for name in new):
+        return False
+    gone = set(test_methods).difference(new)
+    return sorted(name for name in old if not is_generated(name) and name != own and name not in gone) == sorted(new)
+
+
 def compare_datapoints(old, new):
     """The comparison of two parsed datapoint lines of `CandidateLists.java` (the old one with the prefix class renamed
-    and the test methods of the own class dropped): `status` (`identical`, `allowed`, `name form` or `other`), the
-    number of steps whose candidates changed as allowed, the number of generated names removed, the other differences
-    as (step, field), the step `-` for a field of the datapoint, the number of names of the own test class removed from
-    the candidates, whether the old strings named the prefix class (the line's `renamed`) and the number of names of the
-    test methods of the own class that the new candidates still hold (one per step and name). `name form`: not equal by
-    the plain md5s, equal by those of the forms, with no other difference; the differences are then those of the plain
-    md5s."""
+    and the test methods of the own class dropped): `status`, the number of steps whose candidates changed as allowed,
+    the number of generated names removed, the other differences as (step, field), the step `-` for a field of the
+    datapoint, the number of names of the own test class removed from the candidates, whether the old strings named the
+    prefix class (the line's `renamed`) and the number of names of the test methods of the own class that the new
+    candidates still hold (one per step and name). The status is the first that holds of `identical`, `allowed`, `name
+    form` (not equal by the plain md5s, equal by those of the forms, with no other difference), `another order` (a
+    datapoint from which own test methods were removed: equal by the md5s of the canonical order, with its candidates
+    equal as multisets) and `other`; but for `identical` and `allowed` the differences are those of the plain md5s."""
     own = new.get('ownClass', old.get('ownClass'))
     forms = own_forms(own)
     test_methods = set(old.get('ownTestMethods', []))
     marks = [('-', field) for field in ('ownTestMethodRecords', 'prefixClassNamed') if new.get(field, 0) > 0]
-    candidates = {}
+    # Rule 4 applies only to a datapoint from which own test methods were removed: records, or a name of the candidates
+    removed_test_methods = old.get('ownTestMethodRecords', 0) > 0
+    candidates, unordered = {}, {}
     steps_changed = removed = own_removed = still_offered = 0
     for step, (_, _, old_candidates, new_candidates) in enumerate(
             zip(old['steps'], new['steps'], old['candidates'], new['candidates'])):
         still_offered += sum(1 for name in new_candidates or [] if name in test_methods)
+        if old_candidates is not None and new_candidates is not None:
+            removed_test_methods |= any(name in test_methods and name not in new_candidates for name in old_candidates)
         if new_candidates is not None and forms.intersection(new_candidates):
-            candidates[step] = (step, f'{CANDIDATES} (a form of the own test class {own})')
+            candidates[step] = unordered[step] = (step, f'{CANDIDATES} (a form of the own test class {own})')
         elif old_candidates != new_candidates:
             n = None if old_candidates is None or new_candidates is None else \
                 allowed_change(old_candidates, new_candidates, own, test_methods)
             if n is None:
                 candidates[step] = (step, CANDIDATES)
+                if old_candidates is None or new_candidates is None or \
+                        not same_names(old_candidates, new_candidates, own, test_methods):
+                    unordered[step] = (step, CANDIDATES)
             else:
                 steps_changed += 1
                 removed += n
                 own_removed += old_candidates.count(own) if own is not None else 0
 
-    def differences_by(md5_forms):
-        datapoint, steps = _md5_differences(old, new, md5_forms)
+    def differences_by(kind):
+        datapoint, steps = _md5_differences(old, new, kind)
+        by_step = unordered if kind == 'order' else candidates
         result = datapoint + marks
         for step, step_differences in enumerate(steps):
-            result += step_differences + ([candidates[step]] if step in candidates else [])
-        md5 = 'formsMd5' if md5_forms else 'md5'
+            result += step_differences + ([by_step[step]] if step in by_step else [])
+        md5 = kind + 'Md5' if kind else 'md5'
         if not result and old[md5] != new[md5]:
             result.append(('-', 'md5 (the same fields in another order)'))
         return result
 
-    differences = differences_by(False)
+    differences = differences_by('')
     renamed = old.get('renamed', 0) > 0
     if not differences:
         status = 'allowed' if steps_changed or renamed or old.get('ownTestMethodRecords', 0) > 0 else 'identical'
+    elif not differences_by('forms'):
+        status = 'name form'
+    elif removed_test_methods and not differences_by('order'):
+        status = 'another order'
     else:
-        status = 'other' if differences_by(True) else 'name form'
+        status = 'other'
     return Comparison(status, steps_changed, removed, differences, own_removed, renamed, still_offered)
 
 
@@ -209,35 +255,41 @@ class Counts:
     def __init__(self):
         self.compared = self.identical = self.allowed = self.steps_changed = self.removed = self.other = 0
         self.own_removed = self.renamed = self.still_offered = self.still_offered_datapoints = 0
-        self.name_form_datapoints = self.name_form_classes = 0
+        self.name_form_datapoints = self.name_form_classes = self.another_order = 0
         self.only_old_count = self.only_new_count = 0
         # Every datapoint or test class with another difference: (name, number of differences, the first one)
         self.other_datapoints = []
         # Every datapoint or test class record that differs only in the form of the name of its own test class
         self.name_forms = []
+        # Every datapoint with the same content in another order (rule 4), and the files of their test classes
+        self.another_orders, self.another_order_classes = [], set()
         # The test classes of one folder only: (class file, number of datapoints)
         self.only_old_classes, self.only_new_classes = [], []
         self.only_old, self.only_new, self.differences, self.problems = [], [], [], []
 
-    def add(self, name, comparison):
-        """Counts a datapoint compared; the steps changed and the names removed are those of the datapoints changed as
-        allowed (a datapoint that differs only in the form of the name of its own test class is one, and is also counted
-        apart); the datapoints whose old strings named the prefix class and the names of test methods still offered are
-        counted whatever their status."""
+    def add(self, name, comparison, file=None):
+        """Counts a datapoint compared (of the test class `file`), once, under its status; the steps changed, the
+        generated names and the names of the own test class removed are those of the datapoints changed as allowed; the
+        datapoints whose old strings named the prefix class and the names of test methods still offered are counted
+        whatever their status."""
         self.compared += 1
         self.renamed += comparison.renamed
         self.still_offered += comparison.still_offered
         self.still_offered_datapoints += comparison.still_offered > 0
         if comparison.status == 'identical':
             self.identical += 1
-        elif comparison.status in ('allowed', 'name form'):
+        elif comparison.status == 'allowed':
             self.allowed += 1
             self.steps_changed += comparison.steps_changed
             self.removed += comparison.removed
             self.own_removed += comparison.own_removed
-            if comparison.status == 'name form':
-                self.name_form_datapoints += 1
-                self.name_forms.append(name)
+        elif comparison.status == 'name form':
+            self.name_form_datapoints += 1
+            self.name_forms.append(name)
+        elif comparison.status == 'another order':
+            self.another_order += 1
+            self.another_orders.append(name)
+            self.another_order_classes.add(name if file is None else file)
         else:
             self.other += 1
             self.other_datapoints.append((name, len(comparison.differences), comparison.differences[0]))
@@ -293,16 +345,20 @@ class Counts:
 
     def report(self, list_other=False):
         """The lines of the report: the counts, then the problems, the other differences, the test classes and the
-        datapoints of one folder; with `list_other`, then every datapoint or test class with another difference and every
-        datapoint or test class record that differs only in the form of the name of its own test class."""
+        datapoints of one folder; with `list_other`, then every datapoint or test class with another difference, every
+        datapoint or test class record that differs only in the form of the name of its own test class and every
+        datapoint with the same content in another order."""
         lines = [f'compared {self.compared}, identical {self.identical}, changed as allowed {self.allowed} '
-                 f'({self.steps_changed} steps changed, {self.removed} generated names removed), other differences '
-                 f'{self.other}, only in the old folder {self.only_old_count}, only in the new folder {self.only_new_count}',
+                 f'({self.steps_changed} steps changed, {self.removed} generated names removed), name form only '
+                 f'{self.name_form_datapoints}, another order {self.another_order}, other differences {self.other}, only '
+                 f'in the old folder {self.only_old_count}, only in the new folder {self.only_new_count}',
                  f'own test class (Step 56): {self.own_removed} names removed from the candidates, the prefix class '
                  f'renamed in {self.renamed} old datapoints',
                  f'own test method names still offered: {self.still_offered} in {self.still_offered_datapoints} datapoints',
                  f'differ only in the form of the name of their own test class: {self.name_form_datapoints} datapoints, '
-                 f'{self.name_form_classes} class records']
+                 f'{self.name_form_classes} class records',
+                 f'same content in another order: {self.another_order} datapoints in {len(self.another_order_classes)} '
+                 f'classes']
         if self.nothing_compared():
             lines.append('error: nothing was compared (no datapoint in either folder)')
         lines += [f'problem: {text}' for text in self.problems]
@@ -315,6 +371,7 @@ class Counts:
             lines += [f'other datapoint: {name} ({n} differences, the first: step {step} field {field})'
                       for name, n, (step, field) in self.other_datapoints]
             lines += [f'name form: {name}' for name in self.name_forms]
+            lines += [f'another order: {name}' for name in self.another_orders]
         return lines
 
 
@@ -353,7 +410,7 @@ def compare_class(file, old_datapoints, new_datapoints, counts):
     for identifier in _union(old_groups, new_groups):
         olds, news = old_groups.get(identifier, []), new_groups.get(identifier, [])
         for occurrence, (old, new) in enumerate(zip(olds, news)):
-            counts.add(_name(file, identifier, occurrence), compare_datapoints(json.loads(old), json.loads(new)))
+            counts.add(_name(file, identifier, occurrence), compare_datapoints(json.loads(old), json.loads(new)), file)
         counts.only_in('old', [_name(file, identifier, n) for n in range(len(news), len(olds))])
         counts.only_in('new', [_name(file, identifier, n) for n in range(len(olds), len(news))])
 

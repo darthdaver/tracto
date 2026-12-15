@@ -281,7 +281,7 @@ original name into the split name and leaves a string literal): `CandidateLists.
 every generated form of the own test class (a whole identifier) is replaced by the original name in every string, after
 the other replacements. A datapoint or a test class record that is not equal under the rules above but is equal by
 these md5s is counted (`differ only in the form of the name of their own test class: <n> datapoints, <k> class
-records`; a datapoint also as changed as allowed), listed by `--list-other` (`name form: <class file>#<test>`, `name
+records`; a datapoint as `name form only` in the counts line), listed by `--list-other` (`name form: <class file>#<test>`, `name
 form: <class file>`), and keeps the exit status 0. So that this cannot hide the prefix class, `CandidateLists.java`
 counts the strings of a datapoint, outside the fields `prefixFilePath`, that hold the name of the prefix class as a whole
 identifier (`prefixClassNamed`): in a new datapoint a count above 0 is another difference. **A test class that only one
@@ -291,6 +291,25 @@ of the file is compared, each with the test class of the same file of the other 
 folders have must come in the same relative order (another order is a problem of structure and the rest of the file is
 not compared). The streams are still read once; what is held is at most the test classes that lie between a test class
 and its pair.
+
+Fix round 1 of Task 19 (ruling: the order in which the stage lists the members of the test class is not content, the
+candidates are shuffled when a prompt is built; the module is not changed for it). **Rule 4, another order**: only for a
+datapoint from which own test methods were removed (its old datapoint has `ownTestMethodRecords` above 0, or a name of
+`ownTestMethods` left the candidates of one of its steps) and that is not equal under the other rules, the name form
+included, the datapoint is compared once more with its lists in a canonical order: the candidates of each step as
+multisets (the old list after all the removals, the new list without a generated name or a form of the own test class),
+and every other field by a third set of md5s of `CandidateLists.java` (`orderMd5`, `orderFields`, `orderSteps`: the md5s
+of the forms with every JSON array inside the field `contextualInfos` of a step, at any depth, its value included, sorted
+by the canonical JSON text of its elements; the arrays outside `contextualInfos` keep their order). A datapoint equal
+this way is counted (`same content in another order: <n> datapoints in <k> classes`), listed by `--list-other`
+(`another order: <class file>#<test>`), and keeps the exit status 0; for a datapoint from which no own test method was
+removed a list in another order stays another difference. The statuses are disjoint: each datapoint is counted once,
+under the first that holds of identical, changed as allowed, name form only, another order, other differences, and the
+counts line names the five (`compared N, identical I, changed as allowed A (…), name form only F, another order G, other
+differences O, …`; `other differences` also counts, as before, the test classes whose datapoints come in another
+order). Known limits, stated in the docstring: the class records of `fields[].clazz` are not searched for the test
+methods, and a test method with a test annotation is not in the set; a record of either that leaves the new datapoint is
+another difference.
 
 `test_candidates_check.py`: 62 tests (42 before). Changed: the two tests that compare a whole `Comparison`
 (`test_identical`, `test_changed_as_allowed`: the tuple has two more fields, `own_removed` and `renamed`, 0 and
@@ -302,7 +321,8 @@ their expected counts are the same); the whole-tool class record has a `prefixFi
 `other datapoint: <class file>#<test> (<n> differences, the first: step <s> field <f>)` (by default only the first 10
 differences are printed); 64 tests. Task 19: 100 tests; changed: the four tests that compare a whole `Comparison` (one
 more field, `still_offered`, 0 there), the parsed lines of the unit tests carry the md5s of the forms (equal to the
-plain ones unless a test sets them).
+plain ones unless a test sets them). Fix round 1: 112 tests; changed: the expected counts lines name the five statuses,
+a datapoint of the name form is no longer counted as changed as allowed, the parsed lines carry the md5s of the order.
 
 Sanity runs on real data: a tokens dataset of the jar of 2026-12-13 (`tmp/gen/ab/sel2-off/963617`) against itself:
 34 compared, 34 other differences (every datapoint offers its own test class), the prefix class renamed in 17 old
@@ -334,8 +354,11 @@ expected, and `--list-other` lists them by class file and test:
   candidates of both jars is the iteration order of a Java `HashMap` of those names, 64 buckets for 26 names and 32 for
   23 (`getClass, removeCommon, hashCode, assertThrows, is, …` against `getClass, is, getBuilder, hashCode, …`). With the
   jar of fix round 2 (`removeCommon` back, 24 names) that map would still have 32 buckets, so by the same simulation
-  the order would stay changed (not measured: no dataset of that jar yet). These steps are other differences
-  (`nextPossibleProjectTokens`, `contextualInfos`).
+  the order would stay changed (not measured: no dataset of that jar yet). Since fix round 1 of Task 19 such a
+  datapoint has the status `another order` (rule 4) when nothing else differs; on the ffmpeg outputs of `sel3.jar`
+  its 14 datapoints stay other differences because `removeCommon` is missing (13 of them become `another order` once
+  `removeCommon` is taken out of the old dataset; the 14th, `testSetFormat_split_0`, differs in content after
+  `removeCommon(` in its target).
 
 Against `sel3.jar` (fix round 1), fix round 2 changes only the datapoints of a test class with a method left whole:
 the method is offered again (`nextPossibleProjectTokens`, at the steps where a call of it is allowed) and described

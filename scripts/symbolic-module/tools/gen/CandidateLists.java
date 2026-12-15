@@ -2,6 +2,7 @@ import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.core.io.JsonStringEncoder;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -15,6 +16,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -40,6 +42,11 @@ import java.util.stream.Collectors;
  *       test class (its original name followed by the suffix of a generated class, a whole identifier) was replaced by
  *       its original name in every string, after the other replacements (Task 14 names the own test class in two forms:
  *       a string literal keeps the original name, a type argument is renamed);</li>
+ *   <li>{@code orderMd5}, {@code orderFields}, {@code orderSteps}: the md5s of the forms with, in addition, every JSON
+ *       array inside the field {@code contextualInfos} of a step, at any depth (the value of the field included), sorted
+ *       by the canonical JSON text of its elements (their compact text, their own arrays sorted first, the fields of an
+ *       object in their order); the arrays outside {@code contextualInfos} keep their order (rule 4 of
+ *       candidates_check.py, another order);</li>
  *   <li>{@code candidates}: the {@code nextPossibleProjectTokens} of each step ({@code null} for a step without that
  *       array);</li>
  *   <li>{@code ownClass}: the original name of the test class of the datapoint (the identifier of the test class
@@ -198,25 +205,30 @@ public class CandidateLists {
     }
 
     /**
-     * The md5 of a JSON value written twice: with its strings as they are given, and with the forms of the own test
-     * class replaced by its original name.
+     * The md5 of a JSON value written three times: with its strings as they are given; with the forms of the own test
+     * class replaced by its original name; the same with the arrays inside {@code contextualInfos} in their canonical
+     * order (written by the datapoint, see {@link Copier#capture}).
      */
-    private static final class Md5Pair {
+    private static final class Md5s {
         private final MessageDigest plainDigest = md5();
         private final MessageDigest formsDigest = md5();
+        private final MessageDigest orderDigest = md5();
         private final JsonGenerator plain;
         private final JsonGenerator forms;
+        private final JsonGenerator order;
 
-        Md5Pair() throws IOException {
+        Md5s() throws IOException {
             plain = FACTORY.createGenerator(new DigestOutputStream(OutputStream.nullOutputStream(), plainDigest));
             forms = FACTORY.createGenerator(new DigestOutputStream(OutputStream.nullOutputStream(), formsDigest));
+            order = FACTORY.createGenerator(new DigestOutputStream(OutputStream.nullOutputStream(), orderDigest));
         }
 
-        /** Closes the generators and returns the two md5s: the plain one, then the one of the forms. */
+        /** Closes the generators and returns the three md5s: the plain one, the one of the forms, the one of the order. */
         String[] digests() throws IOException {
             plain.close();
             forms.close();
-            return new String[] {hex(plainDigest.digest()), hex(formsDigest.digest())};
+            order.close();
+            return new String[] {hex(plainDigest.digest()), hex(formsDigest.digest()), hex(orderDigest.digest())};
         }
     }
 
@@ -236,6 +248,12 @@ public class CandidateLists {
         private int renamed = 0;
         private int prefixClassNamed = 0;
         private int testMethodRecords = 0;
+        /**
+         * While the contextual information of a step is copied: the generator that receives its events as the md5s of
+         * the forms do (once), in place of the generators of the order of the targets; the datapoint writes its text in
+         * the canonical order to those afterwards.
+         */
+        private JsonGenerator capture;
 
         Copier(OwnClass own, boolean rename, boolean drop, List<TestCase> testCases) {
             this.own = own;
@@ -267,11 +285,17 @@ public class CandidateLists {
         }
 
         /** Writes the current event of the parser to every target. */
-        private void event(JsonParser p, Md5Pair[] targets) throws IOException {
+        private void event(JsonParser p, Md5s[] targets) throws IOException {
             if (p.currentToken() != JsonToken.VALUE_STRING) {
-                for (Md5Pair target : targets) {
+                for (Md5s target : targets) {
                     target.plain.copyCurrentEvent(p);
                     target.forms.copyCurrentEvent(p);
+                    if (capture == null) {
+                        target.order.copyCurrentEvent(p);
+                    }
+                }
+                if (capture != null) {
+                    capture.copyCurrentEvent(p);
                 }
                 return;
             }
@@ -289,9 +313,15 @@ public class CandidateLists {
                 }
             }
             String formsText = own == null ? text : own.formsReplaced(text);
-            for (Md5Pair target : targets) {
+            for (Md5s target : targets) {
                 target.plain.writeString(text);
                 target.forms.writeString(formsText);
+                if (capture == null) {
+                    target.order.writeString(formsText);
+                }
+            }
+            if (capture != null) {
+                capture.writeString(formsText);
             }
         }
 
@@ -306,7 +336,7 @@ public class CandidateLists {
          * Copies the value whose first token is the current token of the parser to every target; with {@code capture},
          * keeps there the texts of its top-level string fields.
          */
-        void copy(JsonParser p, Map<String, String> capture, Md5Pair... targets) throws IOException {
+        void copy(JsonParser p, Map<String, String> capture, Md5s... targets) throws IOException {
             int depth = 0;
             String field = null;
             JsonToken t = p.currentToken();
@@ -326,7 +356,7 @@ public class CandidateLists {
          * object, the method records of {@code invokedMethods} and of the {@code methods} of a class record of a form of
          * the own test class in {@code currentClasses} and {@code returnClasses} are matched with the test methods.
          */
-        void copyContextualInfos(JsonParser p, Md5Pair... targets) throws IOException {
+        void copyContextualInfos(JsonParser p, Md5s... targets) throws IOException {
             event(p, targets);
             while (p.nextToken() != JsonToken.END_ARRAY) {
                 if (p.currentToken() != JsonToken.START_OBJECT) {
@@ -352,7 +382,7 @@ public class CandidateLists {
         }
 
         /** Copies an array of method records (its START_ARRAY is the current token), without the test methods if asked. */
-        private void copyMethods(JsonParser p, Md5Pair[] targets) throws IOException {
+        private void copyMethods(JsonParser p, Md5s[] targets) throws IOException {
             event(p, targets);
             while (p.nextToken() != JsonToken.END_ARRAY) {
                 byte[] record = buffer(p);
@@ -371,7 +401,7 @@ public class CandidateLists {
         }
 
         /** Copies an array of class records (its START_ARRAY is the current token): see {@link #copyContextualInfos}. */
-        private void copyClasses(JsonParser p, Md5Pair[] targets) throws IOException {
+        private void copyClasses(JsonParser p, Md5s[] targets) throws IOException {
             event(p, targets);
             while (p.nextToken() != JsonToken.END_ARRAY) {
                 byte[] record = buffer(p);
@@ -473,26 +503,26 @@ public class CandidateLists {
      * strings (not its candidates) are copied by the copier, which renames them and drops the test methods if asked.
      */
     private static String datapoint(JsonParser p, TestClass testClass, Copier copier) throws IOException {
-        Md5Pair whole = new Md5Pair();
+        Md5s whole = new Md5s();
         Map<String, String[]> fields = new LinkedHashMap<>();
         List<Map<String, String[]>> steps = new ArrayList<>();
         List<List<String>> candidates = new ArrayList<>();
         String identifier = "?";
         boolean stepsRead = false;
-        copier.event(p, new Md5Pair[] {whole});
+        copier.event(p, new Md5s[] {whole});
         while (p.nextToken() == JsonToken.FIELD_NAME) {
             String name = p.currentName();
-            copier.event(p, new Md5Pair[] {whole});
+            copier.event(p, new Md5s[] {whole});
             if (p.nextToken() == JsonToken.START_ARRAY && name.equals("tokenSteps")) {
                 stepsRead = true;
-                copier.event(p, new Md5Pair[] {whole});
+                copier.event(p, new Md5s[] {whole});
                 while (p.nextToken() == JsonToken.START_OBJECT) {
-                    copier.event(p, new Md5Pair[] {whole});
+                    copier.event(p, new Md5s[] {whole});
                     Map<String, String[]> step = new LinkedHashMap<>();
                     List<String> stepCandidates = null;
                     while (p.nextToken() == JsonToken.FIELD_NAME) {
                         String field = p.currentName();
-                        copier.event(p, new Md5Pair[] {whole});
+                        copier.event(p, new Md5s[] {whole});
                         JsonToken value = p.nextToken();
                         if (value == JsonToken.START_ARRAY && field.equals(CANDIDATES)) {
                             stepCandidates = new ArrayList<>();
@@ -500,32 +530,39 @@ public class CandidateLists {
                                 stepCandidates.add(p.getText());
                                 copier.candidate(p.getText());
                             }
-                            whole.plain.writeStartArray();
-                            whole.plain.writeEndArray();
-                            whole.forms.writeStartArray();
-                            whole.forms.writeEndArray();
+                            for (JsonGenerator g : List.of(whole.plain, whole.forms, whole.order)) {
+                                g.writeStartArray();
+                                g.writeEndArray();
+                            }
                         } else {
-                            Md5Pair md5s = new Md5Pair();
+                            Md5s md5s = new Md5s();
                             if (value == JsonToken.START_ARRAY && field.equals("contextualInfos")) {
+                                ByteArrayOutputStream forms = new ByteArrayOutputStream();
+                                copier.capture = FACTORY.createGenerator(forms);
                                 copier.copyContextualInfos(p, whole, md5s);
+                                copier.capture.close();
+                                copier.capture = null;
+                                String canonical = canonical(forms.toByteArray());
+                                whole.order.writeRawValue(canonical);
+                                md5s.order.writeRawValue(canonical);
                             } else {
                                 copier.copy(p, null, whole, md5s);
                             }
                             step.put(field, md5s.digests());
                         }
                     }
-                    copier.event(p, new Md5Pair[] {whole});
+                    copier.event(p, new Md5s[] {whole});
                     steps.add(step);
                     candidates.add(stepCandidates);
                 }
-                copier.event(p, new Md5Pair[] {whole});
+                copier.event(p, new Md5s[] {whole});
             } else {
                 Map<String, String> prefix = name.equals("testPrefix") ? new HashMap<>() : null;
                 if (prefix != null && stepsRead) {
                     throw new IllegalStateException("a datapoint of " + testClass.file() + " with its testPrefix after its "
                             + "tokenSteps (the test methods of a datapoint depend on the signature of its test prefix)");
                 }
-                Md5Pair md5s = new Md5Pair();
+                Md5s md5s = new Md5s();
                 copier.copy(p, prefix, whole, md5s);
                 fields.put(name, md5s.digests());
                 if (prefix != null) {
@@ -534,7 +571,7 @@ public class CandidateLists {
                 }
             }
         }
-        copier.event(p, new Md5Pair[] {whole});
+        copier.event(p, new Md5s[] {whole});
         String[] md5s = whole.digests();
         StringWriter line = new StringWriter();
         try (JsonGenerator w = FACTORY.createGenerator(line)) {
@@ -543,6 +580,7 @@ public class CandidateLists {
             w.writeStringField("identifier", identifier);
             w.writeStringField("md5", md5s[0]);
             w.writeStringField("formsMd5", md5s[1]);
+            w.writeStringField("orderMd5", md5s[2]);
             w.writeStringField("ownClass", testClass.own() == null ? null : testClass.own().name);
             w.writeNumberField("renamed", copier.renamed);
             w.writeNumberField("prefixClassNamed", copier.prefixClassNamed);
@@ -552,12 +590,14 @@ public class CandidateLists {
                 w.writeString(method);
             }
             w.writeEndArray();
-            writeMd5s(w, "fields", fields, 0);
-            writeMd5s(w, "formsFields", fields, 1);
-            for (int forms = 0; forms < 2; forms++) {
-                w.writeArrayFieldStart(forms == 0 ? "steps" : "formsSteps");
+            List<String> sets = List.of("", "forms", "order");
+            for (int which = 0; which < sets.size(); which++) {
+                writeMd5s(w, which == 0 ? "fields" : sets.get(which) + "Fields", fields, which);
+            }
+            for (int which = 0; which < sets.size(); which++) {
+                w.writeArrayFieldStart(which == 0 ? "steps" : sets.get(which) + "Steps");
                 for (Map<String, String[]> step : steps) {
-                    writeMd5s(w, null, step, forms);
+                    writeMd5s(w, null, step, which);
                 }
                 w.writeEndArray();
             }
@@ -579,7 +619,7 @@ public class CandidateLists {
         return line.toString();
     }
 
-    /** Writes an object of md5s, the plain ones ({@code which} 0) or those of the forms (1), as a field or a value. */
+    /** Writes an object of md5s, the plain ones ({@code which} 0), those of the forms (1) or of the order (2), as a field or a value. */
     private static void writeMd5s(JsonGenerator w, String field, Map<String, String[]> md5s, int which) throws IOException {
         if (field == null) {
             w.writeStartObject();
@@ -601,9 +641,9 @@ public class CandidateLists {
         return bytes.toByteArray();
     }
 
-    /** The md5s (plain, forms) of a value buffered by {@link #buffer}, its strings as they are (no renaming). */
+    /** The md5s (plain, forms, order) of a value buffered by {@link #buffer}, its strings as they are (no renaming). */
     private static String[] bufferedMd5s(byte[] value, OwnClass own) throws IOException {
-        Md5Pair md5s = new Md5Pair();
+        Md5s md5s = new Md5s();
         try (JsonParser r = FACTORY.createParser(value)) {
             r.nextToken();
             new Copier(own, false, false, List.of()).copy(r, null, md5s);
@@ -628,6 +668,53 @@ public class CandidateLists {
             }
         }
         return strings;
+    }
+
+    /** The canonical JSON text of a value written by a generator: see {@link #canonical(JsonParser)}. */
+    private static String canonical(byte[] value) throws IOException {
+        try (JsonParser r = FACTORY.createParser(value)) {
+            r.nextToken();
+            return canonical(r);
+        }
+    }
+
+    /**
+     * The canonical JSON text of the value whose first token is the current token of the parser: compact, every array
+     * sorted by the canonical text of its elements, the fields of an object in their order.
+     */
+    private static String canonical(JsonParser p) throws IOException {
+        switch (p.currentToken()) {
+            case START_OBJECT: {
+                StringBuilder text = new StringBuilder("{");
+                while (p.nextToken() == JsonToken.FIELD_NAME) {
+                    if (text.length() > 1) {
+                        text.append(',');
+                    }
+                    quoted(text, p.currentName()).append(':');
+                    p.nextToken();
+                    text.append(canonical(p));
+                }
+                return text.append('}').toString();
+            }
+            case START_ARRAY: {
+                List<String> elements = new ArrayList<>();
+                while (p.nextToken() != JsonToken.END_ARRAY) {
+                    elements.add(canonical(p));
+                }
+                Collections.sort(elements);
+                return "[" + String.join(",", elements) + "]";
+            }
+            case VALUE_STRING:
+                return quoted(new StringBuilder(), p.getText()).toString();
+            default:
+                return p.getText();
+        }
+    }
+
+    private static StringBuilder quoted(StringBuilder text, String value) {
+        text.append('"');
+        JsonStringEncoder.getInstance().quoteAsString(value, text);
+        return text.append('"');
     }
 
     /** The value whose first token is the current token of the parser, as maps, lists, strings, numbers and booleans. */
