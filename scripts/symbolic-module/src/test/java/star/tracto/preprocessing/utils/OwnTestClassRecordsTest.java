@@ -316,6 +316,71 @@ class OwnTestClassRecordsTest {
         assertTrue(invoked.getValue1().contains(invoked.getValue0()), invoked.toString());
     }
 
+    /**
+     * The methods of a type nested in the test class called by a test prefix (controller's ruling A on Task 22): the
+     * oracles stage never splits them, so a method that overrides with {@code @Override} only and has {@code test} in its
+     * name ({@code testStep}, {@code runTest}) is a helper, written with its body; one that holds an assertion
+     * ({@code run}) is written without body; an annotated test method ({@code inner}) is written without body, as every
+     * invoked test method.
+     */
+    @Test
+    void theMethodsOfANestedTypeAreHiddenOnlyWhenTheyAreAnnotatedTestsOrHoldAnAssertion() throws IOException {
+        OracleDatapoint second = datapoint(generate(TEST_CLASS
+                .replace("    /** Adds two numbers. */", NESTED_STEPS + "    /** Adds two numbers. */")
+                .replace("int sum = calc.add(2, 2);", "Steps steps = new Steps();\n        steps.runTest();\n        steps.testStep();\n"
+                        + "        steps.run();\n        steps.inner();\n        int sum = calc.add(2, 2);")), "testSecond_split_1");
+
+        Map<String, List<Callable>> byName = second.testPrefix().invokedMethods().stream().collect(Collectors.groupingBy(Callable::identifier));
+        for (String helper : List.of("runTest", "testStep")) {
+            assertEquals(1, byName.getOrDefault(helper, List.of()).size(), helper + " in " + byName.keySet());
+            assertEquals("public void " + helper + "(){\n    counter++;\n}", byName.get(helper).get(0).body(), helper);
+            assertTrue(byName.get(helper).get(0).javadoc().contains("Counts."), helper);
+        }
+        for (String hidden : List.of("run", "inner")) {
+            assertEquals(1, byName.getOrDefault(hidden, List.of()).size(), hidden + " in " + byName.keySet());
+            assertNull(byName.get(hidden).get(0).body(), hidden);
+            assertEquals("", byName.get(hidden).get(0).javadoc(), hidden);
+        }
+    }
+
+    /** A nested class with methods that override ({@code runTest}, {@code testStep}, {@code run}) and a test method. */
+    private static final String NESTED_STEPS = """
+                interface Check {
+                    void runTest();
+
+                    void testStep();
+                }
+
+                static class Steps implements Runnable, Check {
+                    int counter;
+
+                    /** Counts. */
+                    @Override
+                    public void runTest() {
+                        counter++;
+                    }
+
+                    /** Counts. */
+                    @Override
+                    public void testStep() {
+                        counter++;
+                    }
+
+                    /** Checks the count. */
+                    @Override
+                    public void run() {
+                        assertEquals(1, counter);
+                    }
+
+                    /** A test inside. */
+                    @Test
+                    void inner() {
+                        assertEquals(1, 1);
+                    }
+                }
+
+            """;
+
     @Test
     void noDatapointShowsTheTextOfItsTargetInTheRecordsOfItsTestClass() throws IOException {
         TestClazzDatapoints<OracleDatapoint> generated = generate();
@@ -348,6 +413,20 @@ class OwnTestClassRecordsTest {
 
         assertEquals(new Callable("check", List.of("@Deprecated"), List.of("private"), "private void check(int x) throws E",
                 List.of("E"), List.of(new Callable.Parameter("x", null)), null, "", null, List.of(invoked)), hidden);
+    }
+
+    /**
+     * A record without body text (a default constructor, an implicit member of a record or an enum: its body is empty or
+     * null) is left as it is, its Javadoc included: the hiding applies to a body that exists (controller's ruling B on
+     * Task 22).
+     */
+    @Test
+    void aRecordWithoutBodyTextIsLeftAsItIs() {
+        Callable empty = new Callable("Large", List.of(), List.of(), "Large()", List.of(), List.of(), null, "/** A text. */", "", List.of());
+        Callable none = new Callable("left", List.of(), List.of(), "public int left()", List.of(), List.of(), null, "/** A text. */", null, List.of());
+
+        assertSame(empty, TestUtils.withoutBody(empty));
+        assertSame(none, TestUtils.withoutBody(none));
     }
 
     // ------------------------------------------------------------------------------------------- helpers

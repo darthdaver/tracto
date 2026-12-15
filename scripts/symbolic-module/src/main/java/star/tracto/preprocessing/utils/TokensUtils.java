@@ -1132,7 +1132,7 @@ public class TokensUtils {
      */
     private static Clazz contextClassRecord(TypeDeclaration<?> typeDeclaration) {
         if (isDeclaredInOwnTestClass(typeDeclaration)) {
-            return TestUtils.processTestClassForContextualInfo(typeDeclaration, datapointMethodOf(Optional.of(typeDeclaration)));
+            return TestUtils.processTestClassForContextualInfo(typeDeclaration, datapointMethod);
         }
         return TestUtils.processTypeDeclarationForContextualInfo(typeDeclaration);
     }
@@ -1166,26 +1166,36 @@ public class TokensUtils {
      * Whether a resolved method or constructor is declared in the own test class of the datapoints processed, by the
      * qualified name of its declaring type (it needs no declaration node): the qualified name of a form of the class, or
      * that name followed by a dot (a type nested in a form). A declaring type that cannot be named is not of the class.
-     * Used where there is no declaration node: for a record without one ({@link #isOfOwnTestClass}), and for a method
-     * whose test-method check threw in a method collector, which is left out of the lists when it is of the class (fix
-     * wave 2), since it could be one of its test methods; a method of any other class is kept, as before. The check
-     * rarely throws for a method of the test class: the source roots come before the jars in the solver, so its
-     * declaration has its node; the one case found is the implicit accessor of a component of a record test class,
-     * whose node is the record declaration (left out).
+     * Used for a record without a declaration ({@link #isOfOwnTestClass}).
      */
     private static boolean isDeclaredInOwnTestClass(ResolvedMethodLikeDeclaration callable) {
-        String qualifiedName;
+        Optional<String> qualifiedName = declaringTypeName(callable);
+        return qualifiedName.isPresent() && ownTestClassQualifiedNames.stream().anyMatch(own -> qualifiedName.get().startsWith(own)
+                && (qualifiedName.get().length() == own.length() || qualifiedName.get().charAt(own.length()) == '.'));
+    }
+
+    /**
+     * Whether a method whose test-method check threw in a method collector is declared in a form of the own test class
+     * itself, by the qualified name of its declaring type: such a method is left out of the lists (fix wave 2), since it
+     * could be one of its test methods (rules (b) to (e) of {@link TestClassScope#isTestMethodOfTestClass} need its
+     * declaration); a method of any other class is kept, as before. A method of a type nested in the class is kept too:
+     * it is a test method by its test annotation only (controller's ruling A on Task 22), and the check throws for a
+     * method without a method declaration, which has none (the implicit accessor of a record nested in the class,
+     * whose node is the record). A declaring type that cannot be named keeps the method. The check rarely throws for a
+     * method of the test class: the source roots come before the jars in the solver, so its declaration has its node;
+     * the one case found is the implicit accessor of a component of a record test class (left out).
+     */
+    private static boolean isDeclaredInAFormOfOwnTestClass(ResolvedMethodLikeDeclaration method) {
+        return declaringTypeName(method).filter(ownTestClassQualifiedNames::contains).isPresent();
+    }
+
+    /** The qualified name of the type that declares a resolved method or constructor, if it can be named. */
+    private static Optional<String> declaringTypeName(ResolvedMethodLikeDeclaration callable) {
         try {
-            qualifiedName = callable.declaringType().getQualifiedName();
+            return Optional.of(callable.declaringType().getQualifiedName());
         } catch (Exception e) {
-            return false;
+            return Optional.empty();
         }
-        for (String own : ownTestClassQualifiedNames) {
-            if (qualifiedName.startsWith(own) && (qualifiedName.length() == own.length() || qualifiedName.charAt(own.length()) == '.')) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
@@ -1196,18 +1206,6 @@ public class TokensUtils {
     private static boolean isOfOwnTestClass(ResolvedMethodLikeDeclaration callable) {
         Optional<CallableDeclaration<?>> declaration = TestClassScope.declarationOf(callable);
         return declaration.isPresent() ? isDeclaredInOwnTestClass(declaration.get()) : isDeclaredInOwnTestClass(callable);
-    }
-
-    /**
-     * The method of the datapoint for rule (e) of {@link TestClassScope#isTestMethodOfTestClass}, for the methods of a
-     * type of the own test class: the method a datapoint is made from (its test prefix) is a member of a form of the
-     * class, so the rule concerns the members of a form; a method of a type nested in the class (or of an anonymous or
-     * local class) with its name and signature is not that method.
-     *
-     * @param declaringType the type that declares the methods, empty for an anonymous class
-     */
-    private static Optional<TestClassScope.DatapointMethod> datapointMethodOf(Optional<TypeDeclaration<?>> declaringType) {
-        return declaringType.filter(TypeDeclaration::isTopLevelType).isPresent() ? datapointMethod : Optional.empty();
     }
 
     public static TokenIdentifiersCollector cloneRootTokenIdentifiers () {
@@ -3745,7 +3743,7 @@ public class TokensUtils {
     /**
      * Whether a method is declared in the test class of the datapoints processed (a form of it, or a type nested in one:
      * {@link #isDeclaredInOwnTestClass(Node)}) and is one of its test methods ({@link TestClassScope#isTestMethodOfTestClass}
-     * with the method of the datapoint for the members of a form, {@link #datapointMethodOf}, Step 56): a test case
+     * with the method of the datapoint, Step 56; in a type nested in the class, an annotated test method only): a test case
      * overriding one of the superclass with {@code @Override} only, its split copies and its stub are left out with the
      * annotated test methods, and so is the method the datapoint is made from (a method the split leaves whole, which the
      * other datapoints of the class are offered as a helper). Every list of methods of the stage read from the members
@@ -3754,12 +3752,10 @@ public class TokensUtils {
      * methods. The methods imported statically by the test class ({@link #updateHashMapsOfStaticImportIdentifiers}) are
      * added to the methods callable without a receiver without it: only static methods are imported that way, and a test
      * method is not static in valid JUnit code. The methods of another class are judged by their annotations only, as
-     * before. Before design item 25, a type nested in the test class was another class (a method that overrides with
-     * {@code @Override} only and holds an assertion was offered after a value of the type).
+     * before (a method of a type nested in the test class too, which is a test method by its annotation only).
      */
     private static boolean isTestMethodOfOwnTestClass(MethodDeclaration method) {
-        return isDeclaredInOwnTestClass(method)
-                && TestClassScope.isTestMethodOfTestClass(method, datapointMethodOf(TestClassScope.declaringType(method)));
+        return isDeclaredInOwnTestClass(method) && TestClassScope.isTestMethodOfTestClass(method, datapointMethod);
     }
 
     private static void collectResolvedMethodDeclaration(
@@ -3791,7 +3787,7 @@ public class TokensUtils {
             } catch (Exception e) {
                 // Consider methods that cannot be resolved to check the annotations (they are not test methods), but
                 // not a method of the own test class (fix wave 2: the filter of its test methods fails closed)
-                if (isDeclaredInOwnTestClass(resolvedMethodDeclaration)) {
+                if (isDeclaredInAFormOfOwnTestClass(resolvedMethodDeclaration)) {
                     continue;
                 }
             }
@@ -3831,7 +3827,7 @@ public class TokensUtils {
             } catch (Exception e) {
                 // Consider methods that cannot be resolved to check the annotations (they are not test methods), but
                 // not a method of the own test class (fix wave 2: the filter of its test methods fails closed)
-                if (isDeclaredInOwnTestClass(methodUsage.getDeclaration())) {
+                if (isDeclaredInAFormOfOwnTestClass(methodUsage.getDeclaration())) {
                     continue;
                 }
             }

@@ -198,14 +198,21 @@ final class TestClassScope {
      *   <li>the method the datapoint is made from ({@link DatapointMethod}): the datapoint of a method left whole never
      *       meets that method, whose body holds its target (before Step 56 it was shown with its whole body).</li>
      * </ol>
-     * Rules (a) to (d) depend on the class only, rule (e) on the datapoint.
+     * Rules (a) to (d) depend on the class only, rule (e) on the datapoint. Rules (b) to (e) concern the members of the
+     * primary type of a form, the methods the oracles stage reads ({@link TestUtils#distributeMethods}) and the split
+     * copies or leaves as stubs: a method of a type nested in the class, or of a local or anonymous class inside it, is
+     * never split, and is a test method by its test annotation only (rule (a): a {@code @Test} of a {@code @Nested}
+     * class); otherwise it is a helper of the class (controller's ruling A on Task 22).
      *
-     * @param method a method declared in a form of the test class
+     * @param method a method declared in a form of the test class, or in a type inside one
      * @param datapointMethod the method of the datapoint, or empty for the test methods of the class alone (rules (a) to
      *                        (d))
      * @return whether it is a test method of the test class
      */
     static boolean isTestMethodOfTestClass(MethodDeclaration method, Optional<DatapointMethod> datapointMethod) {
+        if (declaringType(method).filter(TypeDeclaration::isTopLevelType).isEmpty()) {
+            return isTestMethod(method);
+        }
         if (datapointMethod.isPresent() && datapointMethod.get().isDeclaredBy(method)) {
             return true;
         }
@@ -239,10 +246,11 @@ final class TestClassScope {
     /**
      * Whether the datasets write the record of a method or constructor of the test class of a datapoint without its body
      * and without its Javadoc (design item 25): a test method of the class ({@link #isTestMethodOfTestClass} without a
-     * datapoint: its test cases, their split copies and the stub the split leaves in a split or prefix class), or a
-     * method or constructor that holds an assertion ({@link #holdsAssertion}: a helper, a set-up method, a test whose
-     * test annotation is commented out, a hook left whole). The caller decides that the callable is declared in the test
-     * class or in a type nested in it ({@link #isOfTestClass}); the predicate does not look at the class.
+     * datapoint: its test cases, their split copies and the stub the split leaves in a split or prefix class; in a type
+     * nested in the class, an annotated test method), or a method or constructor that holds an assertion
+     * ({@link #holdsAssertion}: a helper, a set-up method, a test whose test annotation is commented out, a hook left
+     * whole). The caller decides that the callable is declared in the test class or in a type nested in it
+     * ({@link #isOfTestClass}); the predicate does not look at the class.
      *
      * @param callableOfTheTestClass a method or constructor declared in a form of the test class, or in a type nested in
      *                               it

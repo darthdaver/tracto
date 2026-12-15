@@ -22,8 +22,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -436,6 +438,97 @@ class TestClassScopeTest {
                 "the default package for a test class of a package");
         assertFalse(TestClassScope.isOfTestClass(method("package tests; class OtherTest { void helper() {} }", "helper"), splitClass),
                 "another class");
+    }
+
+    /**
+     * A method of a type nested in the test class, or of an anonymous class inside it, is never split by the oracles
+     * stage ({@code TestUtils.distributeMethods} reads the methods of the primary type only): it is a test method of the
+     * class by its test annotation only, whatever rules (b) to (e) say of a member of the primary type (controller's
+     * ruling A on Task 22). Its body is hidden when it is one or when it holds an assertion, like any helper of the class.
+     * A name that holds {@code test} only in another case ({@code runTest}) was never a test case for rule (b).
+     */
+    @Test
+    void aMethodOfATypeNestedInTheTestClassIsATestMethodByItsAnnotationOnly() {
+        CompilationUnit cu = StaticJavaParser.parse("""
+                package tests;
+                class FooTest_SplitTest {
+                    interface Check {
+                        void runTest();
+
+                        void testStep();
+                    }
+
+                    static class Steps implements Runnable, Check {
+                        int counter;
+
+                        @Override
+                        public void runTest() {
+                            counter++;
+                        }
+
+                        @Override
+                        public void testStep() {
+                            counter++;
+                        }
+
+                        @Override
+                        public void run() {
+                            assertEquals(1, counter);
+                        }
+
+                        @Test
+                        void inner() {
+                            assertEquals(1, 1);
+                        }
+
+                        @Override
+                        public void shouldSub() {
+                            System.out.println("Method Overriding!");
+                        }
+
+                        public void testAdd_split_0() {
+                            counter++;
+                        }
+                    }
+
+                    void withAnonymous() {
+                        Check check = new Check() {
+                            @Override
+                            public void runTest() {
+                            }
+
+                            @Override
+                            public void testStep() {
+                            }
+                        };
+                    }
+                }
+                """);
+        Map<String, MethodDeclaration> steps = new TreeMap<>();
+        cu.getClassByName("FooTest_SplitTest").orElseThrow().getMembers().stream()
+                .filter(member -> member instanceof TypeDeclaration<?> type && type.getNameAsString().equals("Steps"))
+                .findFirst().orElseThrow().findAll(MethodDeclaration.class).forEach(method -> steps.put(method.getNameAsString(), method));
+        MethodDeclaration anonymous = cu.findAll(MethodDeclaration.class).stream()
+                .filter(method -> method.getNameAsString().equals("testStep") && TestClassScope.declaringType(method).isEmpty())
+                .findFirst().orElseThrow();
+
+        assertTrue(TestClassScope.isTestMethodOfTestClass(steps.get("inner"), Optional.empty()), "an annotated test method");
+        for (String helper : List.of("runTest", "testStep", "run", "shouldSub", "testAdd_split_0")) {
+            assertFalse(TestClassScope.isTestMethodOfTestClass(steps.get(helper), Optional.empty()), helper);
+            assertFalse(TestClassScope.isTestMethodOfTestClass(steps.get(helper),
+                    Optional.of(TestClassScope.DatapointMethod.of(steps.get(helper)))), helper + " with a datapoint of its name");
+        }
+        assertFalse(TestClassScope.isTestMethodOfTestClass(anonymous, Optional.empty()), "testStep of an anonymous class");
+        // Its body is hidden when it is a test method or holds an assertion
+        assertTrue(TestClassScope.bodyIsHidden(steps.get("inner")), "inner");
+        assertTrue(TestClassScope.bodyIsHidden(steps.get("run")), "run, which holds an assertion");
+        for (String helper : List.of("runTest", "testStep", "shouldSub", "testAdd_split_0")) {
+            assertFalse(TestClassScope.bodyIsHidden(steps.get(helper)), helper);
+        }
+        assertFalse(TestClassScope.bodyIsHidden(anonymous), "testStep of an anonymous class");
+        // The same method as a member of the primary type is a test case (rule (b)): its body is hidden
+        assertTrue(TestClassScope.isTestMethodOfTestClass(member("@Override public void testStep() { counter++; }"), Optional.empty()));
+        assertTrue(TestClassScope.bodyIsHidden(member("@Override public void testStep() { counter++; }")));
     }
 
     /**

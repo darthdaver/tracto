@@ -910,15 +910,16 @@ class OwnTestClassTokensTest {
     }
 
     /**
-     * A type nested in the own test class is the test class (items 15 and 25): its test methods ({@code inner}, annotated;
-     * {@code run}, which overrides with {@code @Override} only and holds an assertion, rule (b) of
-     * {@code TestClassScope.isTestMethodOfTestClass}) are neither offered after a value of the type nor described; its
-     * helper {@code value} is offered and described with its body. Before, the record of the nested class described
-     * every method with its body, and {@code run} was offered where a call can be a statement. Its default constructor,
-     * without a declaration, is written without body (item 25 fails closed there).
+     * A type nested in the own test class is the test class (items 15 and 25), and the oracles stage never splits its
+     * methods (controller's ruling A on Task 22): only its annotated test method ({@code inner}) is neither offered after
+     * a value of the type nor described. Its other methods are offered and described as before: the methods that override
+     * with {@code @Override} only ({@code runTest}, {@code testStep}: with their bodies; {@code run}, which holds an
+     * assertion: without body and Javadoc) and the helper {@code value} (with its body). Before, the record of the nested
+     * class described every method with its body, {@code inner} included. Its default constructor, without a declaration
+     * and without body text, is written as before (an empty body, ruling B).
      */
     @Test
-    void theTestMethodsOfATypeNestedInTheOwnTestClassAreNeverOfferedNorDescribed() throws Exception {
+    void aTypeNestedInTheOwnTestClassLeavesOutOnlyItsAnnotatedTestMethodsAndHidesTheBodiesThatHoldAnAssertion() throws Exception {
         TokensFixture fixture = calcTestWithANestedClass();
         fixture.generate();
 
@@ -926,33 +927,41 @@ class OwnTestClassTokensTest {
         JsonNode entry = testClassEntries(fixture).get("CalcTest_SplitTest");
         Map<String, JsonNode> entries = Map.of("CalcTest_SplitTest", entry);
         List<String> afterValue = candidatesAfter(datapoint(entries, "CalcTest_SplitTest", "testBox_split_0"), "assertEquals(1,box.");
-        assertTrue(afterValue.contains("value") && !afterValue.contains("inner") && !afterValue.contains("run"), afterValue.toString());
+        assertTrue(afterValue.contains("value") && !afterValue.contains("inner"), afterValue.toString());
         List<String> inLambda = candidatesAfter(datapoint(entries, "CalcTest_SplitTest", "testBox_split_1"), "assertDoesNotThrow(()->box.");
-        assertTrue(inLambda.contains("value") && !inLambda.contains("inner") && !inLambda.contains("run"), inLambda.toString());
-        boolean valueDescribed = false;
+        assertTrue(inLambda.containsAll(List.of("value", "run", "runTest", "testStep")) && !inLambda.contains("inner"), inLambda.toString());
+        Set<String> described = new TreeSet<>();
         int boxRecords = 0;
         for (JsonNode datapoint : entry.get("datapoints")) {
             for (JsonNode step : datapoint.get("tokenSteps")) {
                 String where = " after " + step.get("partialSnippet") + " of " + datapoint.get("testPrefix").get("identifier");
                 for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
                     String identifier = callable.get("identifier").asText();
-                    assertFalse(identifier.equals("inner") || identifier.equals("run"), identifier + " described" + where);
-                    valueDescribed |= identifier.equals("value") && callable.get("body").asText().contains("return 1;");
+                    switch (identifier) {
+                        case "inner" -> fail("inner described" + where);
+                        case "run" -> assertTrue(isWithoutBody(callable), "run with a body" + where);
+                        case "runTest", "testStep" -> assertTrue(callable.get("body").asText().contains("counter++;"), identifier + where);
+                        case "value" -> assertTrue(callable.get("body").asText().contains("return 1;"), "value" + where);
+                        default -> {
+                            continue;
+                        }
+                    }
+                    described.add(identifier);
                 }
                 for (JsonNode record : step.get("contextualInfos").findParents("methods")) {
                     if (record.get("identifier").asText().equals("Box")) {
                         boxRecords++;
                         List<String> methods = new ArrayList<>();
                         record.get("methods").forEach(method -> methods.add(method.get("identifier").asText()));
-                        assertEquals(List.of("value"), methods, "the record of Box" + where);
+                        assertEquals(List.of("runTest", "testStep", "run", "value"), methods, "the record of Box" + where);
                     }
                 }
             }
         }
-        assertTrue(valueDescribed, "value not described with its body");
+        assertEquals(Set.of("run", "runTest", "testStep", "value"), described);
         assertTrue(boxRecords > 0, "no record of the nested class");
-        // The default constructor of the nested class has no declaration whose body can be judged: written without
-        // body (fail closed); the one of the focal class as before (an empty body)
+        // The default constructor of the nested class has no declaration and no body text: written as before (an empty
+        // body), as the one of the focal class
         Map<String, List<JsonNode>> constructors = new TreeMap<>();
         for (JsonNode step : datapoint(entries, "CalcTest_SplitTest", "testBox_split_2").get("tokenSteps")) {
             for (JsonNode contextualInfo : step.get("contextualInfos")) {
@@ -961,9 +970,48 @@ class OwnTestClassTokensTest {
             }
         }
         assertEquals(Set.of("Box()", "Calc()"), constructors.keySet());
-        constructors.get("Box()").forEach(constructor -> assertTrue(constructor.get("body").isNull(), constructor.toString()));
-        constructors.get("Calc()").forEach(constructor -> assertEquals("", constructor.get("body").asText(), constructor.toString()));
+        for (List<JsonNode> records : constructors.values()) {
+            records.forEach(constructor -> assertEquals("", constructor.get("body").asText(), constructor.toString()));
+            records.forEach(constructor -> assertTrue(constructor.get("body").isTextual(), constructor.toString()));
+        }
         assertNoStepShowsTheTargetOfItsDatapoint(entry);
+    }
+
+    /**
+     * The callables of the own test class without a declaration and without body text (controller's ruling B on Task
+     * 22) are written as before (an empty body, the Javadoc read from the resolved callable, empty here): the default
+     * constructor of the test class (after a value of the class, {@code self.}), the canonical constructor and the
+     * accessors of a record nested in it. The accessors stay offered: a method of a nested type whose test-method check
+     * throws (its node is the record) is not a test method (ruling A), so the fail-closed fallback of the method
+     * collectors keeps it.
+     */
+    @Test
+    void aCallableOfTheOwnTestClassWithoutBodyTextIsWrittenAsBefore() throws Exception {
+        TokensFixture fixture = calcTestWithMembersWithoutDeclaration();
+        fixture.generate();
+
+        assertEquals(Map.of(), fixture.unexpectedTokens());
+        JsonNode entry = testClassEntries(fixture).get("CalcTest_SplitTest");
+        Map<String, List<JsonNode>> records = new TreeMap<>();
+        for (JsonNode datapoint : entry.get("datapoints")) {
+            for (JsonNode step : datapoint.get("tokenSteps")) {
+                for (JsonNode contextualInfo : step.get("contextualInfos")) {
+                    for (String list : List.of("invokedMethods", "invokedConstructors")) {
+                        contextualInfo.path(list).forEach(callable -> records.computeIfAbsent(callable.get("signature").asText(),
+                                signature -> new ArrayList<>()).add(callable));
+                    }
+                }
+            }
+        }
+        for (String signature : List.of("CalcTest_SplitTest()", "Pair(int, int)", "public int left()", "public int right()")) {
+            assertTrue(records.containsKey(signature), signature + " not written: " + records.keySet());
+            for (JsonNode callable : records.get(signature)) {
+                assertTrue(callable.get("body").isTextual() && callable.get("body").asText().isEmpty(), callable.toString());
+                assertEquals("", callable.get("javadoc").asText(), callable.toString());
+            }
+        }
+        assertTrue(candidatesAfter(datapoint(Map.of("CalcTest_SplitTest", entry), "CalcTest_SplitTest", "testMembers_split_1"),
+                "assertEquals(1,new Pair(1,2).").contains("left"));
     }
 
     /**
@@ -1468,10 +1516,10 @@ class OwnTestClassTokensTest {
     }
 
     /**
-     * A test class with a nested class (the type of a field) that has a test method ({@code inner}), a method that
-     * overrides with {@code @Override} only and holds an assertion ({@code run}), a helper ({@code value}) and no
-     * constructor; a test calls the helper on the field, as an argument and in a lambda (where a void method can be
-     * called), and on a new instance.
+     * A test class with a nested class (the type of a field) that has a test method ({@code inner}), methods that
+     * override with {@code @Override} only ({@code runTest} and {@code testStep}, without assertion; {@code run}, which
+     * holds an assertion), a helper ({@code value}) and no constructor; a test calls the helper on the field, as an
+     * argument and in a lambda (where a void method can be called), and on a new instance.
      */
     private TokensFixture calcTestWithANestedClass() throws IOException {
         TokensFixture fixture = new TokensFixture(tempDir.resolve("nested"));
@@ -1485,15 +1533,33 @@ class OwnTestClassTokensTest {
                 public class CalcTest {
                     private final Box box = new Box();
 
-                    static class Box implements Runnable {
-                        @Test
-                        void inner() {
-                            assertEquals(1, 1);
+                    interface Check {
+                        void runTest();
+
+                        void testStep();
+                    }
+
+                    static class Box implements Runnable, Check {
+                        int counter;
+
+                        @Override
+                        public void runTest() {
+                            counter++;
+                        }
+
+                        @Override
+                        public void testStep() {
+                            counter++;
                         }
 
                         @Override
                         public void run() {
                             assertEquals(1, value());
+                        }
+
+                        @Test
+                        void inner() {
+                            assertEquals(1, 1);
                         }
 
                         int value() {
@@ -1507,6 +1573,38 @@ class OwnTestClassTokensTest {
                         assertEquals(1, box.value());
                         assertDoesNotThrow(() -> box.value());
                         assertEquals(3, new Box().value() + calc.two());
+                    }
+                }
+                """);
+        return fixture;
+    }
+
+    /**
+     * A test class without constructor, with a field of its own type ({@code self}) and a record nested in it: a test
+     * reaches the default constructor of the class (after {@code self.}), and the canonical constructor and an accessor
+     * of the record, members without declaration.
+     */
+    private TokensFixture calcTestWithMembersWithoutDeclaration() throws IOException {
+        TokensFixture fixture = new TokensFixture(tempDir.resolve("without-declaration"));
+        writeCalc(fixture);
+        fixture.write("src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest {
+                    final CalcTest self = this;
+                    final int one = 1;
+
+                    record Pair(int left, int right) {
+                    }
+
+                    @Test
+                    public void testMembers() {
+                        Calc calc = new Calc();
+                        assertEquals(1, self.one);
+                        assertEquals(1, new Pair(1, 2).left());
                     }
                 }
                 """);

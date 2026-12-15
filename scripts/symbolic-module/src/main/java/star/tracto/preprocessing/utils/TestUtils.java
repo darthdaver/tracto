@@ -2374,9 +2374,10 @@ public class TestUtils {
      * class), the statements before them (the prefix class) or the original tests, and without the method the datapoint
      * is made from (rule (e): a method the split leaves whole, described to the other datapoints of the class). The
      * methods and constructors that hold an assertion are written without their bodies and their Javadoc (design item
-     * 25: {@link TestClassScope#bodyIsHidden}). The record kept on the declaration is the one of the class alone (rules
-     * (a) to (d)), right for every datapoint whose method is not among the methods it holds; the record of a datapoint
-     * whose method it holds is built for that datapoint and never kept, so that neither is served to the other. The
+     * 25: {@link TestClassScope#bodyIsHidden}). In a type nested in the class only the annotated test methods are left
+     * out ({@link TestClassScope#isTestMethodOfTestClass}). The record kept on the declaration is the one of the class
+     * alone (rules (a) to (d)), right for every datapoint whose method is not among the methods it holds; the record of a
+     * datapoint whose method it holds is built for that datapoint and never kept, so that neither is served to the other. The
      * record kept for the datapoints of the test class ({@link #CONTEXT_TEST_CLASS_RECORD}) is never served to the
      * datapoints of another class, which get the record with every method and every body
      * ({@link #CONTEXT_CLASS_RECORD}).
@@ -2386,7 +2387,9 @@ public class TestUtils {
      * @return the record of the class without its test methods, the bodies that hold an assertion hidden
      */
     static Clazz processTestClassForContextualInfo(TypeDeclaration<?> typeDeclaration, Optional<TestClassScope.DatapointMethod> datapointMethod) {
-        boolean holdsTheDatapointMethod = datapointMethod.isPresent() && typeDeclaration.getMethods().stream()
+        // The method of the datapoint is a member of the primary type of a form, never of a type nested in it (whose
+        // record is the kept one, without a scan of its methods at every step)
+        boolean holdsTheDatapointMethod = datapointMethod.isPresent() && typeDeclaration.isTopLevelType() && typeDeclaration.getMethods().stream()
                 .anyMatch(method -> datapointMethod.get().isDeclaredBy(method) && !TestClassScope.isTestMethodOfTestClass(method, Optional.empty()));
         if (holdsTheDatapointMethod) {
             // Without the method of the datapoint: right for this datapoint only, never kept
@@ -3054,12 +3057,17 @@ public class TestUtils {
      * The record of a method or constructor without its body and its Javadoc (design item 25), written as the records of
      * the library methods already are ({@link #processMethodCallExpr}: {@code "body": null}, {@code "javadoc": ""}); every
      * other component is the one of the given record. Used for the methods of the test class of a datapoint whose body
-     * is hidden ({@link TestClassScope#bodyIsHidden}).
+     * is hidden ({@link TestClassScope#bodyIsHidden}). A record without body text (its body {@code null} or empty: a
+     * default constructor, an implicit member of a record or an enum, read without a declaration) is returned as it
+     * is, its Javadoc included: the hiding applies to a body that exists (controller's ruling B on Task 22).
      *
      * @param callable the record of a method or constructor
      * @return the same record without body and Javadoc
      */
     static Callable withoutBody(Callable callable) {
+        if (callable.body() == null || callable.body().isEmpty()) {
+            return callable;
+        }
         return new Callable(callable.identifier(), callable.annotations(), callable.modifiers(), callable.signature(),
                 callable.thrownExceptions(), callable.parameters(), callable.returnType(), "", null, callable.invokedMethods());
     }
