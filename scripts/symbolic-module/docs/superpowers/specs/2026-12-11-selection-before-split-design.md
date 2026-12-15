@@ -654,8 +654,12 @@ the training; for the evaluation `inlinedFrom` lets the results be reported with
 **The details fixed with the decision** (my calls, for the author to check):
 
 - *Which class.* The test class of the datapoint in all its forms (original, normalized, split, prefix) and the types
-  nested in it. A type nested in the test class is the test class for item 15 too: its test methods are left out of
-  the candidates and of the context (before, a nested type was not recognised and was written whole). The ancestors
+  nested in it. A type nested in the test class is part of the test class for item 15 too: its methods with a test
+  annotation (`@Test` in a `@Nested` class) are left out of the candidates and of the context (before, a nested type
+  was not recognised and was written whole). Its other methods stay candidates and stay described, without body when
+  they hold an assertion: the other rules of item 15 (an overriding test case without annotation, the copies and the
+  stub of the split) describe the methods of the class itself, which the oracles stage splits; the methods of a
+  nested type are never test cases. The ancestors
   of the test class and the other test classes of the project are not concerned: no oracle is a copy of their
   methods, and a method of them that a prefix calls is context like any other.
 - *Where.* The class record (`testCases`: every record without body and Javadoc; `auxiliaryMethods` and
@@ -668,6 +672,10 @@ the training; for the evaluation `inlinedFrom` lets the results be reported with
 - *The origin in the datapoint.* Not in this part: the datapoint gets the field with the new layout (part 2), which
   rewrites every datapoint anyway. Until then the origin of a datapoint is its census row (same file, test name and
   index).
+- *A record that has no body text* (a default constructor, an implicit accessor of a record, `values()` of a nested
+  enum) is written as before: hiding concerns a body that exists.
+- *The fields of the class record* are written as before, with their initializers: on the corpus none of the 7,924
+  fields of the test classes holds an assertion in its initializer.
 - *No generated Javadoc* for a method whose body is hidden: a summary of a helper that asserts is the oracle in
   words, and it would add to the dataset a text that depends on a model.
 - *Not skipped, as before:* a datapoint whose target text is only in a method of another class (14 of 10,210 on the

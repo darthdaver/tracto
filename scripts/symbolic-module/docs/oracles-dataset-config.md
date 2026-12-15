@@ -119,9 +119,17 @@ without a selection still builds its datapoint, as before.
 
 How it is checked on one folder, without an earlier output: `tools/gen/candidates_check.py` (a folder compared with
 itself) fails on a class record that shows a body of `testCases` or a body with an assertion
-(`classRecordBodyWithAssertion`) and on a datapoint that shows, in its test prefix or its token steps, the body of a
-method that its class record has without body (`ownHiddenBodyShown`); `tools/gen/selection_check.py`, line `origins`,
-fails when the helper of a selected oracle (`inlinedFrom`) is not a record of the class record without body.
+(`classRecordBodyWithAssertion`) and on a datapoint that shows, in its test prefix or its token steps, a body that
+holds an assertion for a method that its class record has without body (`ownHiddenBodyShown`);
+`tools/gen/selection_check.py`, line `origins`, fails when the helper of a selected oracle (`inlinedFrom`) is not a
+record of the class record without body. What these checks do not see: a method that the split leaves whole, has
+`test` in its name and holds no assertion is listed in `testCases` without body and is rightly described with its body
+in the token steps, so a shown body without assertion is not counted (a test method shown is caught by the older
+guard `ownTestMethodRecords`); the records the tool compares with are those of the three lists of the class record,
+so a constructor of the test class and a method of a type nested in it, which the module also writes without body
+when they hold an assertion, are not matched by `ownHiddenBodyShown`; and the number of field declarators with an
+assertion that the tool prints for the datapoints counts the local variables of the test prefix too
+(`E e = assertThrows(…)`), not only fields.
 
 ## Keys in detail
 

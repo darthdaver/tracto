@@ -1352,10 +1352,15 @@ prefix hold the full record of every method of the class the prefix calls, anoth
   and by Task 22.
 - The class record of a datapoint (`TestUtils.processTestClass`, built from the `_SplitTest` file): every record of
   `testCases` is written without body; a record of `setupTearDownMethods` or `auxiliaryMethods` is written without
-  body when `bodyIsHidden` (so: when it holds an assertion; a stub of the split holds none and keeps its body).
+  body when `bodyIsHidden` (when it holds an assertion, or is a test method by item 15: the stub the split leaves
+  for an overriding test case is one, rule (d), and loses its body too. Corrected on 2026-12-15 by a ruling during
+  the task: this line first said the stub keeps its body).
 - The `invokedMethods` of the test prefix (`TestUtils.processInvokedMethods`): when the invoked method or
-  constructor is declared in the test class being processed (its `_SplitTest` type) or in a type nested in it, and
-  `bodyIsHidden`, its record is written without body.
+  constructor is declared in a form of the test class being processed (original, normalized, split, prefix: its
+  outermost type is in the package of the test class and has a name of `OwnTestClass.forms`) or in a type nested
+  in one, and `bodyIsHidden`, its record is written without body. The bodies are hidden after the existing removal
+  of duplicates: the number and the order of the records are as today. One function of `TestClassScope` answers
+  "declared in the test class", for Task 22 too.
 - The census (`OracleCensus`): the reasons `inlined-from-helper-method`, `origin-unknown` and
   `shown-by-method-of-test-class` no longer exist: their constants, the rule of the shown methods and its code are
   removed. `excluded` is `test-case-left-whole` for the row of a test case left whole, else `names-own-test-class`
@@ -1372,8 +1377,9 @@ prefix hold the full record of every method of the class the prefix calls, anoth
     (`items.forEach(i -> assertNotNull(i));`), inside an anonymous class and inside a nested block; false for a
     method that only calls another helper (`check(x);`), for one whose only "assert" is in a comment or a string,
     and for an empty body. `bodyIsHidden`: true for a test method without assertion (`@Test void t() { run(); }`),
-    for a helper with an assertion, for a constructor with an assertion; false for a helper without, for the stub
-    of the split (`@Override` + `System.out.println("Method Overriding!");`).
+    for a helper with an assertion, for a constructor with an assertion, for the stub of the split inside a
+    split class (`@Override` + `System.out.println("Method Overriding!");`); false for a helper without, and for
+    a method with the text of the stub declared outside a split or prefix class.
   - The records of the oracles stage, on a fixture class with: two tests (the second calls the first and a
     helper), a helper with an assertion, a helper without, a set-up method without assertion, a set-up method with
     one, a test whose `@Test` is commented out (it holds an assertion), a nested class with a method that holds an
@@ -1421,13 +1427,19 @@ the record of the class; constructors are not filtered; a type nested in the tes
 of it (its test methods are offered and described).
 
 **Interfaces.**
+- From Task 21 (package-private, reuse them): `TestUtils.withoutBody(Callable)` (the record without body),
+  `TestClassScope.holdsAssertion(CallableDeclaration<?>)`, `TestClassScope.bodyIsHidden(CallableDeclaration<?>)`,
+  `TestClassScope.isOfTestClass(Node declaration, String testClassName, String testPackage)`.
 - "Declared in the own test class": in a form of the test class of the datapoint (`OwnTestClass.forms`) or in a
   type declared inside one, at any depth. One function decides it for a parsed declaration (by its enclosing
   types) and one for a resolved declaration (by its qualified name: equal to an own qualified name, or starting
   with one followed by `.`); every existing check of the own test class in the tokens stage
   (`isTestMethodOfOwnTestClass`, `isDeclaredInOwnTestClass`, `contextClassRecord`, the fallbacks) uses them.
-- Item 15 for a nested type: a test method (`TestClassScope.isTestMethodOfTestClass`) of a type nested in the own
-  test class is left out of the candidates and of the context, exactly as a test method of the class.
+- Item 15 for a nested type: a method with a test annotation (`TestClassScope.isTestMethod`) of a type nested in
+  the own test class is left out of the candidates and of the context, as a test method of the class is. Its other
+  methods stay candidates and stay described (without body when they hold an assertion). Corrected on 2026-12-15 by
+  a ruling during the task: this line first said `isTestMethodOfTestClass`, whose rule (b) would also drop a nested
+  `Runnable`'s asserting `run()`. A record that has no body text is left as it is (second ruling of the task).
 - Item 25: wherever the tokens stage writes the record of a method or constructor declared in the own test class
   (the methods and constructors of its class record in `returnClasses` / `fields[].clazz` / `currentClasses`,
   `invokedMethods`, `invokedConstructors`), the record is without body (Task 21's helper) when
@@ -1484,8 +1496,9 @@ the same functions.
   0 with another value, 0 excluded rows eligible, ranked or selected; <h> rows from a helper method, <u> of unknown
   origin`; `u > 0` makes the line `FAIL`.
 - `CandidateLists.java` / `candidates_check.py`: they must still tell the own test methods and the stubs of a class
-  from its record when the records of `testCases` have no body (the stub is recognised in `auxiliaryMethods`, whose
-  stub keeps its body). A new mark per class line, `classRecordBodyWithAssertion`: the number of records of
+  from its record when the records of `testCases` have no body and the stub has none either: a stub is now a
+  record of `auxiliaryMethods` with an annotation named `Override`, a `void` return type, no parameter and no body
+  (before: recognised by the text of its body). A new mark per class line, `classRecordBodyWithAssertion`: the number of records of
   `testCases`, `auxiliaryMethods` and `setupTearDownMethods` of the class record that have a body AND (are in
   `testCases` OR whose body holds a call named like a JUnit assertion or an `assert` statement; a text search is
   enough: a name of `JUnitAssertionType` followed by `(`, or the word `assert` followed by a space);
