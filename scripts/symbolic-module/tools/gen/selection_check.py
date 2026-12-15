@@ -393,6 +393,23 @@ def only_selected_verdict(datapoints, unselected):
     return 'FAIL' if unselected else 'EMPTY' if datapoints == 0 else 'PASS'
 
 
+def new_tests_line(reference_counts, here_counts, new_tests, excluded):
+    """(status, text) of the line `new tests` of a kind. `reference_counts` and `here_counts` are Counters (class, test,
+    index) -> number of datapoints, `excluded` a Counter of the excluded rows by case. Every number of the line counts
+    datapoints (here, of another test, the reference datapoints of a new test, the missing ones and those left out);
+    the samples show cases."""
+    other = only_new_tests(sorted(here_counts), new_tests)
+    missing = new_tests_missing(reference_counts, here_counts, new_tests, excluded)
+    left_out = new_tests_left_out(reference_counts, here_counts, new_tests, excluded)
+    reference_new = sum(n for d, n in reference_counts.items() if f'{d[0]}#{d[1]}' in new_tests)
+    here = sum(here_counts.values())
+    other_datapoints = sum(here_counts[d] for d in other)
+    return (new_tests_verdict(other_datapoints, len(missing), reference_new, here),
+            f'{here} datapoints here: {other_datapoints} of another test, {len(missing)} of the {reference_new} reference '
+            f'datapoints of a new test not generated, {left_out} left out because their row is excluded'
+            + _sample(other) + _sample(missing))
+
+
 def new_tests_verdict(other, missing, reference_new, here):
     """`FAIL` for a datapoint of another test or a reference datapoint of a new test not generated; `EMPTY` when the
     reference has no datapoint of a new test or this generation has no datapoint."""
@@ -417,19 +434,11 @@ def parse_hash_lines(lines):
     return datapoints, classes
 
 
-def hash_cases(datapoints, census_rows):
-    """(cases, unknown): the sorted unique (class, test, index) of the datapoint keys, the class from the census row of
-    the file (a file without a census row keeps its file key as class, so that it never matches a new test); and the
-    sorted `<file key>#<identifier>` of the identifiers that are neither a split case nor a test left whole of the
-    census of their file."""
-    counts, unknown = hash_case_counts(datapoints, census_rows)
-    return sorted(counts), unknown
-
-
 def hash_case_counts(datapoints, census_rows):
-    """(counts, unknown): a Counter (class, test, index) -> number of datapoint keys of the case (as `hash_cases`); and
-    the sorted `<file key>#<identifier>` of the identifiers that are neither a split case nor a test left whole of the
-    census of their file."""
+    """(counts, unknown): a Counter (class, test, index) -> number of datapoint keys of the case, the class from the
+    census row of the file (a file without a census row keeps its file key as class, so that it never matches a new
+    test; the sorted keys of the Counter are the unique cases); and the sorted `<file key>#<identifier>` of the
+    identifiers that are neither a split case nor a test left whole of the census of their file."""
     classes = {file_key(r['file']): r['class'] for r in census_rows}
     whole = whole_tests(census_rows)
     counts, unknown = collections.Counter(), set()
@@ -635,31 +644,24 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
         line(class_records_verdict(len(here_classes), len(bad), len(unknown)), f'class records {kind}',
              f'{len(here_classes)} classes here: {len(here_classes) - len(bad) - len(unknown)} same, {len(bad)} '
              f'different, {len(unknown)} not in the reference' + _sample(bad + unknown))
-        reference_kind, reference_unknown = hash_cases(reference_hashes, rows)
-        here_kind, here_unknown = hash_cases(here_hashes, rows)
-        per_kind_cases[kind] = (reference_kind, here_kind)
-        per_kind_counts[kind] = (hash_case_counts(reference_hashes, rows)[0], hash_case_counts(here_hashes, rows)[0])
+        reference_counts, reference_unknown = hash_case_counts(reference_hashes, rows)
+        here_counts, here_unknown = hash_case_counts(here_hashes, rows)
+        per_kind_cases[kind] = (sorted(reference_counts), sorted(here_counts))
+        per_kind_counts[kind] = (reference_counts, here_counts)
         per_kind_unknown[kind] = (reference_unknown, here_unknown)
 
     for kind, (reference_unknown, here_unknown) in per_kind_unknown.items():
         line(identifiers_verdict(reference_unknown + here_unknown), f'identifiers {kind}',
              f'{len(here_unknown)} here and {len(reference_unknown)} in the reference neither a split test case nor a '
              f'test case left whole of the census' + _sample(here_unknown) + _sample(reference_unknown))
-    for kind, (reference_kind, here_kind) in per_kind_cases.items():
+    for kind, (_, here_kind) in per_kind_cases.items():
         unselected = unselected_generated(rows, here_kind)
         line(only_selected_verdict(len(here_kind), len(unselected)), f'only selected {kind}',
              f'{len(here_kind)} datapoints, {len(unselected)} of a row that is not selected' + _sample(unselected))
         if new_tests is not None:
             reference_counts, here_counts = per_kind_counts[kind]
-            other = only_new_tests(here_kind, new_tests)
-            missing = new_tests_missing(reference_counts, here_counts, new_tests, excluded_cases)
-            left_out = new_tests_left_out(reference_counts, here_counts, new_tests, excluded_cases)
-            reference_new = sum(n for d, n in reference_counts.items() if f'{d[0]}#{d[1]}' in new_tests)
-            line(new_tests_verdict(len(other), len(missing), reference_new, len(here_kind)), f'new tests {kind}',
-                 f'{len(here_kind)} datapoints here: {len(other)} of another test, {len(missing)} of the '
-                 f'{reference_new} reference datapoints of a new test not generated, {left_out} left out because their row is '
-                 f'excluded' + _sample(other)
-                 + _sample(missing))
+            status, text = new_tests_line(reference_counts, here_counts, new_tests, excluded_cases)
+            line(status, f'new tests {kind}', text)
     return failures[0]
 
 

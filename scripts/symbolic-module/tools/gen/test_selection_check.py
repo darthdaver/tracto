@@ -379,15 +379,15 @@ class HashLinesTest(unittest.TestCase):
     def test_cases_of_hashes_use_the_class_of_the_census(self):
         rows = [row('p.A', 't', 0, file='/m/A.java')]
         datapoints = {('m/A.java', 't_split_0', 0): 'aa', ('m/Other.java', 'u_split_1', 0): 'bb'}
-        cases, unknown = sc.hash_cases(datapoints, rows)
-        self.assertEqual({('p.A', 't', 0), ('m/Other.java', 'u', 1)}, set(cases))
+        counts, unknown = sc.hash_case_counts(datapoints, rows)
+        self.assertEqual({('p.A', 't', 0), ('m/Other.java', 'u', 1)}, set(counts))
         self.assertEqual([], unknown)
 
     def test_a_datapoint_of_a_test_case_left_whole_and_an_unknown_one(self):
         rows = [row('p.A', 'setX', -1, file='/m/A.java')]
         datapoints = {('m/A.java', 'setX', 0): 'aa', ('m/A.java', 'getX', 0): 'bb'}
-        cases, unknown = sc.hash_cases(datapoints, rows)
-        self.assertEqual([('p.A', 'setX', -1)], cases)
+        counts, unknown = sc.hash_case_counts(datapoints, rows)
+        self.assertEqual([('p.A', 'setX', -1)], sorted(counts))
         self.assertEqual(['m/A.java#getX'], unknown)
 
 
@@ -495,6 +495,28 @@ class NewTestsExcludedTest(unittest.TestCase):
         counts, unknown = sc.hash_case_counts(datapoints, rows)
         self.assertEqual({('p.A', 't', 0): 2}, dict(counts))
         self.assertEqual(['m/A.java#getX'], unknown)
+
+
+
+class NewTestsLineTest(unittest.TestCase):
+    def test_every_number_of_the_line_counts_datapoints(self):
+        # Two test cases of one name in p.A: the case ('p.A', 't', 0) has two reference datapoints and the row of one is
+        # excluded; here only the datapoint of the other, the one of ('p.A', 't', 1) missing, and two datapoints of a
+        # test that is not new (two test cases of one name in p.B)
+        reference = collections.Counter({('p.A', 't', 0): 2, ('p.A', 't', 1): 1})
+        here = collections.Counter({('p.A', 't', 0): 1, ('p.B', 'u', 0): 2})
+        excluded = collections.Counter({('p.A', 't', 0): 1})
+        self.assertEqual(('FAIL', "3 datapoints here: 2 of another test, 1 of the 3 reference datapoints of a new test not "
+                                  "generated, 1 left out because their row is excluded e.g. ('p.B', 'u', 0) e.g. "
+                                  "('p.A', 't', 1)"),
+                         sc.new_tests_line(reference, here, {'p.A#t'}, excluded))
+
+    def test_a_line_that_passes_with_test_cases_of_one_name(self):
+        reference = collections.Counter({('p.A', 't', 0): 2})
+        excluded = collections.Counter({('p.A', 't', 0): 1})
+        self.assertEqual(('PASS', '1 datapoints here: 0 of another test, 0 of the 2 reference datapoints of a new test not '
+                                  'generated, 1 left out because their row is excluded'),
+                         sc.new_tests_line(reference, collections.Counter({('p.A', 't', 0): 1}), {'p.A#t'}, excluded))
 
 
 if __name__ == '__main__':
