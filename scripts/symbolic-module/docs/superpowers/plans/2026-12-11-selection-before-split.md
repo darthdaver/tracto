@@ -1108,6 +1108,23 @@ form of the name of the own class (Task 14: a string literal keeps the original 
      the strings, outside the fields `prefixFilePath`, that hold the name of the prefix class of the own test class
      (`prefixClassNamed`); in a new datapoint a count above 0 is another difference (`field prefixClassNamed`).
 
+4. **Another order** (added on 2026-12-15, after the implementer found it on ffmpeg). The stage lists the methods
+   of the test class from a hash map of their names; hiding some of them can change the size of that map and so
+   the order of the others, in the candidates and in the method records. The order is not content (the candidates
+   are shuffled when a prompt is built) and the module is not changed for it. Only for a datapoint from which own
+   test methods were removed (its old datapoint has `ownTestMethodRecords` > 0, or a name of `ownTestMethods` left
+   its candidates): when it is not equal under rules 1 to 3 it is compared once more with the candidates of each
+   step sorted and with a third set of md5s (`orderMd5`, `orderFields`, `orderSteps`: as the name-form ones, and
+   every array inside `contextualInfos` sorted by the canonical JSON text of its elements). Equal this way: status
+   "another order", counted (`same content in another order: <n> datapoints in <k> classes`), listed by
+   `--list-other`, exit 0. For any other datapoint a reordered list stays another difference.
+5. **The statuses are disjoint** and the counts add up: identical, changed as allowed, name form only, another
+   order, other differences; a datapoint is counted under the first that holds.
+
+Known limits, stated in the docstring: a class record inside `fields[].clazz` is not searched, and a test method
+with a test annotation is not in the set of rule 2 (it matters only for the record of a form of the own test class,
+which no datapoint of the corpus holds); both come out as other differences.
+
 - [ ] **Step 1: failing tests** in `test_candidates_check.py`, one per rule and per branch, on small datasets
   written by the tests as the file already does: a class only in the new folder between two common classes (the
   others compared, exit 1, the class named); a class only in the old folder; two common classes in another order
