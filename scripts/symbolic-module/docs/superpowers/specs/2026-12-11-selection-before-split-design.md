@@ -547,11 +547,13 @@ is removed from the census: an oracle that is skipped keeps its row, with the re
       written exactly as before; and nothing of this runs without a selection.
     - *The census has it.* A row has the field `"inlinedFrom"`: the signature of the helper method its assertion was
       copied from (for example `"check(Invocation)"`), or `null` for an assertion written in the test case.
-    - *The oracle is skipped.* A row with an origin is excluded with `"excluded": "inlined-from-helper-method"`.
-    - *It fails closed.* The origins of a class are computed on the normalized class in memory, with the functions
-      the census uses, and the census reads the normalized file: when the two do not agree on a test case (its
-      name, the number of its rows), the rows of that test case get `"inlinedFrom": "<unknown>"` and are excluded
-      with `"excluded": "origin-unknown"`.
+    - *The oracle was first skipped* (`"excluded": "inlined-from-helper-method"`, built and measured on
+      2026-12-15). Replaced the same evening by item 25: the oracle is kept and the helper's body is hidden.
+    - *An origin that cannot be established is said.* The origins of a class are computed on the normalized class
+      in memory, with the functions the census uses, and the census reads the normalized file: when the two do not
+      agree on a test case (its name, the number of its rows), the rows of that test case get
+      `"inlinedFrom": "<unknown>"`. Since item 25 such a row is not excluded (the leak no longer depends on the
+      origin); the check tool reports it. None on the corpus.
     On the corpus (the module, checked row by row against an instrumented copy of it): 22,811 of 74,816 rows are
     copies of a statement of a helper method (30.5%; 18 of 40 projects; 385 helpers). Of the 6,530 oracles selected
     before the change, 784 are; with items 22 to 24 the fine-tuning projects go from 5,232 selected oracles to
@@ -560,7 +562,8 @@ is removed from the census: an oracle that is skipped keeps its row, with the re
     oracles: of a first count of 21,597 copies, only 3,434 had the text of a statement of the helper, even with
     every variable name ignored, because the normalization rewrites the copy (`Assert.assertEquals(…)` in the
     helper, `assertEquals(…)` in the test).
-24. **An oracle whose text is in a method of its test class that the datasets show is not generated.** Some oracles
+24. **An oracle whose text is in a method of its test class that the datasets show** (first excluded with
+    `shown-by-method-of-test-class`; replaced the same evening by item 25, which hides those bodies). Some oracles
     are written in the test case and are also, with the same text, in another method of the class: a test whose
     `@Test` is commented out or that is disabled without a test annotation (the module takes it for a helper or a
     set-up method and describes it), a helper with the same check, a hook left whole. A row is excluded with
@@ -576,8 +579,9 @@ is removed from the census: an oracle that is skipped keeps its row, with the re
     of the final datasets (part 4) lists them.
 
 One reason per row. When several apply, the first of this order is written: `test-case-left-whole`,
-`names-own-test-class`, `inlined-from-helper-method`, `origin-unknown`, `shown-by-method-of-test-class`. The field
-`inlinedFrom` is filled whatever the reason. An excluded row is not eligible, has no key and no rank, and is never selected, in a fine-tuning project
+`names-own-test-class` (with items 23 and 24 as first built the order went on with `inlined-from-helper-method`,
+`origin-unknown`, `shown-by-method-of-test-class`; item 25 removed these three). The field `inlinedFrom` is filled
+whatever the reason. An excluded row is not eligible, has no key and no rank, and is never selected, in a fine-tuning project
 and in an experiment or validation project alike; the statistics count the excluded rows by reason
 (`assertionsExcluded`, as before).
 
@@ -589,12 +593,14 @@ from. It would keep these oracles (12,826 of the 57,609 eligible rows of the cor
 by the datapoints of a class, so the code that builds the prompt would have to hide the helper too. The author's rule
 is to skip; the origin recorded in the census is what the other way would need, should it be wanted later.
 
-## Proposed on 2026-12-15 (evening), NOT decided: hide the bodies instead of skipping the oracles
+## Amendment of 2026-12-15 (evening): the bodies are hidden, the oracles are kept (item 25)
 
 After the numbers of items 23 and 24 the author asked whether, instead of skipping these oracles, the datasets could
 simply not show the helper methods that hold assertions (as the other tests of the class are already not shown).
-This section is the proposal for that; nothing of it is built. If it is approved it replaces the exclusions of items
-23 and 24 (the origin of item 23 stays recorded) and becomes item 25.
+The proposal below was discussed (is the normalization right; the experiments on the bodies of the context; a
+generated Javadoc) and approved by the author on 2026-12-15: "I agree with your recommendation, proceed with B and
+keep track of everything for the paper". It is item 25. It replaces the exclusions of items 23 and 24; the origin
+of item 23 stays recorded in the census.
 
 **What the skip rule costs (measured on the corpus with the module of item 23, origins as the module records
 them).** 22,811 of 74,816 oracles (30.5%) are copies of a statement of a helper method; 291 more have their text in
@@ -618,7 +624,7 @@ this round (12%) come from a helper.
 | `invokedMethods` of the test prefix | the full record, with body, of every method of the class the prefix calls: a helper, and also another test |
 | Context of a token step (`invokedMethods`, the methods of a class record) | the test methods are left out (item 15); helpers, set-up methods and hooks are written with their bodies; constructors are not filtered; the methods of a type nested in the test class are not filtered at all, its test methods included |
 
-**The rule proposed.** For the datapoints of a test class, in the dataset and at inference, in every place of the
+**The rule.** For the datapoints of a test class, in the dataset and at inference, in every place of the
 table: the record of a method (or constructor) declared in a form of that class, or in a type nested in it, is
 written **without its body and without its Javadoc** when the method
 
@@ -645,11 +651,38 @@ longer reads what it checks.
 helper more than 400 times), and the earlier copies are in its prefix. The limit of 10 per group bounds this for
 the training; for the evaluation `inlinedFrom` lets the results be reported with and without these oracles.
 
-**How it would be checked.** (1) Old and new datasets compared record by record: every difference is the body or
+**The details fixed with the decision** (my calls, for the author to check):
+
+- *Which class.* The test class of the datapoint in all its forms (original, normalized, split, prefix) and the types
+  nested in it. A type nested in the test class is the test class for item 15 too: its test methods are left out of
+  the candidates and of the context (before, a nested type was not recognised and was written whole). The ancestors
+  of the test class and the other test classes of the project are not concerned: no oracle is a copy of their
+  methods, and a method of them that a prefix calls is context like any other.
+- *Where.* The class record (`testCases`: every record without body and Javadoc; `auxiliaryMethods` and
+  `setupTearDownMethods`: those that hold an assertion), the `invokedMethods` of the test prefix, and the context of
+  the token steps (methods and constructors). In the dataset of a full run and of a selected run alike, and at
+  inference: this is a rule of the datapoints, not of the selection.
+- *The census.* `inlinedFrom` stays; the reasons are `test-case-left-whole` and `names-own-test-class`. The
+  statistics of the oracles stage count the rows with an origin (`assertionsFromHelperMethods`) and those of an
+  unknown origin (`assertionsOfUnknownOrigin`).
+- *The origin in the datapoint.* Not in this part: the datapoint gets the field with the new layout (part 2), which
+  rewrites every datapoint anyway. Until then the origin of a datapoint is its census row (same file, test name and
+  index).
+- *No generated Javadoc* for a method whose body is hidden: a summary of a helper that asserts is the oracle in
+  words, and it would add to the dataset a text that depends on a model.
+- *Not skipped, as before:* a datapoint whose target text is only in a method of another class (14 of 10,210 on the
+  full runs of the 38 projects: JUnit's own code, a utility class, a base class).
+
+**For the paper** (the author asked to keep track of everything): the numbers of this round, the choice between
+skipping and hiding with its reasons, and the limits are in `docs/issta2027-dataset-numbers.md`, section "Leaks
+through the test class".
+
+**How it is checked.** (1) Old and new datasets compared record by record: every difference is the body or
 the Javadoc of a method of the own test class that is a test method or holds an assertion. (2) A scan of the new
 datasets: no such record has a body; no datapoint has the text of its target in a method of its own test class.
 (3) For every project, every helper named by `inlinedFrom` is one whose body is hidden. (4) The selection is the
-one of before items 23 and 24, but for the test cases left whole.
+one of before items 23 and 24, but for the test cases left whole. (5) A type nested in a test class: the candidates
+and the records that go away are its test methods.
 
 ## Decisions and who made them
 
@@ -684,6 +717,12 @@ one of before items 23 and 24, but for the test cases left whole.
   normalization and the census excludes the rows of the test case.
   Also skipped: an oracle whose exact text is in a method of its test class that the datasets show (item 24). Not
   skipped: an oracle whose text is only in a method of another class (14 of 10,210 datapoints; generic texts).
+- The author (2026-12-15, evening), after the numbers: the oracles copied from helper methods are kept and the bodies
+  that show them are hidden (option B of three); "keep track of everything for the paper".
+- My calls on 2026-12-15 (evening), for the author to check: the rule covers the test class and the types nested in
+  it, not its ancestors nor the other test classes; the body and the Javadoc are hidden, the name and the signature
+  stay offered; no generated Javadoc; the origin goes into the datapoint with the layout of part 2; a row of unknown
+  origin is reported, not excluded.
 - From the author's earlier decisions (2026-11-30, 2026-12-03/04), as I read them, for the author to check: no limit
   for the experiment and validation projects at generation time; every oracle of their new tests is generated and
   the choice is made at evaluation time. (On 2026-12-11 I had first proposed the ranks 1–10 among their targets; the

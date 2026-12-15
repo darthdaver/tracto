@@ -1311,57 +1311,211 @@ after `mark` would lose it: there must be none, or it must be marked. (2) No byt
 file or of a dataset of a full run changes. (3) The census and the origins agree by construction on the order of
 the test cases; two test cases of one name. (4) A caller cannot get a census without origins by accident.
 
-### Task 21: The check of the selection knows the origin and the five reasons
+**The round changed on the same evening.** Task 20 was built as written above (commits 738d12bd, 0837fe44, with
+two rulings of its review: the statements of an argument are not copies; nothing runs without a selection). Its
+numbers on the corpus (22,811 of 74,816 oracles are copies of helper statements) made the author choose, on
+2026-12-15, to KEEP these oracles and HIDE the bodies that show them (spec item 25). Tasks 21 to 24 below replace
+the first Tasks 21 and 22 of this round.
+
+Values fixed by the spec for Tasks 21–24: a hidden body is written `"body": null` and its Javadoc `"javadoc": ""`
+(as the records of library methods already are); the reasons of the census are `test-case-left-whole` and
+`names-own-test-class` only; `inlinedFrom` and its value `<unknown>` stay; the new statistics
+`assertionsFromHelperMethods` and `assertionsOfUnknownOrigin`.
+
+### Task 21: The oracles stage keeps the oracles copied from helpers and hides the bodies that show them
 
 **Files:**
-- Modify: `tools/gen/selection_check.py`, `tools/gen/test_selection_check.py`
+- Modify: `src/main/java/star/tracto/preprocessing/utils/TestClassScope.java` (the two predicates),
+  `TestUtils.java` (`processTestClass`, `processInvokedMethods` and the record of a callable), `OracleCensus.java`,
+  `CensusRow.java`, `OracleSelection.java` (statistics), `docs/oracles-dataset-config.md`
+- Test: `TestClassScopeTest.java`, `OracleCensusTest.java`, `OracleSelectionTest.java`,
+  `OraclesDatasetSelectionTest.java`, and a test class for the records of the oracles stage (the existing one that
+  checks the class record of a datapoint, or a new `OwnTestClassRecordsTest.java` in
+  `src/test/java/star/tracto/preprocessing/utils`)
 
-**Why:** the line `excluded` of the tool recomputes the reason of every row and fails on "another value"; it knows
-only `names-own-test-class`.
+**Why:** spec item 25. Today the class record of every datapoint lists all the split test cases of the class with
+their bodies, target included; the helpers and set-up methods with their bodies; and the `invokedMethods` of a test
+prefix hold the full record of every method of the class the prefix calls, another test included.
 
 **Interfaces.**
-- Every row must have the key `inlinedFrom` (a census of before Task 20 is refused with one clear line, exit 1).
-- The reason the tool expects for a row, from the row alone, the first that applies: `index == -1` →
-  `test-case-left-whole`; the target names the test class (the tool's own rule, unchanged) →
-  `names-own-test-class`; `inlinedFrom` is a string other than `<unknown>` → `inlined-from-helper-method`;
-  `inlinedFrom == "<unknown>"` → `origin-unknown`; otherwise `None` OR `shown-by-method-of-test-class` (the tool
-  cannot recompute that rule: it has no Java parser; both values are accepted there, and counted).
-- The line: `PASS <id> <label> excluded: <n> rows, <k> excluded (<reason>: <count>, … in the order of the reasons
-  above, only those present), 0 with another value, 0 excluded rows eligible, ranked or selected`; `FAIL` as today
-  with the first rows; an `origin-unknown` row makes the line `FAIL` (the normalization and the census disagreed:
-  it must be looked at), named in the line.
-- Nothing else changes meaning: the line `new tests` leaves out the datapoints of excluded rows as today, whatever
-  the reason.
+- `TestClassScope` (package-private statics):
+  - `static boolean holdsAssertion(CallableDeclaration<?> callable)`: a `MethodCallExpr` whose name is a JUnit
+    assertion name (`JUnitAssertionType.isJUnitAssertion`) or an `AssertStmt`, anywhere inside the declaration
+    (lambdas and anonymous classes included).
+  - `static boolean bodyIsHidden(CallableDeclaration<?> callableOfTheTestClass)`: for a method,
+    `isTestMethodOfTestClass(method, Optional.empty()) || holdsAssertion(method)`; for a constructor,
+    `holdsAssertion`. The caller decides that the callable is declared in the test class (or in a type nested in
+    it); the predicate does not look at the class.
+- A record without body: the record the builders make today, with `body == null` and `javadoc == ""`; every other
+  component as today (identifier, annotations, modifiers, signature, thrown exceptions, parameters, return type,
+  `invokedMethods`). One helper makes it from a record (or one flag of the builder path), used by every place below
+  and by Task 22.
+- The class record of a datapoint (`TestUtils.processTestClass`, built from the `_SplitTest` file): every record of
+  `testCases` is written without body; a record of `setupTearDownMethods` or `auxiliaryMethods` is written without
+  body when `bodyIsHidden` (so: when it holds an assertion; a stub of the split holds none and keeps its body).
+- The `invokedMethods` of the test prefix (`TestUtils.processInvokedMethods`): when the invoked method or
+  constructor is declared in the test class being processed (its `_SplitTest` type) or in a type nested in it, and
+  `bodyIsHidden`, its record is written without body.
+- The census (`OracleCensus`): the reasons `inlined-from-helper-method`, `origin-unknown` and
+  `shown-by-method-of-test-class` no longer exist: their constants, the rule of the shown methods and its code are
+  removed. `excluded` is `test-case-left-whole` for the row of a test case left whole, else `names-own-test-class`
+  when the rule of `OwnTestClass` says so, else `null`. `inlinedFrom` is computed exactly as now (also `<unknown>`).
+- Statistics of the selection: `assertionsFromHelperMethods` (rows whose `inlinedFrom` is a signature) and
+  `assertionsOfUnknownOrigin` (rows whose `inlinedFrom` is `<unknown>`), both counted like `assertionsExcluded`
+  (the rows that today's rule of eligibility concerns: all without a "new tests" file, the rows of the new tests
+  with one), always present.
+- This task changes the datasets of every run, with or without a selection: it is a rule of the datapoints.
 
-- [ ] **Step 1: the failing tests** in `test_selection_check.py`: one row of each reason passes and is counted in
-  the line; a row left whole without the reason fails; a row with `inlinedFrom` and `excluded: null` fails; a row
-  with `excluded: "inlined-from-helper-method"` and `inlinedFrom: null` fails; a row that names its class and is
-  inlined must have `names-own-test-class`; an `origin-unknown` row fails the line; a census without the key
-  `inlinedFrom` is refused; a `shown-by-method-of-test-class` row with `index >= 0`, no origin, not naming its
-  class passes; the same reason on a row left whole fails.
-- [ ] **Step 2: run, they fail. Step 3: implement. Step 4:**
-  `/Users/usi/repositories/tracto/.venv/bin/python -m pytest -q tools/gen/test_selection_check.py tools/gen/test_candidates_check.py tools/gen/test_new_tests.py`
-  (never fewer than 66 + 128 + 4). **Step 5: commit** (`[SYMBOLIC MODULE] Tools: the check of the selection knows
-  the origin of a row and the five reasons of an excluded row`).
+- [ ] **Step 1: the failing tests.**
+  - `TestClassScopeTest`: `holdsAssertion` is true for a method with `assertEquals(1, x);`, with
+    `Assert.assertTrue(ok);`, with `fail("no");`, with `assert x > 0;`, with an assertion inside a lambda
+    (`items.forEach(i -> assertNotNull(i));`), inside an anonymous class and inside a nested block; false for a
+    method that only calls another helper (`check(x);`), for one whose only "assert" is in a comment or a string,
+    and for an empty body. `bodyIsHidden`: true for a test method without assertion (`@Test void t() { run(); }`),
+    for a helper with an assertion, for a constructor with an assertion; false for a helper without, for the stub
+    of the split (`@Override` + `System.out.println("Method Overriding!");`).
+  - The records of the oracles stage, on a fixture class with: two tests (the second calls the first and a
+    helper), a helper with an assertion, a helper without, a set-up method without assertion, a set-up method with
+    one, a test whose `@Test` is commented out (it holds an assertion), a nested class with a method that holds an
+    assertion and is called by a test: in the class record every `testCases` record has `body == null` and
+    `javadoc == ""` and keeps its identifier and signature; the helper with an assertion, the set-up method with
+    one and the commented-out test have no body; the helper and the set-up method without assertion have their
+    body, as before; in the `invokedMethods` of the prefix of the second test, the first test and the helper with
+    an assertion have no body, the helper without has its body, the method of the nested class has none.
+    One more assertion: no string of the class record and of the `invokedMethods` of any datapoint of the fixture
+    contains the text of the target of that datapoint.
+  - `OracleCensusTest`: a row copied from a helper is eligible, `excluded` null, `inlinedFrom` the signature; a row
+    whose text is also in a method of the class without test annotation is eligible; a row of unknown origin is
+    eligible with `inlinedFrom` `<unknown>`; a test case left whole is excluded as before; the tests of the removed
+    reasons are removed or turned into these.
+  - Statistics: the two new counts on a fixture with a helper (and with a "new tests" file: only the rows of the
+    new tests are counted).
+  - `OraclesDatasetSelectionTest`: the fixture with a helper called by a selected test: the row copied from the
+    helper CAN be selected and its datapoint is written; in that datapoint the helper has no body in the class
+    record.
+- [ ] **Step 2: run them, they fail. Step 3: implement. Step 4: the whole suite** (`mvn -q test`: never fewer than
+  768 tests minus the tests of the removed reasons that you list in the report; 0 failures). The existing tests
+  that compare a class record or `invokedMethods` with expected bodies of test cases or of helpers that hold an
+  assertion change their expected value: list each in the report (file, test, what changed). A change of any other
+  kind in an existing expected value: stop and report.
+- [ ] **Step 5: commit** (`[SYMBOLIC MODULE] The oracles copied from helper methods are kept; the oracles stage
+  writes no body of a test method or of a method of the test class that holds an assertion`).
 
-### Task 22: The checks on the corpus again, and their record (controller)
+**Review focus.** (1) Nothing but `body` and `javadoc` changes in a record, and only for the callables of the
+rule. (2) Every path of the oracles stage that writes a record of a method of the test class is covered (the three
+lists, the prefix's invoked methods; say if you find another). (3) The census: `inlinedFrom` untouched, the three
+reasons gone without leftovers (docs, constants, tests).
+
+### Task 22: The tokens stage hides the same bodies, and a type nested in the test class is the test class
+
+**Files:**
+- Modify: `TokensUtils.java` (the own test class: nested types), `TestUtils.java` (`contextualInfoClass`,
+  `processTestClassForContextualInfo`, `processCallable(MethodUsage)`,
+  `processCallable(ResolvedConstructorDeclaration)`, the records kept on declarations), `TestClassScope.java`
+- Test: `OwnTestClassTokensTest.java` (or the test class that checks Step 56 on token steps),
+  `LeakFiltersFailClosedTest.java`, `TestClassScopeTest.java`
+
+**Why:** spec item 25, the context of the token steps (dataset and inference use the same functions). Today the
+helpers, set-up methods and hooks of the own test class are written with their bodies in `invokedMethods` and in
+the record of the class; constructors are not filtered; a type nested in the test class is not recognised as part
+of it (its test methods are offered and described).
+
+**Interfaces.**
+- "Declared in the own test class": in a form of the test class of the datapoint (`OwnTestClass.forms`) or in a
+  type declared inside one, at any depth. One function decides it for a parsed declaration (by its enclosing
+  types) and one for a resolved declaration (by its qualified name: equal to an own qualified name, or starting
+  with one followed by `.`); every existing check of the own test class in the tokens stage
+  (`isTestMethodOfOwnTestClass`, `isDeclaredInOwnTestClass`, `contextClassRecord`, the fallbacks) uses them.
+- Item 15 for a nested type: a test method (`TestClassScope.isTestMethodOfTestClass`) of a type nested in the own
+  test class is left out of the candidates and of the context, exactly as a test method of the class.
+- Item 25: wherever the tokens stage writes the record of a method or constructor declared in the own test class
+  (the methods and constructors of its class record in `returnClasses` / `fields[].clazz` / `currentClasses`,
+  `invokedMethods`, `invokedConstructors`), the record is without body (Task 21's helper) when
+  `TestClassScope.bodyIsHidden`. Without a parsed declaration (the branches that only have a resolved declaration
+  or a `MethodUsage`): a callable declared in the own test class is written without body (fail closed).
+- The records kept on declarations (`CALLED_CALLABLE_RECORD`, `CONTEXT_CLASS_RECORD`, `CONTEXT_TEST_CLASS_RECORD`):
+  the same declaration is "own" for the datapoints of its test class and "another class" for the others (a test
+  class described to the split tests of another test class keeps its bodies, as today). A kept record never carries
+  the decision from one to the other.
+- Nothing else changes: the candidates of a step are the same but for the test methods of nested types; the order
+  of every list is the same; a class that is not the own test class is written as today.
+
+- [ ] **Step 1: the failing tests** (token steps generated on fixtures, the way the Step 56 tests do):
+  - a helper of the test class that holds an assertion, called in the prefix: its record in `invokedMethods` of the
+    steps has `body == null`, `javadoc == ""`, its signature; it is still among the candidates where it was; a
+    helper without assertion keeps its body;
+  - the record of the own test class in the context (a field of the type of the test class, or the way the
+    existing tests obtain `returnClasses` of the own class): the method with an assertion is there without body;
+  - a constructor of the test class that holds an assertion: without body in `invokedConstructors` and in the class
+    record;
+  - a nested class of the test class with `@Test void inner() { assertEquals(1, 1); }` and a helper `int value()`:
+    `inner` is not among the candidates after an instance of the nested class and has no record; `value` is
+    offered and described;
+  - two test classes in one run, `ATest` and `BTest`, where a test of `BTest` calls `ATest.check(x)` (a static
+    helper of `ATest` that holds an assertion) and a test of `ATest` calls it too: in the datapoints of `ATest` the
+    record has no body, in those of `BTest` it has its body, whatever the order in which the two classes are
+    processed (run both orders);
+  - no string of the token steps of any datapoint of these fixtures contains the text of its own target;
+  - `LeakFiltersFailClosedTest`: with the parsed declaration made unavailable (the way the existing tests of the
+    class do it), a method of the own test class is written without body, a method of another class as today.
+- [ ] **Step 2: run, they fail. Step 3: implement. Step 4: the whole suite**, never fewer tests than after
+  Task 21, 0 failures; existing expected values that change: only bodies and Javadoc of the rule, and candidates or
+  records of test methods of nested types; list each.
+- [ ] **Step 5: commit** (`[SYMBOLIC MODULE] The tokens stage writes no body of a method of the own test class
+  that holds an assertion; a type nested in the test class is the test class`).
+
+**Review focus.** (1) The kept records and two test classes that describe each other. (2) Every path that writes
+a callable record in a token step (list them in the report with the place of the decision). (3) The tokens stage
+is the slow one: the decision is computed once per declaration, not per step. (4) The inference path goes through
+the same functions.
+
+### Task 23: The tools know the new records
+
+**Files:**
+- Modify: `tools/gen/selection_check.py`, `tools/gen/test_selection_check.py`; `tools/gen/CandidateLists.java`,
+  `tools/gen/candidates_check.py`, `tools/gen/test_candidates_check.py` only if a test of theirs fails or a rule of
+  theirs reads a body that is no longer written (say which)
+
+**Interfaces.**
+- `selection_check.py`, line `excluded`: every row must have the key `inlinedFrom` (a census without it is refused
+  with one clear line, exit 1). The reason the tool expects from the row alone: `index == -1` →
+  `test-case-left-whole`; else the target names the test class (the tool's own rule) → `names-own-test-class`;
+  else `None`. Any other value fails. The line reads `… excluded: <n> rows, <k> excluded (<reason>: <count>, …),
+  0 with another value, 0 excluded rows eligible, ranked or selected; <h> rows from a helper method, <u> of unknown
+  origin`; `u > 0` makes the line `FAIL`.
+- `CandidateLists.java` / `candidates_check.py`: they must still tell the own test methods and the stubs of a class
+  from its record when the records of `testCases` have no body (the stub is recognised in `auxiliaryMethods`, whose
+  stub keeps its body). A new mark per class line, `classRecordBodyWithAssertion`: the number of records of
+  `testCases`, `auxiliaryMethods` and `setupTearDownMethods` of the class record that have a body AND (are in
+  `testCases` OR whose body holds a call named like a JUnit assertion or an `assert` statement; a text search is
+  enough: a name of `JUnitAssertionType` followed by `(`, or the word `assert` followed by a space);
+  `candidates_check.py` fails on a class with a count above 0.
+- [ ] **Steps: failing tests first** (one per rule above; a census of the first Task 20 with the three old reasons
+  fails the line; a class record with a body in `testCases` is counted), implement, run
+  `/Users/usi/repositories/tracto/.venv/bin/python -m pytest -q tools/gen` with `JAVA_HOME` set to the JDK 21 (never
+  fewer than 128 + 66 + 4 in the three files of the checks), commit (`[SYMBOLIC MODULE] Tools: the check of the
+  selection knows the origin of a row; the class record of a datapoint is checked for bodies that hold
+  assertions`).
+
+### Task 24: The checks on the corpus again, and their record (controller)
 
 - [ ] **Step 1:** `mvn -q clean package`; the jar to `tmp/gen/ab/sel5.jar`; its sha256 in the ledger.
-- [ ] **Step 2: full runs unchanged.** The 38 projects without the selection (`sel5-off`): every output file equal
-  byte for byte to `sel4-off` (but the folder of the run inside a statistics message).
-- [ ] **Step 3: the selection.** The 38 projects, firebase-admin-java and druid with the selection (`sel5-on`,
-  reference `sel5-off`): `selection_check.py` passes on every project that has an eligible row.
-- [ ] **Step 4: the census against the census of `sel4-on` and against the instrumented copy** (scratch scripts,
-  kept in `tmp/gen/ab`): the same rows (file, test, ordinal, index, target, group, variant); `inlinedFrom` equal,
-  row by row, to the ORIGIN lines of `tmp/gen/ab/probe-origin` (21,597 rows; 0 `<unknown>`); `excluded` as the
-  rule gives; in a project where no row is newly excluded: key, rank and selection of every row unchanged and the
-  datasets equal byte for byte to `sel4-on`.
-- [ ] **Step 5: no selected datapoint shows its target.** The scan of the tokens datasets of `sel5-on`: 0
-  datapoints with the text of their target in a method of their own test class; the others are of the kind "a
-  method of another class", listed.
-- [ ] **Step 6:** the regression corpus (`corpus.py check --jar tmp/gen/ab/sel5.jar`): identical.
-- [ ] **Step 7:** the numbers document (what changed in the selection: rows excluded by reason, groups, selected
-  oracles, the 47 of firebase-admin-java), the ledger; commit.
+- [ ] **Step 2: the census.** The 38 projects, firebase-admin-java and druid with the selection (`sel5-on`):
+  the same rows as `sel4-on`; `inlinedFrom` equal row by row to the instrumented copy (`probe-origin3`: 22,811);
+  `excluded` differs from `sel4-on` only for the 27 rows left whole; key, rank and selection of every row equal to
+  `sel4-on` in every project without an eligible row left whole. `selection_check.py` passes.
+- [ ] **Step 3: the datasets against `sel4`** (full runs of the 38 projects, selected runs of the 40), with a
+  comparison tool written for this (unversioned, as `OrderShape.java`): datapoint by datapoint, every difference
+  is (a) the body or Javadoc of a method record that is a test method or holds an assertion, now `null` / `""`;
+  (b) a record or a candidate of a test method of a type nested in the test class, now absent; nothing else.
+  Counted by place and by kind, for the paper.
+- [ ] **Step 4: scans of the new datasets.** No datapoint has the text of its target in a method of its own test
+  class (`leakscan.py`); the others are of the kind "a method of another class", listed; every helper named by
+  `inlinedFrom` has no body in the class records of its class.
+- [ ] **Step 5:** the regression corpus: compared with the same tool, then accepted (`corpus.py accept`), the new
+  expected results committed.
+- [ ] **Step 6:** the numbers document: section "Leaks through the test class" written for the paper (what was
+  measured, the three options and the choice, what is hidden, what is not, the limits); the ledger; commit; push.
 
 ## Notes for the executor
 
