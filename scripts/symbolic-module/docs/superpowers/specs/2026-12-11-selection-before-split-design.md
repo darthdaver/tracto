@@ -460,6 +460,42 @@ class in a string literal, a comment or a position the old renaming missed; a to
 name of its own original test class, which is no longer among the class names, and by the name of the prefix
 class, replaced with the name of the split class. Both are checked by rule, not assumed.
 
+## Amendments of 2026-12-15: after the review of the follow-up rounds
+
+17. **The test prefix of a datapoint is found by name and signature.** The tokens stage took the first method of
+    the prefix class with the name of the datapoint. When the class has another method of that name (a helper
+    overload next to a method left whole; two test cases of one name), the datapoint was built on the wrong method,
+    and for a method left whole the right one, target included, could be described to its own datapoint. Now the
+    method is the one with the signature of the datapoint; when several have the name and none matches, the oracle
+    is recorded with an error and gets no token steps.
+18. **The stub of an overriding test case is a test method by what it is**, not only through its copies: in a split
+    or prefix class, a method annotated with `@Override` whose body is the one statement the split writes. Before, a
+    stub whose test case had no selected split point (or no split point at all) and no `test` in its name was
+    described to the other datapoints, so a selected datapoint could differ from the one of a full run.
+19. **The two filters that keep the own test class away fail closed**: the removal of the own class from the class
+    names happens also when the collection before it fails, and a method of the own class whose check fails is left
+    out.
+20. **A class a stage drops is in the statistics** (file and message), not only in the log: a class dropped at
+    normalization (oracles stage), a class dropped by the tokens stage.
+
+**A limit of goal 4, known and kept (2026-12-15).** When a method of the test class cannot be resolved, the stage
+lists the methods of the class one by one, and that path also lists the method of an ancestor that the test class
+overrides (without a body). If the unresolved method is a test case that a selection leaves out, the selected run
+resolves the class as a whole and does not list it: the selected datapoint then has one method record less than
+the datapoint of a full run. No target is involved. On the corpus the one-by-one path is taken by 69 datapoints in
+4 classes of 2 projects. Left for a later cleanup (one rule for both paths).
+
+**For the runner (part 4), from the same review:** fix the thread stack size (`-Xss`) of the run and count the
+stack overflows per project; cap the trace a caught stack overflow writes to the log; scan the final datasets with
+`CandidateLists.java` for "no own test method record, no prefix class name, no form of the own class among the
+candidates" (it needs no second dataset).
+
+**Open, for the author (they change which datapoints exist):** whether the rows of test cases left whole are
+excluded in the census (27 of 74,816 rows on the corpus; not complete when the target uses a parameter of the
+method); what to do with the assertions that the normalization inlines from a helper method that stays described
+(338 of 8,855 datapoints on the corpus have the text of their target in a method body of their context; first
+raised on 2026-12-14, in the design of part 2).
+
 ## Decisions and who made them
 
 - The author (2026-12-11): the groups (assertion method and kinds of arguments), a random choice with a seed, at

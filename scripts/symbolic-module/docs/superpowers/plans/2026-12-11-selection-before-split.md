@@ -943,6 +943,13 @@ and 19, below). Steps 1–7 are run again on `tmp/gen/ab/sel3b.jar` (after Tasks
 outputs of the first pass (`sel3-*`) are kept. The order is now 13, 14, 15, 17 (first pass), 18, 19, 17 (again), 16,
 17 step 8.
 
+**2026-12-15, later:** the second pass on `sel3b.jar` passed (ledger). The review of the whole follow-up rounds
+(`final-review-2.md` in the ledger folder; range 67d2d84c..146bb6f4) then found one leak and one missed requirement
+(spec items 17 and 18), fixed with five smaller items in ONE fix wave (`final-fix-list-2.md`, spec items 19 and 20)
+before Task 16. After the wave and its scoped re-review: `tmp/gen/ab/sel3c.jar`, steps 2–6 once more against
+`sel3b` (labels `sel3c-*`; expected: only the effects of the wave, each listed), then Task 16, then step 8 with
+`sel3c` in the place of `sel3`.
+
 - [ ] **Step 1:** `mvn clean package`; the whole suite green; the sha256 of the jar in the ledger.
 - [ ] **Step 2 (regression corpus of the tokens stage):** `corpus.py prepare` again (the oracles stage changed),
   then `corpus.py check` with `sel2.jar` and with `sel3.jar`: no oracle worse; `candidates_check.py` between the
