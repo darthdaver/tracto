@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Tests of selection_check.py (offline): python3 -m unittest tools/gen/test_selection_check.py"""
+import collections
 import hashlib
 import json
 import os
@@ -466,6 +467,34 @@ class NewTestsExcludedTest(unittest.TestCase):
         self.assertEqual([('p.A', 't', 0)], sc.new_tests_missing(reference, here, {'p.A#t'}))
         self.assertEqual(1, sc.new_tests_left_out(reference, here, {'p.A#t'}, excluded))
         self.assertEqual(0, sc.new_tests_left_out(reference, here, {'p.A#u'}, excluded))
+
+    def test_one_excluded_row_accounts_for_one_datapoint_only(self):
+        # Two test cases of one name in p.A: two rows and two reference datapoints of the case ('p.A', 't', 0). The row
+        # of one is excluded; the datapoint of the other is missing here: the line fails
+        reference = [('p.A', 't', 0), ('p.A', 't', 0)]
+        excluded = collections.Counter({('p.A', 't', 0): 1})
+        missing = sc.new_tests_missing(reference, [], {'p.A#t'}, excluded)
+        self.assertEqual([('p.A', 't', 0)], missing)
+        self.assertEqual(1, sc.new_tests_left_out(reference, [], {'p.A#t'}, excluded))
+        self.assertEqual('FAIL', sc.new_tests_verdict(0, len(missing), len(reference), 0))
+        # The datapoint of the other is here: nothing is missing, one is left out
+        here = [('p.A', 't', 0)]
+        self.assertEqual([], sc.new_tests_missing(reference, here, {'p.A#t'}, excluded))
+        self.assertEqual(1, sc.new_tests_left_out(reference, here, {'p.A#t'}, excluded))
+        # Both rows excluded, no datapoint here: nothing is missing
+        both = collections.Counter({('p.A', 't', 0): 2})
+        self.assertEqual([], sc.new_tests_missing(reference, [], {'p.A#t'}, both))
+        self.assertEqual(2, sc.new_tests_left_out(reference, [], {'p.A#t'}, both))
+
+    def test_the_datapoints_of_a_case_are_counted(self):
+        # The cases of the datapoints, one per datapoint: from the targets of the oracles dataset and from the hashes
+        targets = {('p.A', 't', 0): ['assertTrue(a);', 'assertTrue(b);'], ('p.A', 'u', 1): ['fail();']}
+        self.assertEqual({('p.A', 't', 0): 2, ('p.A', 'u', 1): 1}, dict(sc.target_counts(targets)))
+        rows = [row('p.A', 't', 0, file='/m/A.java'), row('p.A', 't', 0, file='/m/A.java')]
+        datapoints = {('m/A.java', 't_split_0', 0): 'aa', ('m/A.java', 't_split_0', 1): 'bb', ('m/A.java', 'getX', 0): 'cc'}
+        counts, unknown = sc.hash_case_counts(datapoints, rows)
+        self.assertEqual({('p.A', 't', 0): 2}, dict(counts))
+        self.assertEqual(['m/A.java#getX'], unknown)
 
 
 if __name__ == '__main__':

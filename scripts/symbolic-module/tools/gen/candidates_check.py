@@ -21,7 +21,12 @@ Nothing is sorted. What is held in memory is the lines of the test classes read 
 read from the folder that holds fewer of them (from both when they hold as many), and a test class is held from when it
 is read until its pair is read or it is known to be in one folder only (when a test class that comes after it in its own
 folder finds its pair, or when the other folder ends); so at most the test classes that lie between a test class and its
-pair in the two streams, never a whole file.
+pair in the two streams, never a whole file. Besides, the counts keep a short entry (its name; for another difference
+also the number of differences and the first one) for every datapoint or test class with another difference, every
+datapoint or test class record that differs only in the form of the name of its own test class, every datapoint with
+the same content in another order (and the file of its test class), every test class of one folder only and every
+problem of structure, with or without `--list-other`: these lists grow with the number of such datapoints, classes and
+problems (the differences, and the datapoints of one folder only, kept to show are at most 10 each).
 
 A datapoint is (testClass.filePath, testPrefix.identifier); several datapoints with one name are compared in their
 order, and the datapoints of a test class that both folders have must come in the same order (another order is a
@@ -359,8 +364,9 @@ class Counts:
         return self.compared == 0 and not self._to_report()
 
     def exit_status(self):
-        """2 when nothing was compared; 0 without another difference, a datapoint or test class of one folder only or a
-        problem of structure; 1 otherwise."""
+        """2 when nothing was compared (no datapoint compared and nothing to report); 0 without another difference, a
+        test class with its datapoints in another order, a datapoint or test class of one folder only or a problem of
+        structure; 1 otherwise."""
         if self.nothing_compared():
             return 2
         return 1 if self._to_report() else 0

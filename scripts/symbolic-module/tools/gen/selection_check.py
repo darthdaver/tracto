@@ -32,12 +32,15 @@ Checks (spec "Verification" 3, 4 and 7, and the amendments of the design):
                            a census row of a test case left whole of its file;
   only selected            no datapoint here belongs to a row that is not selected;
   new tests                (with --new-tests) no datapoint of another test, and every reference datapoint of a new
-                           test is generated, except the one of a row that is excluded (their number is on the line).
+                           test is generated, except one for each row that is excluded (their number is on the line;
+                           the datapoints are counted per case, so that with test cases of one name an excluded row
+                           accounts for one datapoint only).
 
 A datapoint is identified as the first pass does: the file of its test class and its test prefix identifier
 (`<test>_split_<index>`, or `<test>` for a test case that the split leaves whole: its census row has the index -1).
 Test cases with one name (several census rows for one class, test and index) are compared as multisets, in any order:
-no occurrence arithmetic between the census and the reference.
+no occurrence arithmetic between the census and the reference, except in the line `new tests`, where the excluded rows
+of a case are subtracted from the reference datapoints of the case.
 
 The tokens dataset is never loaded: it goes through `DatapointHashes.java` as a stream. Standard library only.
 """
@@ -324,19 +327,34 @@ def only_new_tests(datapoints, new_tests):
     return [d for d in datapoints if f'{d[0]}#{d[1]}' not in new_tests]
 
 
-def new_tests_missing(reference_datapoints, datapoints, new_tests, excluded=frozenset()):
-    """The reference datapoints of a new test that are not in `datapoints`, except those in `excluded` (the cases of
-    the excluded rows, which are never generated)."""
-    here = set(datapoints)
-    return [d for d in reference_datapoints
-            if f'{d[0]}#{d[1]}' in new_tests and d not in here and d not in excluded]
+def _new_tests_lacking(reference_datapoints, datapoints, new_tests, excluded):
+    """{case: (missing, left out)}, the cases in sorted order, for each case (class, test, index) of a new test with
+    fewer datapoints in `datapoints` than in the reference: of the datapoints it lacks, as many as its rows in
+    `excluded` (the excluded rows, which are never generated) are left out, the others are missing. With test cases of
+    one name (one case, several rows), one excluded row accounts for one datapoint only. The datapoints are counted per
+    case: each argument but `new_tests` is a list of cases with one entry per datapoint (per row for `excluded`), a set
+    or a Counter."""
+    reference, here, never = (collections.Counter(cases) for cases in (reference_datapoints, datapoints, excluded))
+    lacking = {}
+    for case in sorted(reference):
+        number = reference[case] - here[case]
+        if f'{case[0]}#{case[1]}' in new_tests and number > 0:
+            left_out = min(never[case], number)
+            lacking[case] = (number - left_out, left_out)
+    return lacking
+
+
+def new_tests_missing(reference_datapoints, datapoints, new_tests, excluded=()):
+    """The reference datapoints of a new test that are not in `datapoints`, by case in sorted order, as many times as
+    missing, except one for each row of the case in `excluded` (see `_new_tests_lacking`)."""
+    return [case for case, (missing, _) in _new_tests_lacking(reference_datapoints, datapoints, new_tests, excluded).items()
+            for _ in range(missing)]
 
 
 def new_tests_left_out(reference_datapoints, datapoints, new_tests, excluded):
     """The number of reference datapoints of a new test that are not in `datapoints` and are left out of the check
-    because their row is in `excluded`."""
-    here = set(datapoints)
-    return sum(1 for d in reference_datapoints if f'{d[0]}#{d[1]}' in new_tests and d not in here and d in excluded)
+    because a row of their case is in `excluded`, one per row (see `_new_tests_lacking`)."""
+    return sum(left_out for _, left_out in _new_tests_lacking(reference_datapoints, datapoints, new_tests, excluded).values())
 
 
 def unselected_generated(census_rows, datapoints):
@@ -404,16 +422,30 @@ def hash_cases(datapoints, census_rows):
     the file (a file without a census row keeps its file key as class, so that it never matches a new test); and the
     sorted `<file key>#<identifier>` of the identifiers that are neither a split case nor a test left whole of the
     census of their file."""
+    counts, unknown = hash_case_counts(datapoints, census_rows)
+    return sorted(counts), unknown
+
+
+def hash_case_counts(datapoints, census_rows):
+    """(counts, unknown): a Counter (class, test, index) -> number of datapoint keys of the case (as `hash_cases`); and
+    the sorted `<file key>#<identifier>` of the identifiers that are neither a split case nor a test left whole of the
+    census of their file."""
     classes = {file_key(r['file']): r['class'] for r in census_rows}
     whole = whole_tests(census_rows)
-    cases, unknown = set(), set()
+    counts, unknown = collections.Counter(), set()
     for file, identifier_, _ in datapoints:
         parsed = parse_identifier(identifier_, whole.get(file, set()))
         if parsed is None:
             unknown.add(f'{file}#{identifier_}')
             continue
-        cases.add((classes.get(file, file),) + parsed)
-    return sorted(cases), sorted(unknown)
+        counts[(classes.get(file, file),) + parsed] += 1
+    return counts, sorted(unknown)
+
+
+def target_counts(targets):
+    """A Counter (class, test, index) -> number of datapoints of the case, from the `targets` of `oracle_datapoints`
+    (one target per datapoint)."""
+    return collections.Counter({case: len(found) for case, found in targets.items()})
 
 
 # ------------------------------------------------------------------------------------------------------ the files
@@ -531,7 +563,8 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
 
     different_excluded = excluded_differ(rows)
     inconsistent = excluded_inconsistent(rows)
-    excluded_cases = {_case(r) for r in rows if r.get('excluded') is not None}
+    # The excluded rows by case: a case of test cases of one name can have several rows (M8)
+    excluded_cases = collections.Counter(_case(r) for r in rows if r.get('excluded') is not None)
     line(excluded_verdict(len(rows), len(different_excluded), len(inconsistent)), 'excluded',
          f'{len(rows)} rows, {len(excluded_cases)} excluded, {len(different_excluded)} with another value, '
          f'{len(inconsistent)} excluded rows eligible, ranked or selected'
@@ -582,6 +615,8 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
         with open(new_tests_path, encoding='utf-8') as f:
             new_tests = {l.strip() for l in f if l.strip()}
     per_kind_cases = {'oracles': (reference_cases, here_cases)}
+    # The number of datapoints of each case, for the line "new tests" (test cases of one name: several per case)
+    per_kind_counts = {'oracles': (target_counts(reference_targets), target_counts(here_oracles.targets))}
     for kind in KINDS:
         if not reference_files[kind] or not here_files[kind]:
             line('FAIL', f'selected {kind}', f'{len(reference_files[kind])} reference files, '
@@ -603,6 +638,7 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
         reference_kind, reference_unknown = hash_cases(reference_hashes, rows)
         here_kind, here_unknown = hash_cases(here_hashes, rows)
         per_kind_cases[kind] = (reference_kind, here_kind)
+        per_kind_counts[kind] = (hash_case_counts(reference_hashes, rows)[0], hash_case_counts(here_hashes, rows)[0])
         per_kind_unknown[kind] = (reference_unknown, here_unknown)
 
     for kind, (reference_unknown, here_unknown) in per_kind_unknown.items():
@@ -614,10 +650,11 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
         line(only_selected_verdict(len(here_kind), len(unselected)), f'only selected {kind}',
              f'{len(here_kind)} datapoints, {len(unselected)} of a row that is not selected' + _sample(unselected))
         if new_tests is not None:
+            reference_counts, here_counts = per_kind_counts[kind]
             other = only_new_tests(here_kind, new_tests)
-            missing = new_tests_missing(reference_kind, here_kind, new_tests, excluded_cases)
-            left_out = new_tests_left_out(reference_kind, here_kind, new_tests, excluded_cases)
-            reference_new = sum(1 for d in reference_kind if f'{d[0]}#{d[1]}' in new_tests)
+            missing = new_tests_missing(reference_counts, here_counts, new_tests, excluded_cases)
+            left_out = new_tests_left_out(reference_counts, here_counts, new_tests, excluded_cases)
+            reference_new = sum(n for d, n in reference_counts.items() if f'{d[0]}#{d[1]}' in new_tests)
             line(new_tests_verdict(len(other), len(missing), reference_new, len(here_kind)), f'new tests {kind}',
                  f'{len(here_kind)} datapoints here: {len(other)} of another test, {len(missing)} of the '
                  f'{reference_new} reference datapoints of a new test not generated, {left_out} left out because their row is '
