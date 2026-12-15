@@ -376,9 +376,24 @@ public class TokensUtils {
                 Callable targetTestPrefix = datapoint.testPrefix();
                 // Define partial oracle datapoints builder
                 PartialOracleDatapointBuilder partialOracleDatapointBuilder = new PartialOracleDatapointBuilder();
-                // Iterate over the test methods to find the one matching the test prefix identifier
+                // The method of the prefix class the datapoint is made from, by name and signature (none: no datapoint,
+                // as before; several of its name, none with its signature: an error for the oracle and no token steps)
+                MethodDeclaration datapointPrefix;
+                try {
+                    datapointPrefix = testPrefixMethod(testPrefixes, targetTestPrefix).orElse(null);
+                } catch (IllegalStateException e) {
+                    logger.error(e.getMessage());
+                    String name = targetTestPrefix.identifier();
+                    clazzDatapointsErrors.putIfAbsent(name, new HashMap<>());
+                    clazzDatapointsErrors.get(name).putIfAbsent(datapoint.target(), new ArrayList<>());
+                    clazzDatapointsErrors.get(name).putIfAbsent("targetFound", new ArrayList<>());
+                    clazzDatapointsErrors.get(name).putIfAbsent("targetMissing", new ArrayList<>());
+                    clazzDatapointsErrors.get(name).get(datapoint.target()).add(e.getMessage());
+                    continue;
+                }
+                // Iterate over the test methods to find the one the datapoint is made from
                 for (MethodDeclaration testPrefix : testPrefixes) {
-                    if (testPrefix.getNameAsString().equals(targetTestPrefix.identifier())) {
+                    if (testPrefix == datapointPrefix) {
                         List<Triplet<TokenIdentifiersCollector, TokenReferencesCollector, Set<String>>> tokenIdentifiersStack = new ArrayList<>();
                         rootTokenIdentifiersCollector = new TokenIdentifiersCollector();
                         rootTokenReferencesCollector = new TokenReferencesCollector();
@@ -779,9 +794,23 @@ public class TokensUtils {
                 Callable targetTestPrefix = datapoint.testPrefix();
                 // Set flag to check if the prefix has been found
                 boolean prefixFound = false;
-                // Iterate over the test methods to find the one matching the test prefix identifier
+                // The method of the prefix class the datapoint is made from, by name and signature (none: "Test prefix
+                // not found", as before; several of its name, none with its signature: the oracle ends with that error)
+                MethodDeclaration datapointPrefix = null;
+                String prefixError = "Test prefix not found";
+                try {
+                    datapointPrefix = testPrefixMethod(testPrefixes, targetTestPrefix).orElse(null);
+                } catch (IllegalStateException e) {
+                    logger.error(e.getMessage());
+                    prefixError = e.getMessage();
+                    String name = targetTestPrefix.identifier();
+                    clazzDatapointsErrors.putIfAbsent(name, new HashMap<>());
+                    clazzDatapointsErrors.get(name).putIfAbsent(datapointId + "::" + "inference", new ArrayList<>());
+                    clazzDatapointsErrors.get(name).get(datapointId + "::" + "inference").add(e.getMessage());
+                }
+                // Iterate over the test methods to find the one the datapoint is made from
                 for (MethodDeclaration testPrefix : testPrefixes) {
-                    if (testPrefix.getNameAsString().equals(targetTestPrefix.identifier())) {
+                    if (testPrefix == datapointPrefix) {
                         long startTime = System.currentTimeMillis();
                         prefixFound = true;
                         List<Triplet<TokenIdentifiersCollector, TokenReferencesCollector, Set<String>>> tokenIdentifiersStack = new ArrayList<>();
@@ -1017,7 +1046,7 @@ public class TokensUtils {
                     oracleInference.add("");
                     oracleInference.add("ERROR");
                     oracleInference.add("0");
-                    oracleInference.add("Test prefix not found");
+                    oracleInference.add(prefixError);
                 }
                 inferenceList.add(oracleInference);
             }
@@ -3902,6 +3931,42 @@ public class TokensUtils {
             logger.error("Error parsing the split test class " + splitTestClassPath + ": " + e.getMessage());
             return Optional.empty();
         }
+    }
+
+    /**
+     * The method of the prefix class that a datapoint is made from (its test prefix), for both entry points of the stage:
+     * the method with the name of the test prefix of the datapoint. When several methods of the prefix class have that
+     * name (a helper of that name or the stub of an overriding test case declared with the method of a datapoint left
+     * whole, two test cases of one name), the one whose signature is the {@code signature} of the test prefix, the
+     * signature of the method of the prefix class written as the split class writes it ({@link JavaParserUtils#getCallableSignature},
+     * then {@link TestUtils#prefixClassRenaming}: the oracles stage reads the test prefix from the split class, printed
+     * from the same text); the first of them if several have it. A method alone with its name is taken without comparing
+     * the signatures. Before, the first method with the name: the split puts the test cases at the end of the prefix
+     * class, so the datapoint of a method left whole was processed with a helper of the same name as its test prefix,
+     * rule (e) hid that helper and not the method of the datapoint, which was described to it with its target; and the
+     * second of two test cases of one name was processed with the prefix of the first (final review 2, probes A and F).
+     *
+     * @param methods the methods of the prefix class, in their order
+     * @param testPrefix the test prefix of the datapoint
+     * @return the method; empty if no method has the name of the test prefix
+     * @throws IllegalStateException if several methods have the name and none has the signature of the test prefix
+     */
+    static Optional<MethodDeclaration> testPrefixMethod(List<MethodDeclaration> methods, Callable testPrefix) {
+        List<MethodDeclaration> named = methods.stream()
+                .filter(method -> method.getNameAsString().equals(testPrefix.identifier()))
+                .toList();
+        if (named.size() <= 1) {
+            return named.stream().findFirst();
+        }
+        for (MethodDeclaration method : named) {
+            String signature = JavaParserUtils.getCallableSignature(method);
+            String written = TestUtils.prefixClassRenaming(method).map(names -> names.apply(signature)).orElse(signature);
+            if (written.equals(testPrefix.signature())) {
+                return Optional.of(method);
+            }
+        }
+        throw new IllegalStateException("Test prefix not found: " + named.size() + " methods of the prefix class are named "
+                + testPrefix.identifier() + ", none with the signature " + testPrefix.signature());
     }
 
     /**

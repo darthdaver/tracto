@@ -27,6 +27,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -441,6 +442,160 @@ class OwnTestClassTokensTest {
         return bodies;
     }
 
+    /**
+     * The datapoint of a method left whole ({@code check(int, double)}) when the class has a helper of the same name
+     * ({@code check(String)}): the split puts the test cases, the methods left whole included, at the end of the prefix
+     * class, so the helper comes first there. The test prefix of the datapoint is the method of its name and signature:
+     * the datapoint never meets {@code check(int, double)}, whose body holds its target, and is offered and shown the
+     * helper. Before (final review 2, probe A), the stage took the first method of the name: the helper was hidden from
+     * the datapoint by rule (e), and {@code check(int, double)} was described to it with its target.
+     */
+    @Test
+    void theDatapointOfAMethodLeftWholeIsMadeFromThatMethodWhenAHelperHasItsName() throws Exception {
+        TokensFixture fixture = calcTestWithAHelperNamedAsAMethodLeftWhole();
+        fixture.generate();
+
+        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
+        assertEquals(Set.of("check", "twoIsTwo_split_0"), datapointNames(entry));
+        JsonNode check = datapoint(Map.of("CalcTestSTARSplitTest", entry), "CalcTestSTARSplitTest", "check");
+        assertEquals(CHECK_LEFT_WHOLE, check.get("testPrefix").get("signature").asText());
+        assertEquals("assertTrue(value>index)", code(check.get("target").asText()));
+        List<String> afterAssertTrue = candidatesAfter(check, "assertTrue(");
+        assertTrue(afterAssertTrue.contains("check"), "the helper check(String) not offered after assertTrue(: " + afterAssertTrue);
+        List<JsonNode> steps = new ArrayList<>();
+        check.get("tokenSteps").forEach(steps::add);
+        assertTheHelperAndNotTheMethodLeftWhole(steps, "check");
+    }
+
+    /** The same at inference: every token step the inference of the datapoint {@code check} sends. */
+    @Test
+    void theDatapointOfAMethodLeftWholeIsMadeFromThatMethodWhenAHelperHasItsNameAtInference() throws Exception {
+        TokensFixture fixture = calcTestWithAHelperNamedAsAMethodLeftWhole();
+        fixture.generate();
+
+        List<JsonNode> files = inferenceSteps(fixture, "CalcTestSTARSplitTest", "check");
+
+        List<JsonNode> steps = new ArrayList<>();
+        boolean helperOffered = false;
+        for (JsonNode file : files) {
+            JsonNode step = file.get(0).get("datapoints").get(0).get("tokenSteps").get(0);
+            steps.add(step);
+            helperOffered |= step.get("partialSnippet").asText().equals("assertTrue(") && texts(step.get("nextPossibleProjectTokens")).contains("check");
+        }
+        assertTrue(helperOffered, "the helper check(String) not offered after assertTrue( at inference");
+        assertTheHelperAndNotTheMethodLeftWhole(steps, "the inference of check");
+    }
+
+    /**
+     * Over the given token steps of the datapoint {@code check} of {@link #calcTestWithAHelperNamedAsAMethodLeftWhole}:
+     * no record is the method left whole ({@code check} with its signature) and no body holds the target; the helper
+     * {@code check(String)} is described with its body at a step.
+     */
+    private static void assertTheHelperAndNotTheMethodLeftWhole(List<JsonNode> steps, String datapoint) {
+        assertFalse(steps.isEmpty(), "no token step of " + datapoint);
+        boolean helperDescribed = false;
+        for (JsonNode step : steps) {
+            String where = " after " + step.get("partialSnippet") + " of " + datapoint;
+            for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
+                String identifier = callable.get("identifier").asText();
+                String signature = callable.path("signature").asText();
+                assertFalse(identifier.equals("check") && signature.equals(CHECK_LEFT_WHOLE), "check(int, double) described" + where);
+                assertFalse(code(callable.get("body").asText()).contains("assertTrue(value>index)"),
+                        identifier + " described" + where + ": its body holds the target");
+                helperDescribed |= identifier.equals("check") && signature.equals("boolean check(String label)")
+                        && callable.get("body").asText().contains("label.trim()");
+            }
+        }
+        assertTrue(helperDescribed, "the helper check(String) not described with its body to " + datapoint);
+    }
+
+    /**
+     * Two test cases of one name ({@code value()} and {@code value(int)}): their split tests have one name,
+     * {@code value_split_0}, and each datapoint is processed with its own prefix (by name and signature): the local
+     * variable of its own test case is offered, not the one of the other. Before (final review 2, probe F), the second
+     * datapoint was processed with the prefix of the first: offered {@code first}, and {@code second} missing.
+     */
+    @Test
+    void twoTestCasesOfOneNameGetEachItsOwnPrefix() throws Exception {
+        TokensFixture fixture = calcTestWithTwoTestCasesOfOneName();
+        fixture.generate();
+
+        assertEquals(Map.of(), fixture.unexpectedTokens());
+        Map<String, JsonNode> bySignature = new LinkedHashMap<>();
+        testClassEntries(fixture).get("CalcTestSTARSplitTest").get("datapoints")
+                .forEach(datapoint -> bySignature.put(datapoint.get("testPrefix").get("signature").asText(), datapoint));
+        assertEquals(Set.of(VALUE_WITHOUT_PARAMETERS, VALUE_WITH_A_PARAMETER), bySignature.keySet());
+        List<String> first = candidatesAfter(bySignature.get(VALUE_WITHOUT_PARAMETERS), "assertEquals(2,");
+        assertTrue(first.contains("first") && !first.contains("second"), first.toString());
+        List<String> second = candidatesAfter(bySignature.get(VALUE_WITH_A_PARAMETER), "assertEquals(3,");
+        assertTrue(second.contains("second") && !second.contains("first"), second.toString());
+    }
+
+    /** The same at inference: every token step the inference of the second datapoint sends. */
+    @Test
+    void twoTestCasesOfOneNameGetEachItsOwnPrefixAtInference() throws Exception {
+        TokensFixture fixture = calcTestWithTwoTestCasesOfOneName();
+        fixture.generate();
+
+        List<JsonNode> files = inferenceSteps(fixture, "CalcTestSTARSplitTest",
+                datapoint -> datapoint.testPrefix().signature().equals(VALUE_WITH_A_PARAMETER));
+
+        assertFalse(files.isEmpty());
+        boolean secondOffered = false;
+        for (JsonNode file : files) {
+            JsonNode datapoint = file.get(0).get("datapoints").get(0);
+            assertEquals(VALUE_WITH_A_PARAMETER, datapoint.get("testPrefix").get("signature").asText());
+            JsonNode step = datapoint.get("tokenSteps").get(0);
+            List<String> candidates = texts(step.get("nextPossibleProjectTokens"));
+            assertFalse(candidates.contains("first"), "first offered after " + step.get("partialSnippet"));
+            secondOffered |= candidates.contains("second");
+        }
+        assertTrue(secondOffered, "second not offered at any step of the inference");
+    }
+
+    /**
+     * A datapoint whose test prefix has a name that several methods of the prefix class have, none with its signature
+     * (an oracles dataset that does not match its prefix class; here the signature of the second datapoint is changed):
+     * an error for the oracle in the statistics, and no token steps for it. The other datapoint of the name is processed.
+     */
+    @Test
+    void aTestPrefixWhoseSignatureNoMethodOfItsNameHasGetsAnErrorAndNoTokenSteps() throws Exception {
+        TokensFixture fixture = calcTestWithTwoTestCasesOfOneName();
+        fixture.generate();
+        TestClazzDatapoints<OracleDatapoint> testClass = withTestPrefixSignature(oraclesTestClass(fixture, "CalcTestSTARSplitTest"),
+                VALUE_WITH_A_PARAMETER, "public void value_split_0(String factor)");
+
+        var result = TokensUtils.generateTokenSteps(fixture.repoRoot(), testClass);
+
+        JsonNode datapoints = MAPPER.valueToTree(result.getValue0()).get("datapoints");
+        assertEquals(1, datapoints.size());
+        assertEquals(VALUE_WITHOUT_PARAMETERS, datapoints.get(0).get("testPrefix").get("signature").asText());
+        String target = testClass.datapoints().get(1).target();
+        List<String> messages = result.getValue1().get("value_split_0").get(target);
+        assertNotNull(messages, "no error for the target " + target + ": " + result.getValue1());
+        assertTrue(messages.stream().anyMatch(message -> message.contains("public void value_split_0(String factor)")), messages.toString());
+    }
+
+    /** The same at inference: the oracle gets an error and the model is never called for it. */
+    @Test
+    void aTestPrefixWhoseSignatureNoMethodOfItsNameHasGetsAnErrorAtInference() throws Exception {
+        TokensFixture fixture = calcTestWithTwoTestCasesOfOneName();
+        fixture.generate();
+        TestClazzDatapoints<OracleDatapoint> testClass = withTestPrefixSignature(oraclesTestClass(fixture, "CalcTestSTARSplitTest"),
+                VALUE_WITH_A_PARAMETER, "public void value_split_0(String factor)");
+        TestClazzDatapoints<OracleDatapoint> second = new TestClazzDatapoints<>(testClass.junitVersion(), testClass.testClass(),
+                testClass.focalClass(), List.of(testClass.datapoints().get(1)));
+
+        // No server answers there: a call of the model would end the oracle with another error
+        var result = TokensUtils.generateInference(fixture.repoRoot(), Files.createDirectories(tempDir.resolve("next-token")),
+                "http://127.0.0.1:9/", second);
+
+        assertEquals(1, result.getValue0().size());
+        List<String> row = result.getValue0().get(0);
+        assertEquals("ERROR", row.get(8), row.toString());
+        assertTrue(row.get(10).contains("public void value_split_0(String factor)"), row.toString());
+    }
+
     @Test
     void noTextOfADatapointNamesThePrefixClass() throws Exception {
         TokensFixture fixture = calcTestWithAHelperThatNamesItsClass();
@@ -792,6 +947,85 @@ class OwnTestClassTokensTest {
         return fixture;
     }
 
+    /** The signature of the method left whole of {@link #calcTestWithAHelperNamedAsAMethodLeftWhole}. */
+    private static final String CHECK_LEFT_WHOLE = "protected void check(int index, double value)";
+
+    /**
+     * The fixture of probe A of the final review 2: a test class overrides the abstract method of its base test class with
+     * {@code @Override} only, {@code void} with parameters, ending with an assertion (the split leaves it whole, the
+     * oracles stage makes the datapoint {@code check} from it), and has a helper of the same name, {@code check(String)},
+     * declared after it (it returns a value, so that it can be offered after {@code assertTrue(}); a test calls the
+     * method left whole.
+     */
+    private TokensFixture calcTestWithAHelperNamedAsAMethodLeftWhole() throws IOException {
+        TokensFixture fixture = new TokensFixture(tempDir.resolve("helper-of-the-name"));
+        writeCalc(fixture);
+        fixture.write("src/test/java/com/acme/BaseTest.java", """
+                package com.acme;
+
+                public abstract class BaseTest {
+                    protected abstract void check(int index, double value);
+                }
+                """);
+        fixture.write("src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest extends BaseTest {
+                    @Override
+                    protected void check(int index, double value) {
+                        assertTrue(value > index);
+                    }
+
+                    boolean check(String label) {
+                        return label.trim().isEmpty();
+                    }
+
+                    @Test
+                    void twoIsTwo() {
+                        Calc calc = new Calc();
+                        check(1, 2.0);
+                        assertEquals(2, calc.two());
+                    }
+                }
+                """);
+        return fixture;
+    }
+
+    /** The signatures of the two split tests named {@code value_split_0} of {@link #calcTestWithTwoTestCasesOfOneName}. */
+    private static final String VALUE_WITHOUT_PARAMETERS = "public void value_split_0()";
+    private static final String VALUE_WITH_A_PARAMETER = "public void value_split_0(int factor)";
+
+    /** The fixture of probe F of the final review 2: two test cases of one name, each with a local variable of its own. */
+    private TokensFixture calcTestWithTwoTestCasesOfOneName() throws IOException {
+        TokensFixture fixture = new TokensFixture(tempDir.resolve("one-name"));
+        writeCalc(fixture);
+        fixture.write("src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import org.junit.jupiter.params.ParameterizedTest;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest {
+                    @Test
+                    public void value() {
+                        Calc first = new Calc();
+                        assertEquals(2, first.two());
+                    }
+
+                    @ParameterizedTest
+                    public void value(int factor) {
+                        Calc second = new Calc();
+                        assertEquals(3, second.three());
+                    }
+                }
+                """);
+        return fixture;
+    }
+
     /** A field of the class itself: the record of the class is written at every step after {@code (} and {@code ,}. */
     private static final String FIELD_OF_THE_CLASS = """
                 private final CalcTest self = this;
@@ -915,9 +1149,13 @@ class OwnTestClassTokensTest {
      * ({@code token-step.json} in the folder of the next token), which is recorded whole.
      */
     private List<JsonNode> inferenceSteps(TokensFixture fixture, String testClassIdentifier, String testPrefix) throws Exception {
+        return inferenceSteps(fixture, testClassIdentifier, d -> d.testPrefix().identifier().equals(testPrefix));
+    }
+
+    /** The same for the first oracle of the test class that the given condition accepts. */
+    private List<JsonNode> inferenceSteps(TokensFixture fixture, String testClassIdentifier, Predicate<OracleDatapoint> which) throws Exception {
         TestClazzDatapoints<OracleDatapoint> testClass = oraclesTestClass(fixture, testClassIdentifier);
-        OracleDatapoint datapoint = testClass.datapoints().stream()
-                .filter(d -> d.testPrefix().identifier().equals(testPrefix)).findFirst().orElseThrow();
+        OracleDatapoint datapoint = testClass.datapoints().stream().filter(which).findFirst().orElseThrow();
         List<String> tokens = Antlr4Utils.tokenizeSnippet(datapoint.target());
         Path nextTokenPath = Files.createDirectories(tempDir.resolve("next-token"));
         List<JsonNode> steps = new ArrayList<>();
@@ -959,5 +1197,22 @@ class OwnTestClassTokensTest {
             }
         }
         throw new AssertionError("no test class " + identifier + " in the oracles dataset");
+    }
+
+    /** A copy of a test class record of the oracles dataset where the test prefixes with one signature have another. */
+    private static TestClazzDatapoints<OracleDatapoint> withTestPrefixSignature(TestClazzDatapoints<OracleDatapoint> testClass,
+                                                                               String signature, String other) {
+        JsonNode tree = MAPPER.valueToTree(testClass);
+        int changed = 0;
+        for (JsonNode datapoint : tree.get("datapoints")) {
+            ObjectNode testPrefix = (ObjectNode) datapoint.get("testPrefix");
+            if (testPrefix.get("signature").asText().equals(signature)) {
+                testPrefix.put("signature", other);
+                changed++;
+            }
+        }
+        assertEquals(1, changed, "the test prefixes with the signature " + signature);
+        JavaType type = MAPPER.getTypeFactory().constructParametricType(TestClazzDatapoints.class, OracleDatapoint.class);
+        return MAPPER.convertValue(tree, type);
     }
 }

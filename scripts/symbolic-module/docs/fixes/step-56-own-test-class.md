@@ -29,6 +29,9 @@
   the new argument)
 - Task 19 (2026-12-15), the comparison tool only: `tools/gen/candidates_check.py`, `tools/gen/CandidateLists.java`,
   `tools/gen/test_candidates_check.py` (see "The comparison tool")
+- fix wave 2 (after the final review 2, 2026-12-15), see "Fix wave 2": `TokensUtils.java` (`testPrefixMethod`: the
+  test prefix of a datapoint chosen by name and signature, in `generateTokenSteps` and in `generateInference`); tests:
+  `OwnTestClassTokensTest` (6 tests), `TestPrefixMethodTest` (new, 5 tests)
 
 ## Problem
 
@@ -105,8 +108,9 @@ dataset and at inference (`setOwnTestClass` is called by both entry points of th
    the datapoint: for a split test (e) adds nothing ((a) or (c) already holds), for the datapoint of a method left whole
    it hides that method from that datapoint only, which is still offered and described to the other datapoints of the
    class. The method of the datapoint is set where the stage starts a datapoint, in the dataset and at inference (after
-   `resetDatapointState`, from the method of the prefix class the stage takes as the test prefix), and cleared when a
-   test class starts (`setOwnTestClass`). For any other class the test methods stay those of (a), as before.
+   `resetDatapointState`, from the method of the prefix class the stage takes as the test prefix, chosen by name and
+   signature since fix wave 2: `TokensUtils.testPrefixMethod`, see "Fix wave 2"), and cleared when a test class starts
+   (`setOwnTestClass`). For any other class the test methods stay those of (a), as before.
    - **Lists of members.** Every list of methods of the stage takes the filter `Test` (`TokensUtils.hasAnnotation`),
      which for a method declared in a form of the own test class is (a) to (e): the methods callable without a
      receiver (the root: `updateHashMapOfTestClassMethodIdentifiers`, also through `TestClassScope.methodsOneByOne`
@@ -233,9 +237,10 @@ reads it.
 
 Not changed: the parameters of the test prefix are not offered, so the datapoint of a method left whole with parameters
 is never complete (found by these tests: `value` and `index` missing after `assertTrue(` and `assertTrue(value>` in
-`check`, before and after this round); and, read in the code, not tested: the stage takes the test prefix of a datapoint
-by its name only (`generateTokenSteps`, `generateInference`), so of two overloads left whole the second datapoint is
-processed with the first method as its test prefix, and (e) hides that one.
+`check`, before and after this round); and, read in the code, not tested: the stage took the test prefix of a datapoint
+by its name only (`generateTokenSteps`, `generateInference`), so of two overloads left whole the second datapoint was
+processed with the first method as its test prefix, and (e) hid that one (fixed by fix wave 2, item 1, wider than
+that: see "Fix wave 2").
 
 `ClassCandidatesOrderTokensTest` (Step 55) reads the oracles of `NamesTest`, whose own test class it expected among the
 candidates: `PACKAGE_CLASSES` no longer holds `NamesTest` and the class names of a step must not hold it
@@ -380,6 +385,47 @@ datapoint of a method left whole loses that method (its body held the target).
 And, without a selection only, a datapoint whose target names its own original test class (after a dot,
 `com.acme.CalcTest.LIMIT`): the class is not matched, so the steps after it differ (with a selection the census
 excludes such a target).
+
+## Fix wave 2
+
+After the final review 2 (`.superpowers/sdd/2026-12-11-selection-before-split/final-review-2.md`, fix list
+`final-fix-list-2.md`; the report with the evidence: `final-fix-report-2.md`).
+
+**Item 1, the test prefix of a datapoint chosen by name and signature** (review C1). Both entry points took as test
+prefix the first method of the prefix class with the name of the datapoint. The split removes the test cases and adds
+them back at the end of the class (`TestUtils.splitTest`), so a helper of the same name, or the stub of an overriding
+test case, comes before the method of a datapoint left whole: the datapoint was processed in the scope of the helper,
+rule (e) hid the helper and not its own method, which was described to it with its target (probe A of the review:
+`check(int, double)`, ending with `assertTrue(value > index);`, and a helper `check(String)`). The second of two test
+cases of one name was processed with the prefix of the first (probe F). Now one helper, `TokensUtils.testPrefixMethod`,
+used by both entry points, takes the method with the name; when several methods have it, the one whose signature,
+written as the split class writes it (`JavaParserUtils.getCallableSignature`, then `TestUtils.prefixClassRenaming`), is
+the `signature` of the test prefix of the datapoint (the oracles stage builds it with `getCallableSignature` from the
+split class, which is printed from the same text as the prefix class). A method alone with its name is taken without
+comparing the signatures, so no datapoint whose name is unique changes. When several methods have the name and none has
+the signature (an oracles dataset that does not match its prefix class), the oracle gets an error in the statistics
+(`Test prefix not found: <n> methods of the prefix class are named <name>, none with the signature <signature>`, under
+its test prefix and target, as the other errors of an oracle) and no token steps; at inference its row ends with that
+error and the model is not called. On the full corpus run `sel2-off` (38 projects, 10,145 datapoints, checked with a
+scratch program before the change) every datapoint whose name is unique in its prefix class has the signature of that
+method as written by the split class (10,138), and each of the 7 others (two test classes, jansi `AnsiTest` and weld
+`ActivateScopesTest`: test cases of one name with other parameters) has exactly one method of its name with its
+signature: these 7 are the datapoints this item changes there. The split class is still read by name to locate the
+target (`targetPosition`): with several split tests of the name it finds none and the stage falls back, as before, to
+the local variables at the top level of the test prefix (message `TARGET_POSITION_NOT_FOUND` recorded).
+
+Tests (`OwnTestClassTokensTest`): `theDatapointOfAMethodLeftWholeIsMadeFromThatMethodWhenAHelperHasItsName` and its
+`AtInference` (the fixture of probe A, the helper returning a value so that it can be offered after `assertTrue(`: the
+datapoint `check` never meets `check(int, double)`, no body holds its target, the helper is offered after `assertTrue(`
+and described with its body); `twoTestCasesOfOneNameGetEachItsOwnPrefix` and its `AtInference` (the fixture of probe F:
+each datapoint `value_split_0` is offered its own local variable and not the other one, no target token missing);
+`aTestPrefixWhoseSignatureNoMethodOfItsNameHasGetsAnErrorAndNoTokenSteps` and `...GetsAnErrorAtInference` (the oracles
+dataset of probe F with the signature of the second datapoint changed: one datapoint written, the error under the
+target of the other; at inference the row ends with the error, the model is not called). `TestPrefixMethodTest`: a
+method alone with its name is taken whatever its signature; of several, the one with the signature, compared as the
+split class writes it (a parameter of the class itself); none with it is the error; no method of the name. Before the
+change the six end-to-end tests fail (the helper not offered after `assertTrue(`; the second datapoint missing `second`
+and `three`, offered `first`; two datapoints written; the model called).
 
 ## Verification
 
