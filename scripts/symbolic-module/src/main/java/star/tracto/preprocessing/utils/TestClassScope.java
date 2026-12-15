@@ -277,6 +277,19 @@ final class TestClassScope {
                 && packageOf(outermost).equals(testPackage);
     }
 
+    /**
+     * Whether a declaration belongs to the test class of a datapoint ({@link #isOfTestClass(Node, String, String)}),
+     * given by the declaration of a form of the test class: its name and its package (read as the other functions of
+     * this class read it, {@code ""} for the default package).
+     *
+     * @param declaration a declaration of a parsed file
+     * @param testClass   the declaration of a form of the test class (for example the split class)
+     * @return whether the declaration belongs to the test class
+     */
+    static boolean isOfTestClass(Node declaration, TypeDeclaration<?> testClass) {
+        return isOfTestClass(declaration, testClass.getNameAsString(), packageOf(testClass));
+    }
+
     /** The type that declares a method, if it is a member of a type declaration. */
     static Optional<TypeDeclaration<?>> declaringType(MethodDeclaration method) {
         return method.getParentNode()

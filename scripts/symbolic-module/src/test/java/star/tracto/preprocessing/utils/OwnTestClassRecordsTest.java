@@ -280,8 +280,40 @@ class OwnTestClassRecordsTest {
         // which differed only by their bodies, stay two records, in the order of before
         assertEquals(2, byName.get("probe").size(), invoked.toString());
         assertEquals(byName.get("probe").get(0), byName.get("probe").get(1));
-        assertEquals(List.of("testOff", "onValue", "twice", "verify", "probe", "Small", "probe", "add"),
-                invoked.stream().map(Callable::identifier).filter(name -> !name.equals("Large")).toList());
+        assertEquals(List.of("testOff", "onValue", "twice", "verify", "probe", "Small", "probe", "Large", "add"),
+                invoked.stream().map(Callable::identifier).toList());
+    }
+
+    /**
+     * A call qualified with the name of the package reaches the original test class (the split renames no name after a
+     * dot): {@code new com.acme.CalcTest().testFirst()} resolves to the test method of the original class, a node of the
+     * tree of the original class (the split class has only the split copies of {@code testFirst}), which the set of the
+     * hidden bodies of the split class does not hold: it is judged there ({@code TestClassScope.bodyIsHidden}). Its
+     * record has no body and no Javadoc. The focal method that {@code processInvokedMethods} returns (the last method
+     * resolved in the test class or the focal class, here that test method) is the record after the hiding: nothing
+     * writes it today, a later writer would show the body.
+     */
+    @Test
+    void aMethodOfAnotherFormOfTheTestClassIsJudgedInItsOwnTreeAndTheFocalMethodIsTheRecordAfterTheHiding() throws IOException {
+        Path focalFile = repo.root.resolve("src/main/java/com/acme/Calc.java");
+        OracleDatapoint second = datapoint(generate(TEST_CLASS.replace("int sum = calc.add(2, 2);",
+                "int sum = calc.add(2, 2);\n        new com.acme.CalcTest().testFirst();")), "testSecond_split_1");
+
+        List<Callable> testFirst = second.testPrefix().invokedMethods().stream().filter(r -> r.identifier().equals("testFirst")).toList();
+        assertEquals(1, testFirst.size(), second.testPrefix().invokedMethods().toString());
+        assertEquals("public void testFirst()", testFirst.get(0).signature());
+        assertNull(testFirst.get(0).body());
+        assertEquals("", testFirst.get(0).javadoc());
+        // The focal method returned with the invoked methods of the test prefix
+        TypeDeclaration<?> splitClass = splitClass();
+        MethodDeclaration testCase = splitClass.getMethodsByName("testSecond_split_1").get(0);
+        TypeDeclaration<?> focalClass = JavaParserUtils.getCompilationUnit(focalFile).getPrimaryType().orElseThrow();
+        Pair<Callable, List<Callable>> invoked = TestUtils.processInvokedMethods(repo.root.resolve("src/main/java"), focalClass,
+                splitClass, testCase, new HashMap<>(), FixtureRepo.CONFIG, TestUtils.hiddenBodies(splitClass));
+        assertEquals("testFirst", invoked.getValue0().identifier(), invoked.toString());
+        assertNull(invoked.getValue0().body());
+        assertEquals("", invoked.getValue0().javadoc());
+        assertTrue(invoked.getValue1().contains(invoked.getValue0()), invoked.toString());
     }
 
     @Test
@@ -325,9 +357,14 @@ class OwnTestClassRecordsTest {
      * the dataset generation does (without a selection).
      */
     private TestClazzDatapoints<OracleDatapoint> generate() throws IOException {
+        return generate(TEST_CLASS);
+    }
+
+    /** The same with the given test class {@code com.acme.CalcTest}. */
+    private TestClazzDatapoints<OracleDatapoint> generate(String testClassSource) throws IOException {
         Path focalFile = repo.writeSourceClass("com/acme/Calc.java", FOCAL_CLASS);
         repo.writeSourceClass("com/acme/Listener.java", LISTENER);
-        Path testFile = repo.writeTestClass("com/acme/CalcTest.java", TEST_CLASS);
+        Path testFile = repo.writeTestClass("com/acme/CalcTest.java", testClassSource);
         repo.refreshParser();
         Path normalizedFile = TestUtils.normalizeTest(FixtureRepo.CONFIG, repo.root, testFile, repo.output, Optional.empty()).getValue0();
         repo.refreshParser();

@@ -408,4 +408,30 @@ class TestClassScopeTest {
         assertTrue(TestClassScope.isOfTestClass(method("class FooTest { void helper() {} }", "helper"), "FooTest_SplitTest", ""),
                 "the default package");
     }
+
+    /**
+     * The same decision with the declaration of the test class instead of its name and package: the package is read
+     * from the declaration as the other functions of the class read it (the default package included, where the
+     * package taken from the qualified name of a class did not exist).
+     */
+    @Test
+    void aCallableIsOfTheTestClassGivenByItsDeclaration() {
+        for (String packageDeclaration : List.of("package tests;", "")) {
+            TypeDeclaration<?> splitClass = StaticJavaParser.parse(packageDeclaration + " class FooTest_SplitTest { void probe() {} }").getType(0);
+            CompilationUnit original = StaticJavaParser.parse(packageDeclaration
+                    + " class FooTest { void helper() {} static class Inner { void inner() {} } }");
+            for (CallableDeclaration<?> callable : original.findAll(CallableDeclaration.class)) {
+                assertTrue(TestClassScope.isOfTestClass(callable, splitClass), callable.getNameAsString() + " in " + packageDeclaration);
+            }
+            assertTrue(TestClassScope.isOfTestClass(method(packageDeclaration + " class FooTest_SplitTest { void probe() {} }", "probe"),
+                    splitClass), "the test class itself in " + packageDeclaration);
+        }
+        TypeDeclaration<?> splitClass = StaticJavaParser.parse("package tests; class FooTest_SplitTest {}").getType(0);
+        assertFalse(TestClassScope.isOfTestClass(method("package elsewhere; class FooTest { void helper() {} }", "helper"), splitClass),
+                "another package");
+        assertFalse(TestClassScope.isOfTestClass(method("class FooTest { void helper() {} }", "helper"), splitClass),
+                "the default package for a test class of a package");
+        assertFalse(TestClassScope.isOfTestClass(method("package tests; class OtherTest { void helper() {} }", "helper"), splitClass),
+                "another class");
+    }
 }

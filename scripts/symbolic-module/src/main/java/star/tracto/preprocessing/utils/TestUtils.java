@@ -1681,14 +1681,8 @@ public class TestUtils {
             Clazz focalClazz = processFocalClass(focalClass, sourceFilePath, repoRootPath);
             // The methods and constructors of the class (and of the types nested in it) whose bodies are hidden in the
             // invoked methods of a test prefix (design item 25), judged before the loop below removes the target of each
-            // test case from this tree: a hook left whole whose one assertion is its target holds no assertion once its
-            // datapoint is built (identity, membership only)
-            Set<CallableDeclaration<?>> hiddenBodies = Collections.newSetFromMap(new IdentityHashMap<>());
-            for (Object callable : testClass.findAll(CallableDeclaration.class)) {
-                if (TestClassScope.bodyIsHidden((CallableDeclaration<?>) callable)) {
-                    hiddenBodies.add((CallableDeclaration<?>) callable);
-                }
-            }
+            // test case from this tree
+            Set<CallableDeclaration<?>> hiddenBodies = hiddenBodies(testClass);
             testClassOracleDatapointsBuilder.setJunitVersion(junitVersion.getVersion());
             testClassOracleDatapointsBuilder.setTestClass(testClassTracto);
             testClassOracleDatapointsBuilder.setFocalClass(focalClazz);
@@ -2586,22 +2580,40 @@ public class TestUtils {
     }
 
     /**
+     * The methods and constructors of a test class, and of the types nested in it, whose bodies the invoked methods of a
+     * test prefix hide ({@link TestClassScope#bodyIsHidden}, design item 25), judged on the tree as it is: the
+     * datapoints of the class are built after it, while the target of each test case is removed from the tree in turn
+     * (a hook left whole whose one assertion is its target holds no assertion once its datapoint is built).
+     *
+     * @param testClass the split class, before any target is removed
+     * @return the callables whose bodies are hidden (identity, for membership only)
+     */
+    static Set<CallableDeclaration<?>> hiddenBodies(TypeDeclaration<?> testClass) {
+        Set<CallableDeclaration<?>> hiddenBodies = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (CallableDeclaration<?> callable : testClass.findAll(CallableDeclaration.class)) {
+            if (TestClassScope.bodyIsHidden(callable)) {
+                hiddenBodies.add(callable);
+            }
+        }
+        return hiddenBodies;
+    }
+
+    /**
      * The methods and constructors a test prefix invokes, and the focal method among them. The record of a method or
      * constructor of the test class (a form of it, or a type nested in it: {@link TestClassScope#isOfTestClass}) whose
      * body is hidden ({@link TestClassScope#bodyIsHidden}) is written without its body and its Javadoc, once the
-     * duplicates are removed (design item 25).
+     * duplicates are removed (design item 25); the focal method returned is the one of these records.
      *
      * @param hiddenBodies the callables of the test class whose bodies are hidden, judged before any target was removed
-     *                     from the tree of the test class (identity); a callable of another tree is judged here
+     *                     from the tree of the test class ({@link #hiddenBodies}); a callable of another tree is judged
+     *                     here
      */
-    private static Pair<Callable,List<Callable>> processInvokedMethods(Path repoSourcePath, TypeDeclaration focalClass, TypeDeclaration testClass, MethodDeclaration testCase, HashMap<String, HashMap<String, List<String>>> testsProcessingErrors, OraclesDatasetConfig config, Set<CallableDeclaration<?>> hiddenBodies) {
+    static Pair<Callable,List<Callable>> processInvokedMethods(Path repoSourcePath, TypeDeclaration focalClass, TypeDeclaration testClass, MethodDeclaration testCase, HashMap<String, HashMap<String, List<String>>> testsProcessingErrors, OraclesDatasetConfig config, Set<CallableDeclaration<?>> hiddenBodies) {
         // Define list of methods invoked in the test case
         List<Callable> invokedMethods = new ArrayList<>();
         // The records of the methods and constructors of the test class (or of a type nested in it) whose bodies are
         // hidden (design item 25); hidden once the duplicates are removed (membership only)
         Set<Callable> hiddenRecords = new HashSet<>();
-        String ownClassName = testClass.getNameAsString();
-        String ownPackage = JavaParserUtils.getPackageNameFromTypeDeclaration(testClass).orElse("");
         // Define the focal method to find. Initially null.
         Callable focalMethod = null;
         // Get the name of the test case
@@ -2799,7 +2811,7 @@ public class TestUtils {
                                 //       version the invoked methods are set to null.
                                 Callable invokedRecord = processCallable(invokedClass, invokedMethod, null);
                                 invokedMethods.add(invokedRecord);
-                                if (TestClassScope.isOfTestClass(invokedMethod, ownClassName, ownPackage)
+                                if (TestClassScope.isOfTestClass(invokedMethod, (TypeDeclaration<?>) testClass)
                                         && (hiddenBodies.contains(invokedMethod) || TestClassScope.bodyIsHidden(invokedMethod))) {
                                     hiddenRecords.add(invokedRecord);
                                 }
@@ -2873,11 +2885,12 @@ public class TestUtils {
             testsProcessingErrors.get(testClassName).get(testName).add(errMsg + " | " + e.getMessage());
         }
         // Remove duplicates from the list of invoked methods, then hide the bodies of the methods of the test class (after:
-        // two records that differ only by their bodies stay two records, in their order), and return the focal method and
-        // the set of invoked methods (as list)
+        // two records that differ only by their bodies stay two records, in their order), and return the focal method (its
+        // record after the hiding) and the set of invoked methods (as list)
         List<Callable> distinctInvokedMethods = new ArrayList<>(new LinkedHashSet<>(invokedMethods));
+        int focalMethodIndex = focalMethod == null ? -1 : distinctInvokedMethods.indexOf(focalMethod);
         distinctInvokedMethods.replaceAll(record -> hiddenRecords.contains(record) ? withoutBody(record) : record);
-        return new Pair<>(focalMethod, distinctInvokedMethods);
+        return new Pair<>(focalMethodIndex < 0 ? null : distinctInvokedMethods.get(focalMethodIndex), distinctInvokedMethods);
     }
 
     /**
