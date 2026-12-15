@@ -49,9 +49,16 @@ of one of them (`CandidateLists.java` prints their names, `ownTestMethods`, and 
 of `auxiliaryMethods` or `setupTearDownMethods` whose code holds an assertion (design item 25; `CandidateLists.java`
 counts them, `classRecordBodyWithAssertion`, in the code of the body as the module decides it: from its first `{`,
 after the signature the body starts with, without comments, string literals, text blocks and character literals, a
-name of a JUnit assertion not preceded by an identifier character and followed by `(`, or the word `assert` not
-preceded by an identifier character or a dot and followed by white space): one that does is a problem of structure,
-whatever the old record (the old folder may be of the code before item 25, which wrote these bodies).
+body without `{` having none; a name of a JUnit assertion not preceded by an identifier character and followed by `(`,
+or the reserved word `assert` not preceded by an identifier character or a dot and not followed by an identifier
+character): one that does is a problem of structure, whatever the old record. The mark is judged for the test classes
+compared in pairs only, and in the new folder only; a test class of one folder only, or one after a break of the order
+of the test classes, is already a difference or a problem of structure, without this mark. The two folders are meant
+to be of the same side of design item 25: a folder of the code before item 25 compared with one after it would differ
+in every test class whose record shows the body of a stub or of a method with an assertion (the md5 of its `testClass`
+record, `auxiliaryMethods` and `setupTearDownMethods` included) and in every datapoint whose context describes such a
+method of its own test class. The comparison across that change is made by another, rule-based tool of the controller,
+not by this one.
 Every field of the datapoint and of each token step must be equal, except:
 
 - `nextPossibleProjectTokens`, which may differ as Steps 55 and 56 allow: with `old'` the old list without the
@@ -477,7 +484,8 @@ def compare_pair(name, old, new, counts):
     outside `filePath` and `prefixFilePath` that names the normalized class, a new testClass record that shows a body
     of a test case or a body with an assertion (`classRecordBodyWithAssertion`, design item 25), or a record that
     differs also by the md5s of the forms, is a problem of structure; one that differs only in the form of the name of
-    its own test class is counted), then its datapoints."""
+    its own test class is counted), then its datapoints. The only place where `classRecordBodyWithAssertion` is judged,
+    and only on the new record: a test class of one folder only is not judged on it (it is a difference anyway)."""
     (old_record, old_datapoints), (new_record, new_datapoints) = old, new
     file, name_form, problem = old_record['class'], False, False
     shown = new_record['classRecordBodyWithAssertion']

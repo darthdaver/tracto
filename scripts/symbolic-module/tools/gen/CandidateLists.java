@@ -97,10 +97,10 @@ import java.util.stream.Collectors;
  * that have a body (a string that is not empty) and either are in {@code testCases} or have a body whose code holds an
  * assertion, as the module decides it (design item 25: the module writes none of these bodies). The code is the text
  * of the body from its first <code>{</code>, after the signature the body starts with, without its comments, string
- * literals, text blocks and character literals; an assertion in it is the name of a JUnit assertion of the module
- * ({@code JUnitAssertionType}) not preceded by an identifier character and followed by optional white space and
- * {@code (}, or the word {@code assert} not preceded by an identifier character or a dot and followed by white space.
- * The test methods of a class
+ * literals, text blocks and character literals (a body without <code>{</code> has none); an assertion in it is the name
+ * of a JUnit assertion of the module ({@code JUnitAssertionType}) not preceded by an identifier character and followed
+ * by optional white space and {@code (}, or the reserved word {@code assert} not preceded by an identifier character or
+ * a dot and not followed by an identifier character. The test methods of a class
  * are read from its {@code testClass}, which must come before its {@code datapoints} in the record, and the signature
  * of the test prefix of a datapoint from its {@code testPrefix}, which must come before its {@code tokenSteps}:
  * otherwise the program exits with a message.
@@ -195,12 +195,13 @@ public class CandidateLists {
     /**
      * In code (see {@link #codeOnly}): a call named like a JUnit assertion (the name not preceded by an identifier
      * character, so {@code Assert.assertEquals(} is one and {@code myassertEquals(} is not, followed by optional white
-     * space and {@code (}), or an {@code assert} statement (the word not preceded by an identifier character or a dot,
-     * followed by white space).
+     * space and {@code (}), or an {@code assert} statement (the reserved word, not preceded by an identifier character
+     * or a dot and not followed by an identifier character: {@code assert x;}, {@code assert(x != null);},
+     * {@code assert!flag;}).
      */
     private static final Pattern ASSERTION = Pattern.compile("(?<!\\p{javaJavaIdentifierPart})(?:"
             + JUNIT_ASSERTIONS.stream().map(Pattern::quote).collect(Collectors.joining("|"))
-            + ")\\s*\\(|(?<![\\p{javaJavaIdentifierPart}.])assert\\s");
+            + ")\\s*\\(|(?<![\\p{javaJavaIdentifierPart}.])assert(?!\\p{javaJavaIdentifierPart})");
 
     /**
      * A record of {@code testClass.testCases} or {@code testClass.auxiliaryMethods}: its identifier, its signature,
@@ -239,7 +240,8 @@ public class CandidateLists {
          * ({@link #ASSERTION}), as the module decides it ({@code TestClassScope.holdsAssertion}: a call or an
          * {@code assert} statement, not a text in a comment or a literal). The code is the text of the body from its
          * first {@code {}, after the signature the body starts with (a helper named like an assertion is not one), with
-         * its comments and literals removed ({@link #codeOnly}).
+         * its comments and literals removed ({@link #codeOnly}); a body without {@code {} has no code (an abstract
+         * method).
          */
         static boolean showsHiddenBody(Object tree, boolean testCase) {
             if (!(tree instanceof Map<?, ?> record) || !(record.get("body") instanceof String body) || body.isEmpty()) {
@@ -251,7 +253,7 @@ public class CandidateLists {
             String signature = text(record.get("signature"));
             int start = signature != null && body.startsWith(signature) ? signature.length() : 0;
             int block = body.indexOf('{', start);
-            return ASSERTION.matcher(codeOnly(body.substring(block < 0 ? start : block))).find();
+            return block >= 0 && ASSERTION.matcher(codeOnly(body.substring(block))).find();
         }
 
         /**

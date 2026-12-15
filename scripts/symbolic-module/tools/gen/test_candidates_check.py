@@ -1427,6 +1427,22 @@ class WholeToolTest(unittest.TestCase):
         'a qualified call': ('auxiliaryMethods', '{\n    Assert.assertEquals(1, x);\n}', 1),
         'a longer name': ('auxiliaryMethods', '{\n    xassertEquals(1, x);\n}', 0),
         'assert after a dot': ('auxiliaryMethods', '{\n    x.assert y;\n}', 0),
+        # Review of Task 23, minor 1: `assert` is a reserved word, a statement whatever follows it but an identifier
+        # character
+        'an assert statement with a parenthesis': ('auxiliaryMethods', '{\n    assert(x != null);\n}', 1),
+        'an assert statement with a negation': ('auxiliaryMethods', '{\n    assert!flag;\n}', 1),
+        'an assert statement of a name': ('auxiliaryMethods', '{\n    assert x;\n}', 1),
+        'a name that starts with assert': ('auxiliaryMethods', '{\n    assertion = 1;\n}', 0),
+        'a call of a name that ends with assert': ('auxiliaryMethods', '{\n    myassert(x);\n}', 0),
+        # Review of Task 23, minor 5: the edges of the code-only pass
+        'a call after a character literal of an escaped quote': (
+            'auxiliaryMethods', "{\n    char c = '\\''; assertTrue(c == x);\n}", 1),
+        'an assertion in an unterminated block comment': ('auxiliaryMethods', '{\n    x = 1; /* assertTrue(x);\n}', 0),
+        'an assertion after an escaped triple quote inside a text block': (
+            'auxiliaryMethods', '{\n    log("""\n        a \\""" assertTrue(x);\n        """); x = 1;\n}', 0),
+        'a call after a text block with an escaped triple quote': (
+            'auxiliaryMethods', '{\n    log("""\n        a \\""" b\n        """); assertTrue(x);\n}', 1),
+        'a call directly after an empty string': ('auxiliaryMethods', '{\n    String s = "";assertTrue(s.isEmpty());\n}', 1),
         'a set-up method with a call': ('setupTearDownMethods', '{\n    /* setUp */ fail("no set-up");\n}', 1),
         'a test case whose body holds only a comment': ('testCases', '{\n    // assertTrue(x);\n}', 1),
     }
@@ -1466,18 +1482,30 @@ class WholeToolTest(unittest.TestCase):
                 body='public void assertTrue(Kind k){\n    fail("k");\n}')),
             'an abstract method named like an assertion': ('auxiliaryMethods', dict(
                 self.method('fail', None, signature='public abstract void fail(String message)'),
-                body='public abstract void fail(String message);'))}
+                body='public abstract void fail(String message);')),
+            # Review of Task 23, minor 2: no `{`, no code, also in a body that does not start with its signature
+            'such a body without a block': ('auxiliaryMethods', dict(
+                self.method('fail', None, signature='public abstract void fail(Assert.Kind k)'),
+                body='public abstract void fail(Kind k);'))}
         self.assertEqual({'its own name in the signature only': 0, 'a body that does not start with its signature': 0,
-                          'a call in such a body': 1, 'an abstract method named like an assertion': 0},
+                          'a call in such a body': 1, 'an abstract method named like an assertion': 0,
+                          'such a body without a block': 0},
                          self.class_lines(records))
 
-    def test_every_name_of_a_junit_assertion_is_found(self):
-        # the names of the module (JUnitAssertionType): CandidateLists.java keeps a copy of them
+    def test_the_names_of_the_assertions_are_those_of_the_module_and_every_one_is_found(self):
+        # the names of the module (JUnitAssertionType): CandidateLists.java keeps a copy of them, which must be the same
+        # set both ways (a name missing would hide a body, a stale name would raise a false alarm)
         with open(os.path.join(MODULE, 'src', 'main', 'java', 'star', 'tracto', 'data', 'enums', 'JUnitAssertionType.java'),
                   encoding='utf-8') as f:
             names = re.findall(r'^\s*[A-Z_]+\("(\w+)"\)', f.read(), re.MULTILINE)
         self.assertIn('assertEquals', names)
         self.assertIn('fail', names)
+        with open(cc.SOURCE, encoding='utf-8') as f:
+            copy_ = re.search(r'JUNIT_ASSERTIONS\s*=\s*List\.of\((.*?)\);', f.read(), re.DOTALL)
+        self.assertIsNotNone(copy_, 'no JUNIT_ASSERTIONS = List.of(...) in CandidateLists.java')
+        copied = re.findall(r'"(\w+)"', copy_.group(1))
+        self.assertEqual(len(copied), len(set(copied)), copied)
+        self.assertEqual(set(names), set(copied))
 
         def change(test_class):
             test_class['testCases'] = []
