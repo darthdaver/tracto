@@ -45,13 +45,13 @@ class TestUtilsSplitTest {
 
     @Test
     void assertionsWithinLabeledBlockAreSplitPoints() throws IOException {
-        Path normalizedFile = repo.writeTestClass("com/acme/LabeledTestSTARNormalizedTest.java", """
+        Path normalizedFile = repo.writeTestClass("com/acme/LabeledTest_NormalizedTest.java", """
                 package com.acme;
 
                 import org.junit.jupiter.api.Test;
                 import static org.junit.jupiter.api.Assertions.*;
 
-                public class LabeledTestSTARNormalizedTest {
+                public class LabeledTest_NormalizedTest {
                     @Test
                     public void testLabeled() {
                         int x = 1;
@@ -935,7 +935,7 @@ class TestUtilsSplitTest {
                 }
                 """);
 
-        Path errorFile = repo.output.resolve("error/split/repo/src/test/java/com/acme/ShapesTestSTARSplitTest.java");
+        Path errorFile = repo.output.resolve("error/split/repo/src/test/java/com/acme/ShapesTest_SplitTest.java");
         assertTrue(Files.exists(errorFile), "Expected error file " + errorFile);
         assertEquals(List.of("testChain"), StaticJavaParser.parse(errorFile).findAll(MethodDeclaration.class).stream()
                 .filter(method -> method.getAnnotationByName("Test").isPresent())
@@ -973,18 +973,18 @@ class TestUtilsSplitTest {
     }
 
     /**
-     * Splits a normalized JUnit 5 test class {@code com.acme.ShapesTestSTARNormalizedTest} whose members are the given
+     * Splits a normalized JUnit 5 test class {@code com.acme.ShapesTest_NormalizedTest} whose members are the given
      * source, and returns the paths to the split test class and to the split test prefix class.
      */
     private Pair<Path, Path> split(OraclesDatasetConfig config, String members) throws IOException {
-        Path normalizedFile = repo.writeTestClass("com/acme/ShapesTestSTARNormalizedTest.java", """
+        Path normalizedFile = repo.writeTestClass("com/acme/ShapesTest_NormalizedTest.java", """
                 package com.acme;
 
                 import org.junit.jupiter.api.Disabled;
                 import org.junit.jupiter.api.Test;
                 import static org.junit.jupiter.api.Assertions.*;
 
-                public class ShapesTestSTARNormalizedTest {
+                public class ShapesTest_NormalizedTest {
                 %s
                 }
                 """.formatted(members));
@@ -1032,17 +1032,17 @@ class TestUtilsSplitTest {
 
     @Test
     void renameTestClassIsTheRenamingOfTheSplit() {
-        String name = "CalcTestSTARNormalizedTest";
+        String name = "CalcTest_NormalizedTest";
         NamingConvention split = NamingConvention.TEST_SPLIT_CLASS;
 
-        assertEquals("CalcTestSTARSplitTest.three()", TestUtils.renameTestClass("CalcTestSTARNormalizedTest.three()", name, split));
-        assertEquals("new CalcTestSTARSplitTest()", TestUtils.renameTestClass("new CalcTestSTARNormalizedTest()", name, split));
-        assertEquals("OtherCalcTestSTARNormalizedTest.x()", TestUtils.renameTestClass("OtherCalcTestSTARNormalizedTest.x()", name, split));
+        assertEquals("CalcTest_SplitTest.three()", TestUtils.renameTestClass("CalcTest_NormalizedTest.three()", name, split));
+        assertEquals("new CalcTest_SplitTest()", TestUtils.renameTestClass("new CalcTest_NormalizedTest()", name, split));
+        assertEquals("OtherCalcTest_NormalizedTest.x()", TestUtils.renameTestClass("OtherCalcTest_NormalizedTest.x()", name, split));
         // the name after a dot is not renamed: the behaviour of the split
-        assertEquals("com.acme.CalcTestSTARNormalizedTest.x()", TestUtils.renameTestClass("com.acme.CalcTestSTARNormalizedTest.x()", name, split));
+        assertEquals("com.acme.CalcTest_NormalizedTest.x()", TestUtils.renameTestClass("com.acme.CalcTest_NormalizedTest.x()", name, split));
     }
 
-    private static final String NORMALIZED = "CalcTestSTARNormalizedTest";
+    private static final String NORMALIZED = "CalcTest_NormalizedTest";
 
     private static String rename(String text) {
         return TestUtils.renameTestClass(text, NORMALIZED, NamingConvention.TEST_SPLIT_CLASS);
@@ -1050,45 +1050,45 @@ class TestUtilsSplitTest {
 
     @Test
     void aNameInsideAStringLiteralIsNotRenamed() {
-        assertEquals("load(\"CalcTestSTARNormalizedTest.json\"); CalcTestSTARSplitTest.x();",
-                rename("load(\"CalcTestSTARNormalizedTest.json\"); CalcTestSTARNormalizedTest.x();"));
-        assertEquals("load(\"\"\"\n CalcTestSTARNormalizedTest.json\n\"\"\"); CalcTestSTARSplitTest.x();",
-                rename("load(\"\"\"\n CalcTestSTARNormalizedTest.json\n\"\"\"); CalcTestSTARNormalizedTest.x();"));
-        assertEquals("f('\"'); load(\"CalcTestSTARNormalizedTest\"); CalcTestSTARSplitTest.x();",
-                rename("f('\"'); load(\"CalcTestSTARNormalizedTest\"); CalcTestSTARNormalizedTest.x();"));
+        assertEquals("load(\"CalcTest_NormalizedTest.json\"); CalcTest_SplitTest.x();",
+                rename("load(\"CalcTest_NormalizedTest.json\"); CalcTest_NormalizedTest.x();"));
+        assertEquals("load(\"\"\"\n CalcTest_NormalizedTest.json\n\"\"\"); CalcTest_SplitTest.x();",
+                rename("load(\"\"\"\n CalcTest_NormalizedTest.json\n\"\"\"); CalcTest_NormalizedTest.x();"));
+        assertEquals("f('\"'); load(\"CalcTest_NormalizedTest\"); CalcTest_SplitTest.x();",
+                rename("f('\"'); load(\"CalcTest_NormalizedTest\"); CalcTest_NormalizedTest.x();"));
     }
 
     @Test
     void aNameInsideACommentIsNotRenamed() {
-        assertEquals("a(); // CalcTestSTARNormalizedTest\nCalcTestSTARSplitTest.x();",
-                rename("a(); // CalcTestSTARNormalizedTest\nCalcTestSTARNormalizedTest.x();"));
-        assertEquals("a(/* CalcTestSTARNormalizedTest */); CalcTestSTARSplitTest.x();",
-                rename("a(/* CalcTestSTARNormalizedTest */); CalcTestSTARNormalizedTest.x();"));
-        assertEquals("/** See {@link CalcTestSTARNormalizedTest} */\nCalcTestSTARSplitTest.x();",
-                rename("/** See {@link CalcTestSTARNormalizedTest} */\nCalcTestSTARNormalizedTest.x();"));
+        assertEquals("a(); // CalcTest_NormalizedTest\nCalcTest_SplitTest.x();",
+                rename("a(); // CalcTest_NormalizedTest\nCalcTest_NormalizedTest.x();"));
+        assertEquals("a(/* CalcTest_NormalizedTest */); CalcTest_SplitTest.x();",
+                rename("a(/* CalcTest_NormalizedTest */); CalcTest_NormalizedTest.x();"));
+        assertEquals("/** See {@link CalcTest_NormalizedTest} */\nCalcTest_SplitTest.x();",
+                rename("/** See {@link CalcTest_NormalizedTest} */\nCalcTest_NormalizedTest.x();"));
     }
 
     @Test
     void aNameIsRenamedWhateverFollowsIt() {
         for (String shape : new String[]{"Consumer<%s> c", "%s[] a", "%s<T> g", "(%s) o", "%s::m",
                 "x instanceof %s", "y = %s"}) {
-            assertEquals(shape.formatted("CalcTestSTARSplitTest"), rename(shape.formatted(NORMALIZED)), shape);
+            assertEquals(shape.formatted("CalcTest_SplitTest"), rename(shape.formatted(NORMALIZED)), shape);
         }
     }
 
     @Test
     void onlyAWholeIdentifierIsRenamed() {
-        for (String text : new String[]{"OtherCalcTestSTARNormalizedTest.x()", "My_CalcTestSTARNormalizedTest.x()",
-                "CalcTestSTARNormalizedTestHelper.x()", "com.acme.CalcTestSTARNormalizedTest.x()"}) {
+        for (String text : new String[]{"OtherCalcTest_NormalizedTest.x()", "My_CalcTest_NormalizedTest.x()",
+                "CalcTest_NormalizedTestHelper.x()", "com.acme.CalcTest_NormalizedTest.x()"}) {
             assertEquals(text, rename(text), text);
         }
     }
 
     @Test
     void aNameWithADollarIsRenamedLiterally() {
-        assertEquals("Calc$TestSTARSplitTest.x(); Calc$TestSTARSplitTest y;",
-                TestUtils.renameTestClass("Calc$TestSTARNormalizedTest.x(); Calc$TestSTARNormalizedTest y;",
-                        "Calc$TestSTARNormalizedTest", NamingConvention.TEST_SPLIT_CLASS));
+        assertEquals("Calc$Test_SplitTest.x(); Calc$Test_SplitTest y;",
+                TestUtils.renameTestClass("Calc$Test_NormalizedTest.x(); Calc$Test_NormalizedTest y;",
+                        "Calc$Test_NormalizedTest", NamingConvention.TEST_SPLIT_CLASS));
     }
 
     @Test
@@ -1121,13 +1121,13 @@ class TestUtilsSplitTest {
         String prefix = Files.readString(result.getValue1());
         for (String text : List.of(normalized, split, prefix)) {
             assertTrue(text.contains("\"CalcTest.json\""), text);
-            for (String renamed : List.of("CalcTestSTARNormalizedTest.json", "CalcTestSTARSplitTest.json",
-                    "CalcTestSTARSplitTestPrefix.json")) {
+            for (String renamed : List.of("CalcTest_NormalizedTest.json", "CalcTest_SplitTest.json",
+                    "CalcTest_SplitTestPrefix.json")) {
                 assertFalse(text.contains(renamed), text);
             }
         }
-        assertTrue(normalized.contains("Consumer<CalcTestSTARNormalizedTest>"), normalized);
-        assertTrue(split.contains("Consumer<CalcTestSTARSplitTest>"), split);
-        assertTrue(prefix.contains("Consumer<CalcTestSTARSplitTestPrefix>"), prefix);
+        assertTrue(normalized.contains("Consumer<CalcTest_NormalizedTest>"), normalized);
+        assertTrue(split.contains("Consumer<CalcTest_SplitTest>"), split);
+        assertTrue(prefix.contains("Consumer<CalcTest_SplitTestPrefix>"), prefix);
     }
 }

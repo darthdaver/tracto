@@ -138,7 +138,7 @@ class TestUtilsNormalizeTest {
         assertEquals(List.of("base"), fieldNames(normalized));
         assertEquals(List.of("setUp", "testSwitch", "testTwoLoops"), methodNames(normalized));
         // The normalization does not support switch statements, so only that test case is reported in the error file
-        Path errorFile = outputPath.resolve("error/normalized/repo/src/test/java/com/acme/ErrorsTestSTARNormalizedTest.java");
+        Path errorFile = outputPath.resolve("error/normalized/repo/src/test/java/com/acme/ErrorsTest_NormalizedTest.java");
         assertTrue(Files.exists(errorFile), "Expected error file " + errorFile);
         assertEquals(List.of("testSwitch"), methodNames(StaticJavaParser.parse(errorFile)));
     }
@@ -884,7 +884,7 @@ class TestUtilsNormalizeTest {
                 }
                 """), findMethod(result.getValue0(), "testUsesHelper").getBody().orElseThrow());
         assertEquals(Map.of(), discardReasons(result.getValue1()));
-        Path errorFile = outputPath.resolve("error/normalized/repo/src/test/java/com/acme/HelperTestSTARNormalizedTest.java");
+        Path errorFile = outputPath.resolve("error/normalized/repo/src/test/java/com/acme/HelperTest_NormalizedTest.java");
         assertFalse(Files.exists(errorFile), "Unexpected error file " + errorFile);
     }
 
@@ -1443,7 +1443,7 @@ class TestUtilsNormalizeTest {
                     }
                 """);
 
-        Path errorFile = outputPath.resolve("error/normalized/repo/src/test/java/com/acme/HelperTestSTARNormalizedTest.java");
+        Path errorFile = outputPath.resolve("error/normalized/repo/src/test/java/com/acme/HelperTest_NormalizedTest.java");
         assertTrue(Files.exists(errorFile), "Expected error file " + errorFile);
         assertEquals(List.of("testSwitchThenLoop"), methodNames(StaticJavaParser.parse(errorFile)));
     }
@@ -1560,7 +1560,7 @@ class TestUtilsNormalizeTest {
 
         assertEquals(List.of("testKept"), methodNames(StaticJavaParser.parse(result.getValue0())));
         assertEquals(Map.of("testDiscarded", expectedReason), discardReasons(result.getValue1()));
-        Path discardedFile = outputPath.resolve("discarded/normalized/repo/src/test/java/com/acme/DiscardTestSTARNormalizedTest.java");
+        Path discardedFile = outputPath.resolve("discarded/normalized/repo/src/test/java/com/acme/DiscardTest_NormalizedTest.java");
         assertTrue(Files.exists(discardedFile), "Expected discarded file " + discardedFile);
         assertEquals(List.of("testDiscarded"), methodNames(StaticJavaParser.parse(discardedFile)));
     }
@@ -1730,7 +1730,7 @@ class TestUtilsNormalizeTest {
                 }
                 """.formatted(expectedIfStatement == null ? ifStatement : expectedIfStatement)),
                 findMethod(normalized, "testIf").getBody().orElseThrow());
-        Path errorFile = outputPath.resolve("error/normalized/repo/src/test/java/com/acme/HelperTestSTARNormalizedTest.java");
+        Path errorFile = outputPath.resolve("error/normalized/repo/src/test/java/com/acme/HelperTest_NormalizedTest.java");
         assertFalse(Files.exists(errorFile), "Unexpected error file " + errorFile);
     }
 

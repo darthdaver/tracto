@@ -203,9 +203,9 @@ class OraclesDatasetSelectionTest {
         Run selecting = run("selecting", COMMITTED_SELECTION_CONFIG, Optional.of(newTests));
         Run full = run("full", COMMITTED_CONFIG, Optional.empty());
 
-        assertTrue(splitFileNames(full).contains("OtherTestSTARSplitTest.java"), "The full split writes the class");
-        assertTrue(splitFileNames(selecting).contains("CalcTestSTARSplitTest.java"));
-        assertFalse(splitFileNames(selecting).contains("OtherTestSTARSplitTest.java"));
+        assertTrue(splitFileNames(full).contains("OtherTest_SplitTest.java"), "The full split writes the class");
+        assertTrue(splitFileNames(selecting).contains("CalcTest_SplitTest.java"));
+        assertFalse(splitFileNames(selecting).contains("OtherTest_SplitTest.java"));
     }
 
     @Test
@@ -277,7 +277,35 @@ class OraclesDatasetSelectionTest {
         String message = failures.get(file).asText();
         assertTrue(message.contains("Test class or focal class null"), message);
         assertFalse(message.contains(run.repo().toString()), "The message does not hold the path of the machine: " + message);
-        assertTrue(message.contains("/src/test/java/com/acme/BrokenTestSTARSplitTest.java"), message);
+        assertTrue(message.contains("/src/test/java/com/acme/BrokenTest_SplitTest.java"), message);
+    }
+
+    /**
+     * A Java file of the project whose name ends like the one of a generated class, there before the stage runs, is
+     * listed in the statistics ({@code generatedNamesAlreadyPresent}, with or without a selection); the files the stage
+     * generates itself are not.
+     */
+    @Test
+    void aClassOfTheProjectWithAGeneratedNameIsReported() throws IOException {
+        ExtraFiles odd = repo -> write(repo, "src/test/java/com/acme/Odd_SplitTest.java", """
+                package com.acme;
+
+                public class Odd_SplitTest {
+                }
+                """);
+        for (Path config : List.of(COMMITTED_SELECTION_CONFIG, COMMITTED_CONFIG)) {
+            String label = config.getFileName().toString().replace(".json", "");
+            Run reported = run("odd-" + label, config, Optional.empty(), odd);
+            Run plain = run("plain-" + label, config, Optional.empty());
+
+            JsonNode listed = readJson(reported.statistics()).get("generatedNamesAlreadyPresent");
+            assertNotNull(listed, "no generatedNamesAlreadyPresent in the statistics of " + label);
+            assertEquals("[\"src/test/java/com/acme/Odd_SplitTest.java\"]", listed.toString(), label);
+            JsonNode none = readJson(plain.statistics()).get("generatedNamesAlreadyPresent");
+            assertNotNull(none, "no generatedNamesAlreadyPresent in the statistics of " + label);
+            assertEquals("[]", none.toString(), label);
+            assertTrue(splitFileNames(plain).contains("CalcTest_SplitTest.java"), "The stage generated its files: " + label);
+        }
     }
 
     @Test
@@ -635,7 +663,7 @@ class OraclesDatasetSelectionTest {
             for (JsonNode testClass : readJson(file)) {
                 JsonNode clazz = testClass.get("testClass");
                 String pkg = clazz.get("packageIdentifier").asText();
-                String simple = clazz.get("identifier").asText().replace("STARSplitTest", "");
+                String simple = clazz.get("identifier").asText().replace("_SplitTest", "");
                 String qualified = pkg.isEmpty() ? simple : pkg + "." + simple;
                 for (JsonNode datapoint : testClass.get("datapoints")) {
                     datapoints.put(qualified + "#" + datapoint.get("testPrefix").get("identifier").asText(), datapoint);
@@ -652,7 +680,7 @@ class OraclesDatasetSelectionTest {
     /** The names of the split test class files generated in the repository. */
     private static Set<String> splitFileNames(Run run) throws IOException {
         try (Stream<Path> files = Files.walk(run.repo())) {
-            return files.map(file -> file.getFileName().toString()).filter(name -> name.endsWith("STARSplitTest.java"))
+            return files.map(file -> file.getFileName().toString()).filter(name -> name.endsWith("_SplitTest.java"))
                     .collect(Collectors.toSet());
         }
     }

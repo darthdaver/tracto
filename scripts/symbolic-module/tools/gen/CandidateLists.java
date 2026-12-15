@@ -54,14 +54,14 @@ import java.util.stream.Collectors;
  *       record without the suffix of a generated class), {@code null} without one;</li>
  *   <li>{@code renamed}: with the option {@code --rename-prefix-class} (the old folder of a comparison, Step 56), the
  *       number of strings of the datapoint in which the name of the prefix class of its test class
- *       ({@code <ownClass>STARSplitTestPrefix}, a whole identifier) was replaced by the name of its split class
- *       ({@code <ownClass>STARSplitTest}) before the md5s were computed (the values of the fields
+ *       ({@code <ownClass>_SplitTestPrefix}, a whole identifier) was replaced by the name of its split class
+ *       ({@code <ownClass>_SplitTest}) before the md5s were computed (the values of the fields
  *       {@code prefixFilePath} are left as they are); 0 without the option;</li>
  *   <li>{@code prefixClassNamed}: the number of strings of the datapoint (its candidates included), outside the fields
  *       {@code prefixFilePath}, that hold the name of the prefix class of its test class as a whole identifier, counted
  *       as they are read (before a renaming);</li>
  *   <li>{@code normalizedClassNamed}: the same for the name of the normalized class of its test class
- *       ({@code <ownClass>STARNormalizedTest}), outside the fields {@code filePath} and {@code prefixFilePath} (fix
+ *       ({@code <ownClass>_NormalizedTest}), outside the fields {@code filePath} and {@code prefixFilePath} (fix
  *       wave 2: a form reduced to the original name by the md5s of the forms, so it needs the guard of the prefix
  *       class);</li>
  *   <li>{@code ownTestMethods}: the names of the test methods of the own class of the datapoint (Step 56, rule 2): the
@@ -103,9 +103,9 @@ public class CandidateLists {
     private static final String CANDIDATES = "nextPossibleProjectTokens";
     private static final String PREFIX_FILE_PATH = "prefixFilePath";
     private static final String FILE_PATH = "filePath";
-    private static final String PREFIX_SUFFIX = "STARSplitTestPrefix";
-    private static final String SPLIT_SUFFIX = "STARSplitTest";
-    private static final String NORMALIZED_SUFFIX = "STARNormalizedTest";
+    private static final String PREFIX_SUFFIX = "_SplitTestPrefix";
+    private static final String SPLIT_SUFFIX = "_SplitTest";
+    private static final String NORMALIZED_SUFFIX = "_NormalizedTest";
     private static final List<String> GENERATED_SUFFIXES = List.of(PREFIX_SUFFIX, SPLIT_SUFFIX, NORMALIZED_SUFFIX);
     private static final String RENAME_OPTION = "--rename-prefix-class";
     private static final String DROP_OPTION = "--drop-own-test-methods";

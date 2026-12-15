@@ -58,8 +58,8 @@ DEFAULT_JAR = 'tmp/gen/ab/cand5.jar'
 DEFAULT_SEED = 20261211
 DEFAULT_MAX_RANK = 10
 WHOLE = -1
-SPLIT_SUFFIX = 'STARSplitTest'
-GENERATED_SUFFIXES = ('STARNormalizedTest', 'STARSplitTest', 'STARSplitTestPrefix')
+SPLIT_SUFFIX = '_SplitTest'
+GENERATED_SUFFIXES = ('_NormalizedTest', SPLIT_SUFFIX, '_SplitTestPrefix')
 OWN_TEST_CLASS = 'names-own-test-class'
 # What is not code in Java text: a text block, a string literal, a character literal, a line comment, a block comment
 # (an unfinished one takes the rest of the text)
@@ -75,7 +75,7 @@ SPLIT_IDENTIFIER = re.compile(r'^(.*)_split_(\d+)$')
 # ---------------------------------------------------------------------------------------------------- pure functions
 
 def file_key(path):
-    """The path of a test class file without the leading slash, a split file (`XSTARSplitTest.java`) as its original."""
+    """The path of a test class file without the leading slash, a split file (`X_SplitTest.java`) as its original."""
     path = path.lstrip('/')
     if path.endswith(SPLIT_SUFFIX + '.java'):
         path = path[:-len(SPLIT_SUFFIX + '.java')] + '.java'
@@ -83,8 +83,8 @@ def file_key(path):
 
 
 def reference_split_cases(folder):
-    """A Counter: (qualified class, test, index) -> how many `<test>_split_<N>` methods the `*STARSplitTest.java` files
-    under `folder` declare for it (the `...STARSplitTestPrefix.java` files are not split classes). Test cases with one
+    """A Counter: (qualified class, test, index) -> how many `<test>_split_<N>` methods the `*_SplitTest.java` files
+    under `folder` declare for it (the `..._SplitTestPrefix.java` files are not split classes). Test cases with one
     name give a count above 1."""
     cases = collections.Counter()
     for root, _, names in os.walk(folder):

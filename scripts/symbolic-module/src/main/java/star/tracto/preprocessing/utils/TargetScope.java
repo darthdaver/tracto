@@ -17,7 +17,7 @@ import java.util.Optional;
 /**
  * The declarations in scope at the position of the target of a split test case, within its split test prefix.
  *
- * <p>The split test prefix ({@code ...STARSplitTestPrefix.java}) is the split test case ({@code ...STARSplitTest.java})
+ * <p>The split test prefix ({@code ..._SplitTestPrefix.java}) is the split test case ({@code ..._SplitTest.java})
  * without its target, which was the last statement of its block (the splitter removes everything that follows it).
  * In place of a target that was the body of an arrow switch entry, the prefix has an empty block.
  * The prefix alone does not tell where the target was: a target at the end of a loop body and a target right after the

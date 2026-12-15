@@ -164,9 +164,9 @@ class TestClassScopeTest {
      */
     @Test
     void aMethodTheSplitLeavesWholeIsLeftOutOfTheMethodsOfTheClassForItsOwnDatapointOnly() throws IOException {
-        write("tests/FooTestSTARSplitTestPrefix.java", """
+        write("tests/FooTest_SplitTestPrefix.java", """
                 package tests;
-                public class FooTestSTARSplitTestPrefix extends missing.MissingBase {
+                public class FooTest_SplitTestPrefix extends missing.MissingBase {
                     @Override
                     protected java.util.List<String> strip(java.util.List<String> values) {
                         assertEquals("a", values.get(0));
@@ -185,7 +185,7 @@ class TestClassScopeTest {
                     }
                 }
                 """);
-        TypeDeclaration<?> testClass = parse("tests/FooTestSTARSplitTestPrefix.java");
+        TypeDeclaration<?> testClass = parse("tests/FooTest_SplitTestPrefix.java");
         MethodDeclaration check = testClass.getMethodsByName("check").get(0);
         MethodDeclaration split = testClass.getMethodsByName("testAdd_split_0").get(0);
 
@@ -209,9 +209,9 @@ class TestClassScopeTest {
      */
     @Test
     void theStubOfAnOverridingTestCaseIsLeftOutWithoutCopies() throws IOException {
-        write("tests/FooTestSTARSplitTestPrefix.java", """
+        write("tests/FooTest_SplitTestPrefix.java", """
                 package tests;
-                public class FooTestSTARSplitTestPrefix extends missing.MissingBase {
+                public class FooTest_SplitTestPrefix extends missing.MissingBase {
                     @Override
                     public void shouldSub() {
                         System.out.println("Method Overriding!");
@@ -234,7 +234,7 @@ class TestClassScopeTest {
                     }
                 }
                 """);
-        TypeDeclaration<?> testClass = parse("tests/FooTestSTARSplitTestPrefix.java");
+        TypeDeclaration<?> testClass = parse("tests/FooTest_SplitTestPrefix.java");
 
         List<String> declared = List.of("shouldSub", "reset", "print");
         assertEquals(List.of("reset", "print"), methodNames(TestClassScope.methodsOneByOne(testClass, Optional.empty()))
@@ -250,10 +250,10 @@ class TestClassScopeTest {
      */
     @Test
     void theMethodOfADatapointIsFoundInEveryFormOfTheTestClass() throws IOException {
-        write("tests/FooTestSTARSplitTestPrefix.java", """
+        write("tests/FooTest_SplitTestPrefix.java", """
                 package tests;
-                public class FooTestSTARSplitTestPrefix {
-                    protected void check(FooTestSTARSplitTestPrefix other, java.util.List<String> values) {
+                public class FooTest_SplitTestPrefix {
+                    protected void check(FooTest_SplitTestPrefix other, java.util.List<String> values) {
                     }
                 }
                 """);
@@ -269,7 +269,7 @@ class TestClassScopeTest {
                 }
                 """);
         TestClassScope.DatapointMethod datapointMethod = TestClassScope.DatapointMethod.of(
-                parse("tests/FooTestSTARSplitTestPrefix.java").getMethodsByName("check").get(0));
+                parse("tests/FooTest_SplitTestPrefix.java").getMethodsByName("check").get(0));
         List<MethodDeclaration> original = parse("tests/FooTest.java").getMethodsByName("check");
 
         assertTrue(datapointMethod.isDeclaredBy(original.get(0)), "the same method in the original class");

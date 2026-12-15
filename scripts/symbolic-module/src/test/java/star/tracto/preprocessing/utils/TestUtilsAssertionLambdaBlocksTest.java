@@ -423,7 +423,7 @@ class TestUtilsAssertionLambdaBlocksTest {
                 () -> TestUtils.normalizeTest(MOVE_TO_PREFIX, repo.root, testFile, repo.output, Optional.empty())).getValue0();
 
         assertEquals(expectedTrace, runTrace(testFile, "com.acme.MovedTest", "testMoved"), "Original test case");
-        assertEquals(expectedTrace, runTrace(normalizedFile, "com.acme.MovedTestSTARNormalizedTest", "testMoved"), "Normalized test case");
+        assertEquals(expectedTrace, runTrace(normalizedFile, "com.acme.MovedTest_NormalizedTest", "testMoved"), "Normalized test case");
         assertTrue(Files.readString(normalizedFile).contains("() -> Integer.parseInt(finalS)"), "Expected the statements to be moved");
     }
 
@@ -454,7 +454,7 @@ class TestUtilsAssertionLambdaBlocksTest {
         Path normalizedFile = assertDoesNotThrow(
                 () -> TestUtils.normalizeTest(MOVE_TO_PREFIX, repo.root, testFile, repo.output, Optional.empty())).getValue0();
 
-        assertEquals(List.of("slept"), runTrace(normalizedFile, "com.acme.UnwrappedTestSTARNormalizedTest", "testUnwrapped"));
+        assertEquals(List.of("slept"), runTrace(normalizedFile, "com.acme.UnwrappedTest_NormalizedTest", "testUnwrapped"));
         assertTrue(!Files.readString(normalizedFile).contains("assertDoesNotThrow"), "Expected the assertDoesNotThrow to be unwrapped");
     }
 
@@ -501,12 +501,12 @@ class TestUtilsAssertionLambdaBlocksTest {
     }
 
     /**
-     * Splits, with the given configuration, a normalized JUnit 5 test class {@code com.acme.BlocksTestSTARNormalizedTest}
+     * Splits, with the given configuration, a normalized JUnit 5 test class {@code com.acme.BlocksTest_NormalizedTest}
      * with the field {@code values} and the given test cases, and returns the paths to the split test class and to the
      * split test prefix class.
      */
     private Pair<Path, Path> split(OraclesDatasetConfig config, String testCases) throws IOException {
-        Path normalizedFile = repo.writeTestClass("com/acme/BlocksTestSTARNormalizedTest.java", """
+        Path normalizedFile = repo.writeTestClass("com/acme/BlocksTest_NormalizedTest.java", """
                 package com.acme;
 
                 import java.util.ArrayList;
@@ -514,7 +514,7 @@ class TestUtilsAssertionLambdaBlocksTest {
                 import org.junit.jupiter.api.Test;
                 import static org.junit.jupiter.api.Assertions.*;
 
-                public class BlocksTestSTARNormalizedTest {
+                public class BlocksTest_NormalizedTest {
                     private final List<Integer> values = new ArrayList<>();
 
                 %s

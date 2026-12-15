@@ -102,7 +102,7 @@ class ArrowSwitchEntryTokensTest {
     void aTestClassWhoseSplitTestPrefixesCannotBeParsedIsSkippedWithoutStoppingTheTokensStage() throws IOException {
         fixture.generateOracles();
         // What the oracles stage of the large run left for such a class: the print of an unparsable compilation unit
-        fixture.write("src/test/java/com/acme/CounterTestSTARSplitTestPrefix.java", "???\n");
+        fixture.write("src/test/java/com/acme/CounterTest_SplitTestPrefix.java", "???\n");
 
         assertDoesNotThrow(() -> fixture.generateTokens());
 

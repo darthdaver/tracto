@@ -37,7 +37,7 @@ class TestPrefixMethodTest {
     private static final String PREFIX_CLASS = """
             package com.acme;
 
-            public class CalcTestSTARSplitTestPrefix extends BaseTest {
+            public class CalcTest_SplitTestPrefix extends BaseTest {
 
                 boolean check(String label) {
                     return label.isEmpty();
@@ -47,7 +47,7 @@ class TestPrefixMethodTest {
                 protected void check(int index, double value) {
                 }
 
-                void check(CalcTestSTARSplitTestPrefix other) {
+                void check(CalcTest_SplitTestPrefix other) {
                 }
 
                 public void testTwo_split_0() {
@@ -85,7 +85,7 @@ class TestPrefixMethodTest {
     void theSignatureIsComparedAsTheSplitClassWritesIt() {
         List<MethodDeclaration> methods = methods();
 
-        Optional<MethodDeclaration> method = TokensUtils.testPrefixMethod(methods, testPrefix("check", "void check(CalcTestSTARSplitTest other)"));
+        Optional<MethodDeclaration> method = TokensUtils.testPrefixMethod(methods, testPrefix("check", "void check(CalcTest_SplitTest other)"));
 
         assertSame(methods.get(2), method.orElseThrow());
     }
@@ -103,7 +103,7 @@ class TestPrefixMethodTest {
     private static final String SPLIT_CLASS = """
             package com.acme;
 
-            public class CalcTestSTARSplitTest {
+            public class CalcTest_SplitTest {
 
                 public void value_split_0() {
                     Calc first = new Calc();
@@ -124,7 +124,7 @@ class TestPrefixMethodTest {
     private static final String SECOND_PREFIX = """
             package com.acme;
 
-            public class CalcTestSTARSplitTestPrefix {
+            public class CalcTest_SplitTestPrefix {
 
                 public void value_split_0(int factor) {
                     Calc second = new Calc();
@@ -143,8 +143,8 @@ class TestPrefixMethodTest {
 
     @Test
     void ofSeveralSplitTestsOfTheNameTheTargetIsLocatedInTheOneWithTheSignature() throws IOException {
-        CompilationUnit splitClass = parse("CalcTestSTARSplitTest", SPLIT_CLASS);
-        MethodDeclaration prefix = parse("CalcTestSTARSplitTestPrefix", SECOND_PREFIX).getType(0).getMethods().get(0);
+        CompilationUnit splitClass = parse("CalcTest_SplitTest", SPLIT_CLASS);
+        MethodDeclaration prefix = parse("CalcTest_SplitTestPrefix", SECOND_PREFIX).getType(0).getMethods().get(0);
         assertEquals(2, splitClass.getPrimaryType().orElseThrow().getMethodsByName("value_split_0").size());
 
         Optional<Node> position = TokensUtils.targetPosition(Optional.of(splitClass), prefix,
@@ -156,8 +156,8 @@ class TestPrefixMethodTest {
 
     @Test
     void ofSeveralSplitTestsOfTheNameNoneWithTheSignatureTheTargetIsNotLocated() throws IOException {
-        CompilationUnit splitClass = parse("CalcTestSTARSplitTest", SPLIT_CLASS);
-        MethodDeclaration prefix = parse("CalcTestSTARSplitTestPrefix", SECOND_PREFIX).getType(0).getMethods().get(0);
+        CompilationUnit splitClass = parse("CalcTest_SplitTest", SPLIT_CLASS);
+        MethodDeclaration prefix = parse("CalcTest_SplitTestPrefix", SECOND_PREFIX).getType(0).getMethods().get(0);
         // The split class is read (the test above locates the target in it): the result depends on the signature only
         assertTrue(TokensUtils.targetPosition(Optional.of(splitClass), prefix,
                 testPrefix("value_split_0", "public void value_split_0(int factor)")).isPresent());

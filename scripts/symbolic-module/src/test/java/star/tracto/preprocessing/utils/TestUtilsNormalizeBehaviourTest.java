@@ -83,7 +83,7 @@ class TestUtilsNormalizeBehaviourTest {
                 () -> TestUtils.normalizeTest(FixtureRepo.CONFIG, repo.root, testFile, repo.output, Optional.empty())).getValue0();
 
         assertEquals(expectedTrace, runTrace(testFile, "com.acme.TraceTest", "testScan"), "Original test case");
-        assertEquals(expectedTrace, runTrace(normalizedFile, "com.acme.TraceTestSTARNormalizedTest", "testScan"), "Normalized test case");
+        assertEquals(expectedTrace, runTrace(normalizedFile, "com.acme.TraceTest_NormalizedTest", "testScan"), "Normalized test case");
         // Without inlining the traces would trivially be equal: check the helper was actually inlined
         assertTrue(Files.readString(normalizedFile).contains("break scan;"), "Expected the helper to be inlined as a labeled block");
     }
@@ -120,7 +120,7 @@ class TestUtilsNormalizeBehaviourTest {
                 () -> TestUtils.normalizeTest(FixtureRepo.CONFIG, repo.root, testFile, repo.output, Optional.empty())).getValue0();
 
         assertEquals(expectedTrace, runTrace(testFile, "com.acme.LoopThrowsTest", "testThrows"), "Original test case");
-        assertEquals(expectedTrace, runTrace(normalizedFile, "com.acme.LoopThrowsTestSTARNormalizedTest", "testThrows"), "Normalized test case");
+        assertEquals(expectedTrace, runTrace(normalizedFile, "com.acme.LoopThrowsTest_NormalizedTest", "testThrows"), "Normalized test case");
         assertTrue(Files.readString(normalizedFile).contains("assertThrows("), "Expected the try statement to be converted");
     }
 
@@ -177,7 +177,7 @@ class TestUtilsNormalizeBehaviourTest {
                 () -> TestUtils.normalizeTest(FixtureRepo.CONFIG, repo.root, testFile, repo.output, Optional.empty())).getValue0();
 
         assertEquals(expectedTrace, runTrace(testFile, "com.acme.InlineTest", "testInline"), "Original test case");
-        assertEquals(expectedTrace, runTrace(normalizedFile, "com.acme.InlineTestSTARNormalizedTest", "testInline"), "Normalized test case");
+        assertEquals(expectedTrace, runTrace(normalizedFile, "com.acme.InlineTest_NormalizedTest", "testInline"), "Normalized test case");
         // Without inlining the traces would trivially be equal: check the auxiliary methods were actually inlined
         assertFalse(Files.readString(normalizedFile).contains("bump(x);"), "Expected the auxiliary methods to be inlined");
     }
@@ -227,7 +227,7 @@ class TestUtilsNormalizeBehaviourTest {
                 () -> TestUtils.normalizeTest(FixtureRepo.CONFIG, repo.root, testFile, repo.output, Optional.empty())).getValue0();
 
         assertEquals(expectedTrace, runTrace(testFile, "com.acme.BranchesTest", "testBranches"), "Original test case");
-        assertEquals(expectedTrace, runTrace(normalizedFile, "com.acme.BranchesTestSTARNormalizedTest", "testBranches"), "Normalized test case");
+        assertEquals(expectedTrace, runTrace(normalizedFile, "com.acme.BranchesTest_NormalizedTest", "testBranches"), "Normalized test case");
     }
 
     /**

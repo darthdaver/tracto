@@ -121,6 +121,18 @@ public class OraclesDataset {
         logger.info("1. Repository classes analysis...");
         // Setup the repository root path for JavaParser
         JavaParserUtils.setRepoJavaParser(repoRootPath, classpath);
+        // The Java files that already have the name of a generated class (Task 16), from the root of the repository,
+        // sorted: listed before the stage deletes such files (the files of an earlier run) and writes its own. On a
+        // fresh copy of a clone a file listed is a class of the project that the module takes for a generated one;
+        // the stage goes on
+        List<String> generatedNamesAlreadyPresent = JavaFileCollector.collectGeneratedNamePaths(repoRootPath).stream()
+                .map(path -> repoRootPath.relativize(path).toString())
+                .sorted()
+                .toList();
+        if (!generatedNamesAlreadyPresent.isEmpty()) {
+            logger.warn("{} Java file(s) of the repository already have the name of a generated class (they are deleted as the files of an earlier run): {}",
+                    generatedNamesAlreadyPresent.size(), generatedNamesAlreadyPresent);
+        }
         // Clean repository from previous execution of the current program
         JavaFileCollector.cleanRepository(repoRootPath, outputPath);
         // Collect java files within the repository
@@ -343,6 +355,8 @@ public class OraclesDataset {
         }
         // The test classes dropped at normalization (fix wave 2, put after the other keys); an empty list when none
         statistics.put("classesNotNormalized", classesNotNormalized);
+        // The Java files that had the name of a generated class before the stage ran (Task 16); an empty list when none
+        statistics.put("generatedNamesAlreadyPresent", generatedNamesAlreadyPresent);
         String statisticsJSON = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(statistics);
         String errorsStatisticsJSON = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(errorsStatistics);
         String testStatsJSON = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(testStatsList);

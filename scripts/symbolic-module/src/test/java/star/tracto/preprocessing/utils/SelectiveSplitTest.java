@@ -228,14 +228,14 @@ class SelectiveSplitTest {
     }
 
     private Path writeClass(String members) throws IOException {
-        return repo.writeTestClass("com/acme/ShapesTestSTARNormalizedTest.java", """
+        return repo.writeTestClass("com/acme/ShapesTest_NormalizedTest.java", """
                 package com.acme;
 
                 import org.junit.jupiter.api.Test;
                 import org.junit.jupiter.params.ParameterizedTest;
                 import static org.junit.jupiter.api.Assertions.*;
 
-                public class ShapesTestSTARNormalizedTest {
+                public class ShapesTest_NormalizedTest {
                 %s
                 }
                 """.formatted(members));

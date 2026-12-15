@@ -172,7 +172,7 @@ class OracleSelectionTest {
                 }
                 """);
         // A relative original path cannot be made relative to the root of the repository
-        Pair<Path, Path> outside = Pair.with(tempDir.resolve("BTestSTARNormalizedTest.java"), Path.of("relative/BTest.java"));
+        Pair<Path, Path> outside = Pair.with(tempDir.resolve("BTest_NormalizedTest.java"), Path.of("relative/BTest.java"));
 
         OracleSelection selection = OracleSelection.of(new ConfigBuilder().selection(SELECTION).build(), repo.root,
                 List.of(outside, good), Optional.empty(), "p");

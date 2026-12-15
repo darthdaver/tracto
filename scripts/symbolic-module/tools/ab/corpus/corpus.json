@@ -9,27 +9,27 @@
  "projects": {
   "crawler": {
    "classes": {
-    "BasicURLNormalizerTestSTARSplitTest": [
+    "BasicURLNormalizerTest_SplitTest": [
      "guard:step20-B",
      "target:grammar"
     ],
-    "LinkAttributesTestSTARSplitTest": [
+    "LinkAttributesTest_SplitTest": [
      "sample"
     ],
-    "MimeTypeDetectorTestSTARSplitTest": [
+    "MimeTypeDetectorTest_SplitTest": [
      "sample"
     ],
-    "NewsAttributesTestSTARSplitTest": [
+    "NewsAttributesTest_SplitTest": [
      "target:grammar",
      "target:other"
     ],
-    "SimpleRobotRulesTestSTARSplitTest": [
+    "SimpleRobotRulesTest_SplitTest": [
      "guard:step20-B"
     ],
-    "SuffixTrieTestSTARSplitTest": [
+    "SuffixTrieTest_SplitTest": [
      "guard:step20-B"
     ],
-    "URLUtilsTestSTARSplitTest": [
+    "URLUtilsTest_SplitTest": [
      "guard:step20-B"
     ]
    },
@@ -40,65 +40,65 @@
   },
   "cryptofs": {
    "classes": {
-    "AttributeViewTypeTestSTARSplitTest": [
+    "AttributeViewTypeTest_SplitTest": [
      "guard:step20-B"
     ],
-    "BackupHelperTestSTARSplitTest": [
+    "BackupHelperTest_SplitTest": [
      "guard:step20-B"
     ],
-    "ChunkLoaderTestSTARSplitTest": [
+    "ChunkLoaderTest_SplitTest": [
      "target:member of a known type"
     ],
-    "CleartextFileChannelTestSTARSplitTest": [
+    "CleartextFileChannelTest_SplitTest": [
      "target:class name"
     ],
-    "CryptoDosFileAttributeViewTestSTARSplitTest": [
+    "CryptoDosFileAttributeViewTest_SplitTest": [
      "sample"
     ],
-    "CryptoFileSystemModuleTestSTARSplitTest": [
+    "CryptoFileSystemModuleTest_SplitTest": [
      "target:member of a chain"
     ],
-    "CryptoPosixFileAttributesTestSTARSplitTest": [
+    "CryptoPosixFileAttributesTest_SplitTest": [
      "target:class name"
     ],
-    "DirStructureTestSTARSplitTest": [
+    "DirStructureTest_SplitTest": [
      "guard:step20-B"
     ],
-    "DirectoryStreamFactoryTestSTARSplitTest": [
+    "DirectoryStreamFactoryTest_SplitTest": [
      "guard:step20-B"
     ],
-    "FilePathMigrationTestSTARSplitTest": [
+    "FilePathMigrationTest_SplitTest": [
      "guard:step20-B"
     ],
-    "LongFileNameProviderTestSTARSplitTest": [
+    "LongFileNameProviderTest_SplitTest": [
      "guard:step20-B"
     ],
-    "MigratorsTestSTARSplitTest": [
+    "MigratorsTest_SplitTest": [
      "sample"
     ],
-    "MissingContentDirTestSTARSplitTest": [
+    "MissingContentDirTest_SplitTest": [
      "target:member of a known type"
     ],
-    "MissingDirIdBackupTestSTARSplitTest": [
+    "MissingDirIdBackupTest_SplitTest": [
      "target:dependency",
      "target:test class member"
     ],
-    "OrphanContentDirTestSTARSplitTest": [
+    "OrphanContentDirTest_SplitTest": [
      "target:member of a chain"
     ],
-    "PathMatcherFactoryTestSTARSplitTest": [
+    "PathMatcherFactoryTest_SplitTest": [
      "target:grammar"
     ],
-    "ReadonlyFlagTestSTARSplitTest": [
+    "ReadonlyFlagTest_SplitTest": [
      "guard:step20-B"
     ],
-    "RealUseTokenTestSTARSplitTest": [
+    "RealUseTokenTest_SplitTest": [
      "target:other"
     ],
-    "StringUtilsTestSTARSplitTest": [
+    "StringUtilsTest_SplitTest": [
      "guard:step20-B"
     ],
-    "UnknownTypeTestSTARSplitTest": [
+    "UnknownTypeTest_SplitTest": [
      "target:dependency",
      "target:test class member"
     ]
@@ -108,32 +108,32 @@
   },
   "eec": {
    "classes": {
-    "CSVUtilTestSTARSplitTest": [
+    "CSVUtilTest_SplitTest": [
      "guard:step20-B",
      "target:class name"
     ],
-    "CacheTestSTARSplitTest": [
+    "CacheTest_SplitTest": [
      "target:member of a known type",
      "target:nested-block variable"
     ],
-    "DateUtilTestSTARSplitTest": [
+    "DateUtilTest_SplitTest": [
      "sample"
     ],
-    "DimensionTestSTARSplitTest": [
+    "DimensionTest_SplitTest": [
      "sample"
     ],
-    "HeaderStyleTestSTARSplitTest": [
+    "HeaderStyleTest_SplitTest": [
      "guard:step20-B",
      "target:class name",
      "target:member of a chain"
     ],
-    "IndexSharedStringTableTestSTARSplitTest": [
+    "IndexSharedStringTableTest_SplitTest": [
      "guard:step20-B"
     ],
-    "ReflectUtilTestSTARSplitTest": [
+    "ReflectUtilTest_SplitTest": [
      "target:member of a chain"
     ],
-    "SharedStringsTestSTARSplitTest": [
+    "SharedStringsTest_SplitTest": [
      "guard:step20-B"
     ]
    },
@@ -144,48 +144,48 @@
   },
   "esapi": {
    "classes": {
-    "ByteConversionUtilTestSTARSplitTest": [
+    "ByteConversionUtilTest_SplitTest": [
      "guard:step20-B"
     ],
-    "CodecLogScrubberTestSTARSplitTest": [
+    "CodecLogScrubberTest_SplitTest": [
      "target:dependency",
      "target:member of a chain"
     ],
-    "CryptoHelperTestSTARSplitTest": [
+    "CryptoHelperTest_SplitTest": [
      "target:test class member"
     ],
-    "DateValidationRuleTestSTARSplitTest": [
+    "DateValidationRuleTest_SplitTest": [
      "guard:step20-B"
     ],
-    "HTMLEntityCodecTestSTARSplitTest": [
+    "HTMLEntityCodecTest_SplitTest": [
      "target:test class member"
     ],
-    "JavaLogFactoryTestSTARSplitTest": [
+    "JavaLogFactoryTest_SplitTest": [
      "target:class name",
      "target:grammar"
     ],
-    "PercentCodecTestSTARSplitTest": [
+    "PercentCodecTest_SplitTest": [
      "sample"
     ],
-    "PlainTextTestSTARSplitTest": [
+    "PlainTextTest_SplitTest": [
      "target:member of a chain"
     ],
-    "PushBackStringTestSTARSplitTest": [
+    "PushBackStringTest_SplitTest": [
      "target:class name"
     ],
-    "SecurityWrapperRequestTestSTARSplitTest": [
+    "SecurityWrapperRequestTest_SplitTest": [
      "target:member of a known type"
     ],
-    "SecurityWrapperResponseTestSTARSplitTest": [
+    "SecurityWrapperResponseTest_SplitTest": [
      "target:member of a known type"
     ],
-    "Slf4JLogFactoryTestSTARSplitTest": [
+    "Slf4JLogFactoryTest_SplitTest": [
      "target:grammar"
     ],
-    "Slf4JLoggerTestSTARSplitTest": [
+    "Slf4JLoggerTest_SplitTest": [
      "sample"
     ],
-    "UserInfoSupplierTestSTARSplitTest": [
+    "UserInfoSupplierTest_SplitTest": [
      "target:dependency"
     ]
    },
@@ -196,29 +196,29 @@
   },
   "ffmpeg": {
    "classes": {
-    "FFmpegExecutorTestSTARSplitTest": [
+    "FFmpegExecutorTest_SplitTest": [
      "target:class name"
     ],
-    "FFmpegHlsOutputBuilderTestSTARSplitTest": [
+    "FFmpegHlsOutputBuilderTest_SplitTest": [
      "target:dependency"
     ],
-    "FFmpegTestSTARSplitTest": [
+    "FFmpegTest_SplitTest": [
      "target:test class member"
     ],
-    "FFmpegUtilsTestSTARSplitTest": [
+    "FFmpegUtilsTest_SplitTest": [
      "target:static import"
     ],
-    "FFprobeBuilderTestSTARSplitTest": [
+    "FFprobeBuilderTest_SplitTest": [
      "target:class name",
      "target:dependency"
     ],
-    "FractionAdapterTestSTARSplitTest": [
+    "FractionAdapterTest_SplitTest": [
      "sample"
     ],
-    "TcpProgressParserTestSTARSplitTest": [
+    "TcpProgressParserTest_SplitTest": [
      "target:other"
     ],
-    "UdpProgressParserTestSTARSplitTest": [
+    "UdpProgressParserTest_SplitTest": [
      "sample"
     ]
    },
@@ -227,55 +227,55 @@
   },
   "jsoup": {
    "classes": {
-    "CommentTestSTARSplitTest": [
+    "CommentTest_SplitTest": [
      "sample"
     ],
-    "ControllableInputStreamTestSTARSplitTest": [
+    "ControllableInputStreamTest_SplitTest": [
      "guard:step20-B"
     ],
-    "FormElementTestSTARSplitTest": [
+    "FormElementTest_SplitTest": [
      "target:grammar"
     ],
-    "HtmlTreeBuilderStateTestSTARSplitTest": [
+    "HtmlTreeBuilderStateTest_SplitTest": [
      "guard:step20-B",
      "target:class name",
      "target:grammar"
     ],
-    "HtmlTreeBuilderTestSTARSplitTest": [
+    "HtmlTreeBuilderTest_SplitTest": [
      "target:class name"
     ],
-    "NodeIteratorTestSTARSplitTest": [
+    "NodeIteratorTest_SplitTest": [
      "guard:step20-B"
     ],
-    "PrinterTestSTARSplitTest": [
+    "PrinterTest_SplitTest": [
      "target:member of a chain"
     ],
-    "QueryParserTestSTARSplitTest": [
+    "QueryParserTest_SplitTest": [
      "target:static import"
     ],
-    "QuietAppendableTestSTARSplitTest": [
+    "QuietAppendableTest_SplitTest": [
      "sample"
     ],
-    "RegexTestSTARSplitTest": [
+    "RegexTest_SplitTest": [
      "guard:step20-B"
     ],
-    "SafelistTestSTARSplitTest": [
+    "SafelistTest_SplitTest": [
      "guard:step20-B"
     ],
-    "SoftPoolTestSTARSplitTest": [
+    "SoftPoolTest_SplitTest": [
      "guard:step20-B",
      "target:member of a chain"
     ],
-    "StructuralEvaluatorTestSTARSplitTest": [
+    "StructuralEvaluatorTest_SplitTest": [
      "guard:step20-B"
     ],
-    "TokenQueueTestSTARSplitTest": [
+    "TokenQueueTest_SplitTest": [
      "guard:step20-B",
      "target:dependency",
      "target:other",
      "target:test class member"
     ],
-    "TokeniserStateTestSTARSplitTest": [
+    "TokeniserStateTest_SplitTest": [
      "guard:step20-B"
     ]
    },
@@ -286,27 +286,27 @@
   },
   "plexus": {
    "classes": {
-    "CommandLineUtilsTestSTARSplitTest": [
+    "CommandLineUtilsTest_SplitTest": [
      "guard:step20-B"
     ],
-    "CommandlineTestSTARSplitTest": [
+    "CommandlineTest_SplitTest": [
      "target:grammar"
     ],
-    "ExpandTestSTARSplitTest": [
+    "ExpandTest_SplitTest": [
      "target:class name"
     ],
-    "ReflectionValueExtractorTestSTARSplitTest": [
+    "ReflectionValueExtractorTest_SplitTest": [
      "target:class name",
      "target:member of a chain",
      "target:test class member"
     ],
-    "SelectorUtilsTestSTARSplitTest": [
+    "SelectorUtilsTest_SplitTest": [
      "sample"
     ],
-    "StreamPumperTestSTARSplitTest": [
+    "StreamPumperTest_SplitTest": [
      "sample"
     ],
-    "SweeperPoolTestSTARSplitTest": [
+    "SweeperPoolTest_SplitTest": [
      "target:test class member"
     ]
    },
@@ -317,38 +317,38 @@
   },
   "steve": {
    "classes": {
-    "ChangeConfigurationTaskTestSTARSplitTest": [
+    "ChangeConfigurationTaskTest_SplitTest": [
      "target:class name",
      "target:dependency"
     ],
-    "ChargeBoxIdValidatorTestSTARSplitTest": [
+    "ChargeBoxIdValidatorTest_SplitTest": [
      "target:test class member"
     ],
-    "ConnectorStatusFilterTestSTARSplitTest": [
+    "ConnectorStatusFilterTest_SplitTest": [
      "sample"
     ],
-    "DateTimeEditorTestSTARSplitTest": [
+    "DateTimeEditorTest_SplitTest": [
      "guard:step20-B",
      "target:dependency",
      "target:test method parameter"
     ],
-    "IdTagValidatorTestSTARSplitTest": [
+    "IdTagValidatorTest_SplitTest": [
      "target:test class member"
     ],
-    "OcppProtocolTestSTARSplitTest": [
+    "OcppProtocolTest_SplitTest": [
      "guard:step20-B"
     ],
-    "OcppTagsRestControllerTestSTARSplitTest": [
+    "OcppTagsRestControllerTest_SplitTest": [
      "sample"
     ],
-    "OcppVersionTestSTARSplitTest": [
+    "OcppVersionTest_SplitTest": [
      "guard:step20-B",
      "target:nested-block variable"
     ],
-    "SecurityProfileValidatorTestSTARSplitTest": [
+    "SecurityProfileValidatorTest_SplitTest": [
      "guard:step20-B"
     ],
-    "TransactionStopServiceHelperTestSTARSplitTest": [
+    "TransactionStopServiceHelperTest_SplitTest": [
      "target:class name"
     ]
    },
@@ -357,23 +357,23 @@
   },
   "uuid": {
    "classes": {
-    "EgressInterfaceFinderTestSTARSplitTest": [
+    "EgressInterfaceFinderTest_SplitTest": [
      "sample"
     ],
-    "LockedFileTestSTARSplitTest": [
+    "LockedFileTest_SplitTest": [
      "target:class name"
     ],
-    "TimeBasedEpochGeneratorTestSTARSplitTest": [
+    "TimeBasedEpochGeneratorTest_SplitTest": [
      "sample"
     ],
-    "UUIDComparatorTestSTARSplitTest": [
+    "UUIDComparatorTest_SplitTest": [
      "guard:step20-B"
     ],
-    "UUIDTimerTestSTARSplitTest": [
+    "UUIDTimerTest_SplitTest": [
      "target:class name",
      "target:member of a chain"
     ],
-    "UUIDUtilTestSTARSplitTest": [
+    "UUIDUtilTest_SplitTest": [
      "guard:step20-B"
     ]
    },

@@ -26,7 +26,7 @@ class TargetScopeTest {
 
     /**
      * A split test case and its split test prefix, each parsed from its own source, as the tokens stage parses the
-     * files {@code ...STARSplitTest.java} and {@code ...STARSplitTestPrefix.java}. The prefix is the split test case
+     * files {@code ..._SplitTest.java} and {@code ..._SplitTestPrefix.java}. The prefix is the split test case
      * without its target (the last assertion), like the splitter generates it.
      */
     private record Split(MethodDeclaration testCase, MethodDeclaration prefix) {}

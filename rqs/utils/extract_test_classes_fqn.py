@@ -32,5 +32,5 @@ if __name__ == "__main__":
             continue
         test_class_fqn = test_class_path.replace('/', '.').replace('.java', '')
         test_classes_fqn_list.append(test_class_fqn)
-        classes_fqn_list.append(test_class_fqn.replace("TestSTARSplitTest", ""))
+        classes_fqn_list.append(test_class_fqn.replace("Test_SplitTest", ""))
     print(json.dumps({"classes": ','.join(list(set(classes_fqn_list))), "test_classes": ','.join(list(set(test_classes_fqn_list)))}))

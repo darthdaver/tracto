@@ -3,11 +3,11 @@ Builds tmp/ab/s47probe: the v3 runs of jsoup and eec (their repo copies, linked)
 only probe datapoints: real test prefixes whose target is replaced by an assertion with a lambda parameter list."""
 import json, glob, os
 PROBES = {
-    'jsoup': ('ElementTestSTARSplitTest', {
+    'jsoup': ('ElementTest_SplitTest', {
         'testTraverseLambda_split_2': 'assertSame(div, div.traverse((node, depth) -> node.attr("id")));',
         'testTraverseLambda_split_1': 'assertSame(div, div.traverse((Node node, int depth) -> node.attr("id")));',
     }),
-    'eec': ('ExcelReaderTestSTARSplitTest', {
+    'eec': ('ExcelReaderTest_SplitTest', {
         'testReader_split_0': 'assertNotNull(testResourceRoot().toFile().listFiles((dir, name) -> name.endsWith(".xlsx")));',
     }),
 }

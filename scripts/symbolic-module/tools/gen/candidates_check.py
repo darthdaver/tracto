@@ -27,7 +27,7 @@ A datapoint is (testClass.filePath, testPrefix.identifier); several datapoints w
 order, and the datapoints of a test class that both folders have must come in the same order (another order is a
 difference of the class, reported with the other differences and counted apart: `test classes with datapoints in
 another order`; its datapoints are counted under their own statuses). The own test class of a datapoint is the identifier of its test class record without the
-suffix of a generated class (`ATest` for `ATestSTARSplitTest`); its forms are that name and that name followed by each
+suffix of a generated class (`ATest` for `ATest_SplitTest`); its forms are that name and that name followed by each
 generated suffix. The test methods of the own class of a datapoint (Step 56, rule 2) are the records of
 `testClass.testCases` with an annotation named `Override`, `returnType.isVoid` true and no parameter (the stub and the
 copies the split leaves of a test case that overrides one of the superclass), the records of `testClass.testCases`
@@ -40,7 +40,7 @@ them (`CandidateLists.java` prints their names, `ownTestMethods`, and counts the
 Every field of the datapoint and of each token step must be equal, except:
 
 - `nextPossibleProjectTokens`, which may differ as Steps 55 and 56 allow: with `old'` the old list without the
-  generated names (ending with `STARSplitTestPrefix`, `STARSplitTest` or `STARNormalizedTest`), without the own test
+  generated names (ending with `_SplitTestPrefix`, `_SplitTest` or `_NormalizedTest`), without the own test
   class and without the names of `ownTestMethods` (of the old datapoint) that the new list does not hold, `new` has no
   generated name and no form of the own test class, `len(old') == len(new)` and, with `s` the length of the longest
   common suffix of `old'` and `new` and `k = len(new) - s`, `new[:k]` is `old'[:k]` in the order of `String.compareTo`
@@ -48,7 +48,7 @@ Every field of the datapoint and of each token step must be equal, except:
   the old one. A name of `ownTestMethods` that the new list holds is not a difference (an overload, or a method of that
   name inherited from another class) but is counted;
 - the strings of the old datapoint are compared with the name of the prefix class of the own test class
-  (`ATestSTARSplitTestPrefix`, a whole identifier) replaced by the name of its split class (`ATestSTARSplitTest`), but
+  (`ATest_SplitTestPrefix`, a whole identifier) replaced by the name of its split class (`ATest_SplitTest`), but
   the values of the fields `prefixFilePath` (`CandidateLists.java --rename-prefix-class`, Step 56). A new string that
   still holds the name of the prefix class where the old one has it is another difference;
 - the records of the test methods of the own class are removed from the contextual information of the old datapoint
@@ -74,7 +74,7 @@ Every field of the datapoint and of each token step must be equal, except:
   difference (`field prefixClassNamed`), whatever the old one; and a new testClass or focalClass record with such a
   string (`testClassPrefixClassNamed`, `focalClassPrefixClassNamed`, the testClass without its `testCases`) is a problem
   of structure, whatever the md5s. The same for the name of the normalized class of the own test class
-  (`ATestSTARNormalizedTest`, fix wave 2), in a string outside the fields `filePath` and `prefixFilePath`
+  (`ATest_NormalizedTest`, fix wave 2), in a string outside the fields `filePath` and `prefixFilePath`
   (`normalizedClassNamed`, `testClassNormalizedClassNamed`, `focalClassNormalizedClassNamed`);
 - rule 4, another order: a datapoint from which own test methods were removed (its old datapoint has
   `ownTestMethodRecords` above 0, or a name of `ownTestMethods` left the candidates of one of its steps) that is not
@@ -128,7 +128,7 @@ import sys
 from selection_check import DEFAULT_JAR, JAVA, MODULE, _open_stream
 
 CANDIDATES = 'nextPossibleProjectTokens'
-GENERATED_SUFFIXES = ('STARSplitTestPrefix', 'STARSplitTest', 'STARNormalizedTest')
+GENERATED_SUFFIXES = ('_SplitTestPrefix', '_SplitTest', '_NormalizedTest')
 SHOWN = 10
 SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'CandidateLists.java')
 

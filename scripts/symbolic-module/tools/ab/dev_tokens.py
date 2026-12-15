@@ -30,7 +30,7 @@ import missing_tokens as mt  # noqa: E402
 
 def selected_classes(spec):
     project, classes = spec.split(':', 1)
-    return project, {c + 'STARSplitTest' for c in classes.split(',')}
+    return project, {c + '_SplitTest' for c in classes.split(',')}
 
 
 def unexpected_by_oracle(out):
@@ -105,16 +105,16 @@ def report(project, source, run_a, run_b):
         print(f'   REGRESSION {k[0]} {k[1]}: {status_a[k]} -> {status_b[k]} {unexpected_b.get(k, "")}')
     packages = mt.project_packages(os.path.join(source, 'repo'))
     sources = {os.path.basename(p)[:-5]: open(p, errors='replace').read()
-               for p in glob.glob(f'{source}/repo/**/*STARSplitTestPrefix.java', recursive=True)}
+               for p in glob.glob(f'{source}/repo/**/*_SplitTestPrefix.java', recursive=True)}
     causes = collections.Counter()
     for k in sorted(oracles):
         if status_b[k] != 'loses a step':
             continue
-        test_class = mt.TestClass(sources.get(k[0].replace('STARSplitTest', 'STARSplitTestPrefix'), ''), packages)
+        test_class = mt.TestClass(sources.get(k[0].replace('_SplitTest', '_SplitTestPrefix'), ''), packages)
         for token, partial in unexpected_b[k]:
             cause = mt.cause(token, partial, test_class, k[1])
             causes[cause] += 1
-            print(f'   still missing [{cause}] {k[0][:-len("STARSplitTest")]}.{k[1]}: …{partial[-50:]} ▸ {token}')
+            print(f'   still missing [{cause}] {k[0][:-len("_SplitTest")]}.{k[1]}: …{partial[-50:]} ▸ {token}')
     if causes:
         print('   causes of the tokens still missing with B:', dict(causes.most_common()))
     return not regressions and exit_a == 0 and exit_b == 0

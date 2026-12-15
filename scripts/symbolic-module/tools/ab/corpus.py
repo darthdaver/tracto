@@ -75,7 +75,7 @@ def class_durations(log_path):
             ts = datetime.datetime.strptime(m.group(1), '%Y-%m-%d %H:%M:%S')
             if previous:
                 durations[current] += (ts - previous).total_seconds()
-            previous, current = ts, m.group(2).split('.')[-1].replace('STARSplitTestPrefix', 'STARSplitTest')
+            previous, current = ts, m.group(2).split('.')[-1].replace('_SplitTestPrefix', '_SplitTest')
             durations[current] += 0
     return durations
 
@@ -96,12 +96,12 @@ def run_statuses(run, project):
                     oracles[k] = 'complete'
     packages = mt.project_packages(repo)
     sources = {os.path.basename(p)[:-5]: open(p, errors='replace').read()
-               for p in glob.glob(f'{repo}/**/*STARSplitTestPrefix.java', recursive=True)}
+               for p in glob.glob(f'{repo}/**/*_SplitTestPrefix.java', recursive=True)}
     causes = {}
     for path in glob.glob(f'{out}/statistics-tokens-dataset-training/*.json'):
         for file, tests in json.load(open(path)).items():
             test_class = os.path.basename(file)[:-5]
-            source = mt.TestClass(sources.get(test_class.replace('STARSplitTest', 'STARSplitTestPrefix'), ''), packages)
+            source = mt.TestClass(sources.get(test_class.replace('_SplitTest', '_SplitTestPrefix'), ''), packages)
             for test, entries in tests.items():
                 for target, messages in entries.items():
                     k = oracle_key(test_class, test, target)

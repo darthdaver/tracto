@@ -267,6 +267,9 @@ of `ClockTest`: `ClockTest` moves from the names that must be offered to those t
 
 ## The comparison tool
 
+(Since Task 16, 2026-12-15, the tool knows the generated classes by their new suffixes, `_SplitTestPrefix`,
+`_SplitTest` and `_NormalizedTest`; the history in the rest of this document keeps the names of its time, `STAR…`.)
+
 `tools/gen/candidates_check.py` accepts, besides the changes of Step 55, the changes of this step, and counts the first
 two in a second line (`own test class (Step 56): N names removed from the candidates, the prefix class renamed in M old
 datapoints`):
@@ -317,7 +320,7 @@ in a new datapoint a count above 0 is another difference; and it counts the same
 `testCases`) and in the focalClass record of the line of a class (`testClassPrefixClassNamed`,
 `focalClassPrefixClassNamed`): in the new folder a count above 0 is a problem of structure, whatever the md5s. The same
 guard for the name of the normalized class of the own test class (fix wave 2, item 6: the md5s of the forms reduce all
-three generated forms, so a new string with `<own>STARNormalizedTest` passed as a name form): `normalizedClassNamed` on
+three generated forms, so a new string with `<own>_NormalizedTest` passed as a name form): `normalizedClassNamed` on
 the line of a datapoint (its strings and candidates outside the fields `filePath` and `prefixFilePath`), another
 difference above 0 in the new folder (`field normalizedClassNamed`, also under rule 4), and
 `testClassNormalizedClassNamed`, `focalClassNormalizedClassNamed` on the line of a class, a problem of structure above 0

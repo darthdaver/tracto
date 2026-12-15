@@ -39,7 +39,7 @@ class LeakFiltersFailClosedTest {
 
     private static final String PROJECT = "fixture";
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final List<String> SUFFIXES = List.of("STARSplitTestPrefix", "STARSplitTest", "STARNormalizedTest");
+    private static final List<String> SUFFIXES = List.of("_SplitTestPrefix", "_SplitTest", "_NormalizedTest");
 
     @TempDir
     Path tempDir;

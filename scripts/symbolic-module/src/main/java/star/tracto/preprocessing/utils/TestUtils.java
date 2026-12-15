@@ -2365,7 +2365,7 @@ public class TestUtils {
      * built from the resolved types), not the literals and comments. The two classes are printed from the same text,
      * renamed in the same places ({@link #renameTestClass}), so the renamed text of the prefix class is the text of the
      * split class. Before, the bodies of the helper methods given as context named the prefix class
-     * ({@code …STARSplitTestPrefix.LIMIT}). Empty for a node of any other file (the renaming depends on the node only,
+     * ({@code …_SplitTestPrefix.LIMIT}). Empty for a node of any other file (the renaming depends on the node only,
      * so a record kept on its node stays right for every datapoint).
      *
      * @param node a declaration

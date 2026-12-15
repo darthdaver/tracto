@@ -354,6 +354,16 @@ layout of the datasets (part 2: `index.json` of the tokens dataset, `"failed": "
 leaves the line in the log of the tokens stage, and it is a class of the oracles dataset that the tokens dataset does
 not have.
 
+The classes the stage generates from a test class `<Test>` are `<Test>_NormalizedTest`, `<Test>_SplitTest` and
+`<Test>_SplitTestPrefix`, in files of those names next to the test class (`NamingConvention`; before 2026-12-15 the label
+was `STAR`: `<Test>STARNormalizedTest`, `<Test>STARSplitTest`, `<Test>STARSplitTestPrefix`). With or without a selection
+(Task 16), the statistics also get `generatedNamesAlreadyPresent`: the Java files of the repository whose name ends with
+`_NormalizedTest.java`, `_SplitTest.java` or `_SplitTestPrefix.java`, listed before the stage deletes the generated files
+of an earlier run and writes its own, as paths from the root of the repository, sorted; `[]` when none, and one warning
+in the log when not. On a fresh copy of a clone the list is empty; a file in it is a class of the project that the
+module takes for a generated one: it is deleted with the generated files of an earlier run, as before, and the stage
+goes on. A second run on the same copy lists the files of the first.
+
 The checks of a generation with the selection against the first pass: `tools/gen/selection_ab.sh` and
 `tools/gen/selection_check.py`.
 

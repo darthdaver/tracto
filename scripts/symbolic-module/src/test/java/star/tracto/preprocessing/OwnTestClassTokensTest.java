@@ -41,18 +41,18 @@ import static star.tracto.preprocessing.TokensFixture.candidatesAfter;
  * offered as a class name to its own split tests; a value of a form of the class (a local variable of the prefix class,
  * the result of a helper method) wrote into the contextual information the record of that class with the body of every
  * method, the test methods included; and the records built from the prefix class file named the class
- * {@code CalcTestSTARSplitTestPrefix}, while the prefix, the target and the class record of the same datapoint name it
- * {@code CalcTestSTARSplitTest}.
+ * {@code CalcTest_SplitTestPrefix}, while the prefix, the target and the class record of the same datapoint name it
+ * {@code CalcTest_SplitTest}.
  */
 class OwnTestClassTokensTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     /** The forms of the test class {@code CalcTest}: the original name and the names of the classes generated from it. */
-    private static final List<String> CALC_TEST_FORMS = List.of("CalcTest", "CalcTestSTARNormalizedTest", "CalcTestSTARSplitTest",
-            "CalcTestSTARSplitTestPrefix");
+    private static final List<String> CALC_TEST_FORMS = List.of("CalcTest", "CalcTest_NormalizedTest", "CalcTest_SplitTest",
+            "CalcTest_SplitTestPrefix");
     /** The name of a test method of a split class or of a prefix class. */
     private static final Pattern SPLIT_METHOD = Pattern.compile(".*_split_\\d+");
-    private static final String PREFIX_SUFFIX = "STARSplitTestPrefix";
+    private static final String PREFIX_SUFFIX = "_SplitTestPrefix";
 
     @TempDir
     Path tempDir;
@@ -64,9 +64,9 @@ class OwnTestClassTokensTest {
 
         assertEquals(Map.of(), fixture.unexpectedTokens());
         Map<String, JsonNode> entries = testClassEntries(fixture);
-        assertEquals(Set.of("CalcTestSTARSplitTest", "OtherTestSTARSplitTest"), entries.keySet());
+        assertEquals(Set.of("CalcTest_SplitTest", "OtherTest_SplitTest"), entries.keySet());
         int classNameSteps = 0;
-        for (JsonNode datapoint : entries.get("CalcTestSTARSplitTest").get("datapoints")) {
+        for (JsonNode datapoint : entries.get("CalcTest_SplitTest").get("datapoints")) {
             for (JsonNode step : datapoint.get("tokenSteps")) {
                 List<String> candidates = texts(step.get("nextPossibleProjectTokens"));
                 assertNoFormOfCalcTest(candidates, step.get("partialSnippet").asText());
@@ -79,7 +79,7 @@ class OwnTestClassTokensTest {
         assertTrue(classNameSteps > 0, "no step of CalcTest offers class names");
         // The split tests of another test class are offered CalcTest, as before, and not their own class
         int otherClassNameSteps = 0;
-        for (JsonNode datapoint : entries.get("OtherTestSTARSplitTest").get("datapoints")) {
+        for (JsonNode datapoint : entries.get("OtherTest_SplitTest").get("datapoints")) {
             for (JsonNode step : datapoint.get("tokenSteps")) {
                 List<String> candidates = texts(step.get("nextPossibleProjectTokens"));
                 if (candidates.contains("Calc")) {
@@ -91,12 +91,12 @@ class OwnTestClassTokensTest {
         }
         assertTrue(otherClassNameSteps > 0, "no step of OtherTest offers class names");
         // After the name of the package
-        List<String> afterPackage = candidatesAfter(datapoint(entries, "CalcTestSTARSplitTest", "testQualified_split_0"),
+        List<String> afterPackage = candidatesAfter(datapoint(entries, "CalcTest_SplitTest", "testQualified_split_0"),
                 "assertEquals(1,com.acme.");
         assertTrue(afterPackage.containsAll(List.of("Calc", "OtherTest")), afterPackage.toString());
         assertNoFormOfCalcTest(afterPackage, "assertEquals(1,com.acme.");
         // After the name of a class, its member types
-        List<String> afterClass = candidatesAfter(datapoint(entries, "CalcTestSTARSplitTest", "testQualified_split_0"),
+        List<String> afterClass = candidatesAfter(datapoint(entries, "CalcTest_SplitTest", "testQualified_split_0"),
                 "assertEquals(1,com.acme.Calc.");
         assertTrue(afterClass.contains("Part"), afterClass.toString());
         assertNoFormOfCalcTest(afterClass, "assertEquals(1,com.acme.Calc.");
@@ -107,7 +107,7 @@ class OwnTestClassTokensTest {
         TokensFixture fixture = calcAndOtherTest();
         fixture.generate();
 
-        List<JsonNode> steps = inferenceSteps(fixture, "CalcTestSTARSplitTest", "testQualified_split_0");
+        List<JsonNode> steps = inferenceSteps(fixture, "CalcTest_SplitTest", "testQualified_split_0");
 
         int classNameSteps = 0;
         boolean afterPackage = false;
@@ -131,7 +131,7 @@ class OwnTestClassTokensTest {
         fixture.generate();
 
         assertEquals(Map.of(), fixture.unexpectedTokens());
-        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
+        JsonNode entry = testClassEntries(fixture).get("CalcTest_SplitTest");
         Set<String> testMethods = Set.of("testOther", "testTwo", "testCopy", "testOriginal");
         List<String> targets = new ArrayList<>();
         for (JsonNode datapoint : entry.get("datapoints")) {
@@ -166,7 +166,7 @@ class OwnTestClassTokensTest {
         }
         // The class is still described, without its test methods: its helper methods. From the prefix class file (named
         // as the split class) and from the original class file
-        assertEquals(Set.of("CalcTest", "CalcTestSTARSplitTest"), ownRecords);
+        assertEquals(Set.of("CalcTest", "CalcTest_SplitTest"), ownRecords);
         assertTrue(ownRecordMethods.containsAll(List.of("helper", "copy")), "the records of the own class: " + ownRecordMethods);
         // The record of the local variable `other` (its declaration, its class) and of the method `copy` come from the
         // prefix class file
@@ -206,12 +206,12 @@ class OwnTestClassTokensTest {
         TokensFixture fixture = calcTestOverridingATestCaseWithoutSplitPoint();
         fixture.generate();
 
-        String prefixClass = Files.readString(fixture.repoRoot().resolve("src/test/java/com/acme/CalcTestSTARSplitTestPrefix.java"));
+        String prefixClass = Files.readString(fixture.repoRoot().resolve("src/test/java/com/acme/CalcTest_SplitTestPrefix.java"));
         assertTrue(prefixClass.contains("System.out.println(\"Method Overriding!\");") && !prefixClass.contains("shouldTwo_split_"),
                 "the stub without copies in the prefix class: " + prefixClass);
-        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
+        JsonNode entry = testClassEntries(fixture).get("CalcTest_SplitTest");
         assertEquals(Set.of("testThree_split_0"), datapointNames(entry));
-        JsonNode datapoint = datapoint(Map.of("CalcTestSTARSplitTest", entry), "CalcTestSTARSplitTest", "testThree_split_0");
+        JsonNode datapoint = datapoint(Map.of("CalcTest_SplitTest", entry), "CalcTest_SplitTest", "testThree_split_0");
         boolean helperDescribed = false;
         for (JsonNode step : datapoint.get("tokenSteps")) {
             String where = " after " + step.get("partialSnippet") + " of testThree_split_0";
@@ -233,7 +233,7 @@ class OwnTestClassTokensTest {
      */
     private static void assertNoTestCaseOfTheOverridingClassOfferedNorDescribed(TokensFixture fixture) throws IOException {
         assertEquals(Map.of(), fixture.unexpectedTokens());
-        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
+        JsonNode entry = testClassEntries(fixture).get("CalcTest_SplitTest");
         List<String> datapoints = new ArrayList<>();
         List<String> targets = new ArrayList<>();
         for (JsonNode datapoint : entry.get("datapoints")) {
@@ -270,7 +270,7 @@ class OwnTestClassTokensTest {
         }
         assertTrue(helperOffered, "the helper method of the test class is offered");
         // The records of the class from the prefix class file and from the original class file were written (checked above)
-        assertEquals(Set.of("CalcTest", "CalcTestSTARSplitTest"), ownRecords);
+        assertEquals(Set.of("CalcTest", "CalcTest_SplitTest"), ownRecords);
     }
 
     /**
@@ -284,8 +284,8 @@ class OwnTestClassTokensTest {
         TokensFixture fixture = calcTestWithMethodsLeftWhole("");
         fixture.generate();
 
-        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
-        JsonNode datapoint = datapoint(Map.of("CalcTestSTARSplitTest", entry), "CalcTestSTARSplitTest", "stripsTheHead_split_0");
+        JsonNode entry = testClassEntries(fixture).get("CalcTest_SplitTest");
+        JsonNode datapoint = datapoint(Map.of("CalcTest_SplitTest", entry), "CalcTest_SplitTest", "stripsTheHead_split_0");
         assertEquals("assertEquals(1,strip(values).size())", code(datapoint.get("target").asText()));
         List<String> afterFirstArgument = candidatesAfter(datapoint, "assertEquals(1,");
         assertTrue(afterFirstArgument.contains("strip"), "strip not offered after assertEquals(1,: " + afterFirstArgument);
@@ -317,9 +317,9 @@ class OwnTestClassTokensTest {
         TokensFixture fixture = calcTestWithMethodsLeftWhole("");
         fixture.generate();
 
-        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
+        JsonNode entry = testClassEntries(fixture).get("CalcTest_SplitTest");
         assertEquals(Set.of("check", "stripsTheHead_split_0"), datapointNames(entry));
-        assertDatapointNeverMeetsItsMethod(datapoint(Map.of("CalcTestSTARSplitTest", entry), "CalcTestSTARSplitTest", "check"),
+        assertDatapointNeverMeetsItsMethod(datapoint(Map.of("CalcTest_SplitTest", entry), "CalcTest_SplitTest", "check"),
                 "check", "assertTrue(value>index)", "strip");
     }
 
@@ -329,7 +329,7 @@ class OwnTestClassTokensTest {
         TokensFixture fixture = calcTestWithMethodsLeftWhole("");
         fixture.generate();
 
-        List<JsonNode> steps = inferenceSteps(fixture, "CalcTestSTARSplitTest", "check");
+        List<JsonNode> steps = inferenceSteps(fixture, "CalcTest_SplitTest", "check");
 
         assertFalse(steps.isEmpty());
         String target = "assertTrue(value>index)";
@@ -356,16 +356,16 @@ class OwnTestClassTokensTest {
         TokensFixture fixture = calcTestWithMethodsLeftWhole(UNRESOLVABLE_HELPER);
         fixture.generate();
 
-        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
-        Map<String, JsonNode> entries = Map.of("CalcTestSTARSplitTest", entry);
+        JsonNode entry = testClassEntries(fixture).get("CalcTest_SplitTest");
+        Map<String, JsonNode> entries = Map.of("CalcTest_SplitTest", entry);
         assertEquals(Set.of("check", "stripsTheHead_split_0"), datapointNames(entry));
-        JsonNode stripsTheHead = datapoint(entries, "CalcTestSTARSplitTest", "stripsTheHead_split_0");
+        JsonNode stripsTheHead = datapoint(entries, "CalcTest_SplitTest", "stripsTheHead_split_0");
         List<String> afterFirstArgument = candidatesAfter(stripsTheHead, "assertEquals(1,");
         assertTrue(afterFirstArgument.contains("strip"), "strip not offered after assertEquals(1,: " + afterFirstArgument);
         // The helper itself, not only the abstract declaration of the base class
         assertTrue(describedBodies(stripsTheHead).getOrDefault("strip", List.of()).stream().anyMatch(body -> body.contains("values.subList")),
                 "strip not described with its body to stripsTheHead_split_0");
-        assertDatapointNeverMeetsItsMethod(datapoint(entries, "CalcTestSTARSplitTest", "check"), "check",
+        assertDatapointNeverMeetsItsMethod(datapoint(entries, "CalcTest_SplitTest", "check"), "check",
                 "assertTrue(value>index)", "strip");
     }
 
@@ -380,12 +380,12 @@ class OwnTestClassTokensTest {
         TokensFixture fixture = calcTestWithMethodsLeftWhole(FIELD_OF_THE_CLASS);
         fixture.generate();
 
-        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
-        Map<String, JsonNode> entries = Map.of("CalcTestSTARSplitTest", entry);
+        JsonNode entry = testClassEntries(fixture).get("CalcTest_SplitTest");
+        Map<String, JsonNode> entries = Map.of("CalcTest_SplitTest", entry);
         assertEquals(Set.of("check", "stripsTheHead_split_0"), datapointNames(entry));
         Map<String, Set<String>> expected = new TreeMap<>(Map.of("check", Set.of("strip"), "stripsTheHead_split_0", Set.of("strip", "check")));
         for (Map.Entry<String, Set<String>> datapointMethods : expected.entrySet()) {
-            JsonNode datapoint = datapoint(entries, "CalcTestSTARSplitTest", datapointMethods.getKey());
+            JsonNode datapoint = datapoint(entries, "CalcTest_SplitTest", datapointMethods.getKey());
             int records = 0;
             for (JsonNode step : datapoint.get("tokenSteps")) {
                 for (JsonNode record : step.get("contextualInfos").findParents("methods")) {
@@ -486,9 +486,9 @@ class OwnTestClassTokensTest {
         TokensFixture fixture = calcTestWithAHelperNamedAsAMethodLeftWhole();
         fixture.generate();
 
-        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
+        JsonNode entry = testClassEntries(fixture).get("CalcTest_SplitTest");
         assertEquals(Set.of("check", "twoIsTwo_split_0"), datapointNames(entry));
-        JsonNode check = datapoint(Map.of("CalcTestSTARSplitTest", entry), "CalcTestSTARSplitTest", "check");
+        JsonNode check = datapoint(Map.of("CalcTest_SplitTest", entry), "CalcTest_SplitTest", "check");
         assertEquals(CHECK_LEFT_WHOLE, check.get("testPrefix").get("signature").asText());
         assertEquals("assertTrue(value>index)", code(check.get("target").asText()));
         List<String> afterAssertTrue = candidatesAfter(check, "assertTrue(");
@@ -504,7 +504,7 @@ class OwnTestClassTokensTest {
         TokensFixture fixture = calcTestWithAHelperNamedAsAMethodLeftWhole();
         fixture.generate();
 
-        List<JsonNode> files = inferenceSteps(fixture, "CalcTestSTARSplitTest", "check");
+        List<JsonNode> files = inferenceSteps(fixture, "CalcTest_SplitTest", "check");
 
         List<JsonNode> steps = new ArrayList<>();
         boolean helperOffered = false;
@@ -553,7 +553,7 @@ class OwnTestClassTokensTest {
 
         assertEquals(Map.of(), fixture.unexpectedTokens());
         Map<String, JsonNode> bySignature = new LinkedHashMap<>();
-        testClassEntries(fixture).get("CalcTestSTARSplitTest").get("datapoints")
+        testClassEntries(fixture).get("CalcTest_SplitTest").get("datapoints")
                 .forEach(datapoint -> bySignature.put(datapoint.get("testPrefix").get("signature").asText(), datapoint));
         assertEquals(Set.of(VALUE_WITHOUT_PARAMETERS, VALUE_WITH_A_PARAMETER), bySignature.keySet());
         List<String> first = candidatesAfter(bySignature.get(VALUE_WITHOUT_PARAMETERS), "assertEquals(2,");
@@ -568,7 +568,7 @@ class OwnTestClassTokensTest {
         TokensFixture fixture = calcTestWithTwoTestCasesOfOneName();
         fixture.generate();
 
-        List<JsonNode> files = inferenceSteps(fixture, "CalcTestSTARSplitTest",
+        List<JsonNode> files = inferenceSteps(fixture, "CalcTest_SplitTest",
                 datapoint -> datapoint.testPrefix().signature().equals(VALUE_WITH_A_PARAMETER));
 
         assertFalse(files.isEmpty());
@@ -593,7 +593,7 @@ class OwnTestClassTokensTest {
     void aTestPrefixWhoseSignatureNoMethodOfItsNameHasGetsAnErrorAndNoTokenSteps() throws Exception {
         TokensFixture fixture = calcTestWithTwoTestCasesOfOneName();
         fixture.generate();
-        TestClazzDatapoints<OracleDatapoint> testClass = withTestPrefixSignature(oraclesTestClass(fixture, "CalcTestSTARSplitTest"),
+        TestClazzDatapoints<OracleDatapoint> testClass = withTestPrefixSignature(oraclesTestClass(fixture, "CalcTest_SplitTest"),
                 VALUE_WITH_A_PARAMETER, "public void value_split_0(String factor)");
 
         var result = TokensUtils.generateTokenSteps(fixture.repoRoot(), testClass);
@@ -612,7 +612,7 @@ class OwnTestClassTokensTest {
     void aTestPrefixWhoseSignatureNoMethodOfItsNameHasGetsAnErrorAtInference() throws Exception {
         TokensFixture fixture = calcTestWithTwoTestCasesOfOneName();
         fixture.generate();
-        TestClazzDatapoints<OracleDatapoint> testClass = withTestPrefixSignature(oraclesTestClass(fixture, "CalcTestSTARSplitTest"),
+        TestClazzDatapoints<OracleDatapoint> testClass = withTestPrefixSignature(oraclesTestClass(fixture, "CalcTest_SplitTest"),
                 VALUE_WITH_A_PARAMETER, "public void value_split_0(String factor)");
         TestClazzDatapoints<OracleDatapoint> second = new TestClazzDatapoints<>(testClass.junitVersion(), testClass.testClass(),
                 testClass.focalClass(), List.of(testClass.datapoints().get(1)));
@@ -645,7 +645,7 @@ class OwnTestClassTokensTest {
 
         assertEquals(Map.of(), fixture.unexpectedTokens());
         Map<String, JsonNode> bySignature = new LinkedHashMap<>();
-        testClassEntries(fixture).get("CalcTestSTARSplitTest").get("datapoints")
+        testClassEntries(fixture).get("CalcTest_SplitTest").get("datapoints")
                 .forEach(datapoint -> bySignature.put(datapoint.get("testPrefix").get("signature").asText(), datapoint));
         JsonNode second = bySignature.get(VALUE_WITH_A_PARAMETER);
         assertEquals("assertEquals(3,inner)", code(second.get("target").asText()));
@@ -663,7 +663,7 @@ class OwnTestClassTokensTest {
         TokensFixture fixture = calcTestWithTwoTestCasesOfOneName("one-name-nested", NESTED_SECOND);
         fixture.generate();
 
-        Inference inference = inference(fixture, "CalcTestSTARSplitTest",
+        Inference inference = inference(fixture, "CalcTest_SplitTest",
                 datapoint -> datapoint.testPrefix().signature().equals(VALUE_WITH_A_PARAMETER));
 
         assertInnerOfferedAndTheTargetLocated(inference, "assertEquals(3,");
@@ -708,11 +708,11 @@ class OwnTestClassTokensTest {
         fixture.generate();
 
         assertEquals(Map.of(), fixture.unexpectedTokens());
-        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
-        assertTrue(entry.get("testClass").get("prefixFilePath").asText().endsWith("CalcTestSTARSplitTestPrefix.java"));
+        JsonNode entry = testClassEntries(fixture).get("CalcTest_SplitTest");
+        assertTrue(entry.get("testClass").get("prefixFilePath").asText().endsWith("CalcTest_SplitTestPrefix.java"));
         assertFalse(MAPPER.writeValueAsString(withoutPrefixFilePath(entry)).contains(PREFIX_SUFFIX),
                 "the name of the prefix class outside prefixFilePath");
-        JsonNode datapoint = datapoint(Map.of("CalcTestSTARSplitTest", entry), "CalcTestSTARSplitTest", "testLimit_split_0");
+        JsonNode datapoint = datapoint(Map.of("CalcTest_SplitTest", entry), "CalcTest_SplitTest", "testLimit_split_0");
         List<String> helperBodies = new ArrayList<>();
         for (JsonNode step : datapoint.get("tokenSteps")) {
             for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
@@ -723,10 +723,10 @@ class OwnTestClassTokensTest {
         }
         assertFalse(helperBodies.isEmpty(), "the helper method is not in the contextual information");
         for (String body : helperBodies) {
-            assertTrue(body.contains("CalcTestSTARSplitTest.LIMIT"), body);
+            assertTrue(body.contains("CalcTest_SplitTest.LIMIT"), body);
         }
         // The constructor of the member type, declared in the prefix class file
-        JsonNode box = datapoint(Map.of("CalcTestSTARSplitTest", entry), "CalcTestSTARSplitTest", "testBox_split_0");
+        JsonNode box = datapoint(Map.of("CalcTest_SplitTest", entry), "CalcTest_SplitTest", "testBox_split_0");
         List<String> constructorBodies = new ArrayList<>();
         for (JsonNode step : box.get("tokenSteps")) {
             for (JsonNode contextualInfo : step.get("contextualInfos")) {
@@ -735,7 +735,7 @@ class OwnTestClassTokensTest {
         }
         assertFalse(constructorBodies.isEmpty(), "the constructor of Box is not in the contextual information");
         for (String body : constructorBodies) {
-            assertTrue(body.contains("CalcTestSTARSplitTest.LIMIT"), body);
+            assertTrue(body.contains("CalcTest_SplitTest.LIMIT"), body);
         }
     }
 
@@ -744,7 +744,7 @@ class OwnTestClassTokensTest {
         TokensFixture fixture = calcTestWithAHelperThatNamesItsClass();
         fixture.generate();
 
-        List<JsonNode> steps = inferenceSteps(fixture, "CalcTestSTARSplitTest", "testLimit_split_0");
+        List<JsonNode> steps = inferenceSteps(fixture, "CalcTest_SplitTest", "testLimit_split_0");
 
         assertFalse(steps.isEmpty());
         boolean helperDescribed = false;
@@ -753,7 +753,7 @@ class OwnTestClassTokensTest {
             String text = MAPPER.writeValueAsString(withoutPrefixFilePath(file));
             assertFalse(text.contains(PREFIX_SUFFIX), "the name of the prefix class outside prefixFilePath, after "
                     + file.get(0).get("datapoints").get(0).get("tokenSteps").get(0).get("partialSnippet"));
-            helperDescribed |= text.contains("CalcTestSTARSplitTest.LIMIT");
+            helperDescribed |= text.contains("CalcTest_SplitTest.LIMIT");
         }
         assertTrue(helperDescribed, "the body of the helper method is in the contextual information of a step");
     }

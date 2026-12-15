@@ -231,8 +231,25 @@ class OraclesDatasetTest {
 
         OraclesDataset.generate(repoRoot, Optional.empty(), COMMITTED_CONFIG, outputPath, PROJECT, emptyClasspath.toString());
 
-        assertEquals(firstStatistics, Files.readString(outputPath.resolve("statistics-oracles-dataset-training/fixture/statistics-fixture.json")));
+        String secondStatistics = Files.readString(outputPath.resolve("statistics-oracles-dataset-training/fixture/statistics-fixture.json"));
+        // The second run finds the files the first one generated, before it deletes them and generates them again: it
+        // lists them (Task 16, generatedNamesAlreadyPresent); the rest of the statistics has the same bytes
+        ObjectMapper mapper = new ObjectMapper();
+        assertEquals("[]", mapper.readTree(firstStatistics).get("generatedNamesAlreadyPresent").toString());
+        assertEquals("[\"src/test/java/com/acme/CalcTest_NormalizedTest.java\",\"src/test/java/com/acme/CalcTest_SplitTest.java\","
+                        + "\"src/test/java/com/acme/CalcTest_SplitTestPrefix.java\"]",
+                mapper.readTree(secondStatistics).get("generatedNamesAlreadyPresent").toString());
+        assertEquals(withoutTheLineOf("generatedNamesAlreadyPresent", firstStatistics),
+                withoutTheLineOf("generatedNamesAlreadyPresent", secondStatistics));
         assertEquals(firstTargets, targets());
+    }
+
+    /** The text of a statistics file without the one line of a key (the printer writes a list on one line). */
+    private static String withoutTheLineOf(String key, String statistics) {
+        List<String> lines = statistics.lines().toList();
+        List<String> kept = lines.stream().filter(line -> !line.startsWith("  \"" + key + "\" : ")).toList();
+        assertEquals(lines.size() - 1, kept.size(), "one line of " + key + " in " + statistics);
+        return String.join("\n", kept);
     }
 
     @Test

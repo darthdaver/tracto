@@ -229,7 +229,7 @@ def analyse(run, project):
                 tokens.add((dp['testPrefix']['identifier'], dp['target']))
                 steps += len(dp['tokenSteps'])
     sources = {}
-    for path in glob.glob(f'{repo}/**/*STARSplitTestPrefix.java', recursive=True):
+    for path in glob.glob(f'{repo}/**/*_SplitTestPrefix.java', recursive=True):
         sources[os.path.basename(path)[:-5]] = open(path, errors='replace').read()
     dropped = collections.Counter()
     oracle_causes = {}
@@ -237,7 +237,7 @@ def analyse(run, project):
     examples = collections.defaultdict(list)
     for path in glob.glob(f'{out}/statistics-tokens-dataset-training/*.json'):
         for file, tests in json.load(open(path)).items():
-            test_class = TestClass(sources.get(os.path.basename(file)[:-5].replace('STARSplitTest', 'STARSplitTestPrefix'), ''), packages)
+            test_class = TestClass(sources.get(os.path.basename(file)[:-5].replace('_SplitTest', '_SplitTestPrefix'), ''), packages)
             for test, entries in tests.items():
                 for target, messages in entries.items():
                     if target in ('targetFound', 'targetMissing'):

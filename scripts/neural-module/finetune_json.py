@@ -53,7 +53,7 @@ public void testToJson() throws IOException {
 # The program uses Junit Version: JUnit 4
 
 # NEXT TOKEN CANDIDATES
-# PROJECT TOKENS: ["WorkflowRuleTargetTestSTARSplitTest", "TaskRouterResource", "WorkflowTestSTARSplitTestPrefix", "WorkflowRuleTarget", "Workflow", "IOException", "TaskRouting", "WorkflowTestSTARNormalizedTest", "WorkflowRuleTargetTestSTARSplitTestPrefix", "WorkflowRuleTargetTestSTARNormalizedTest", "Assert", "WorkflowTestSTARSplitTest", "WorkflowRule", "Collections", "WorkflowRuleTargetTest", "ObjectMapper", "WorkflowTest", "getClass", "wait", "hashCode", "notifyAll", "equals", "clone", "toString", "finalize", "registerNatives", "notify", "defaultTarget", "rules", "workflow", "targets"]
+# PROJECT TOKENS: ["WorkflowRuleTargetTest_SplitTest", "TaskRouterResource", "WorkflowTest_SplitTestPrefix", "WorkflowRuleTarget", "Workflow", "IOException", "TaskRouting", "WorkflowTest_NormalizedTest", "WorkflowRuleTargetTest_SplitTestPrefix", "WorkflowRuleTargetTest_NormalizedTest", "Assert", "WorkflowTest_SplitTest", "WorkflowRule", "Collections", "WorkflowRuleTargetTest", "ObjectMapper", "WorkflowTest", "getClass", "wait", "hashCode", "notifyAll", "equals", "clone", "toString", "finalize", "registerNatives", "notify", "defaultTarget", "rules", "workflow", "targets"]
 # JAVA TOKENS: ["-", "@", "boolean", "byte", "char", "double", "float", "int", "long", "new", "short", "super", "switch", "this", "void", "module", "open", "requires", "exports", "opens", "to", "uses", "provides", "with", "transitive", "var", "yield", "record", "sealed", "permits", "true", "false", "TEXT_BLOCK", "null", "(", "<", "!", "~", "++", "--", "+"]
 # GENERIC TOKENS: ["DECIMAL_LITERAL", "HEX_LITERAL", "OCT_LITERAL", "BINARY_LITERAL", "FLOAT_LITERAL", "HEX_FLOAT_LITERAL", "CHAR_LITERAL", "STRING_LITERAL"]
 
@@ -309,7 +309,7 @@ public void testFromJson() throws IOException {
 # The program uses Junit Version: JUnit 4
 
 # NEXT TOKEN CANDIDATES
-# PROJECT TOKENS: ["WorkflowRuleTargetTestSTARSplitTest", "TaskRouterResource", "WorkflowTestSTARSplitTestPrefix", "WorkflowRuleTarget", "Workflow", "IOException", "TaskRouting", "WorkflowTestSTARNormalizedTest", "WorkflowRuleTargetTestSTARSplitTestPrefix", "WorkflowRuleTargetTestSTARNormalizedTest", "Assert", "WorkflowTestSTARSplitTest", "WorkflowRule", "WorkflowRuleTargetTest", "ObjectMapper", "WorkflowTest", "getClass", "wait", "hashCode", "notifyAll", "equals", "clone", "toString", "registerNatives", "finalize", "notify", "target"]
+# PROJECT TOKENS: ["WorkflowRuleTargetTest_SplitTest", "TaskRouterResource", "WorkflowTest_SplitTestPrefix", "WorkflowRuleTarget", "Workflow", "IOException", "TaskRouting", "WorkflowTest_NormalizedTest", "WorkflowRuleTargetTest_SplitTestPrefix", "WorkflowRuleTargetTest_NormalizedTest", "Assert", "WorkflowTest_SplitTest", "WorkflowRule", "WorkflowRuleTargetTest", "ObjectMapper", "WorkflowTest", "getClass", "wait", "hashCode", "notifyAll", "equals", "clone", "toString", "registerNatives", "finalize", "notify", "target"]
 # JAVA TOKENS: ["-", "@", "boolean", "byte", "char", "double", "float", "int", "long", "new", "short", "super", "switch", "this", "void", "module", "open", "requires", "exports", "opens", "to", "uses", "provides", "with", "transitive", "var", "yield", "record", "sealed", "permits", "true", "false", "TEXT_BLOCK", "null", "(", "<", "!", "~", "++", "--", "+"]
 # GENERIC TOKENS: ["DECIMAL_LITERAL", "HEX_LITERAL", "OCT_LITERAL", "BINARY_LITERAL", "FLOAT_LITERAL", "HEX_FLOAT_LITERAL", "CHAR_LITERAL", "STRING_LITERAL"]
 

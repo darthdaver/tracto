@@ -106,7 +106,7 @@ class StackOverflowRecoveryTest {
             generateOracles(selectionConfig());
         }
 
-        assertEquals(Set.of("AlphaTestSTARSplitTest"), datapointClasses());
+        assertEquals(Set.of("AlphaTest_SplitTest"), datapointClasses());
         JsonNode statistics = statistics();
         assertEquals(List.of(BETA_FILE), names(statistics.get("classFailures").fieldNames()));
         assertTrue(statistics.get("classFailures").get(BETA_FILE).asText().contains("java.lang.StackOverflowError"));
@@ -121,7 +121,7 @@ class StackOverflowRecoveryTest {
             generateOracles(FixtureRepo.COMMITTED_CONFIG_PATH);
         }
 
-        assertEquals(Set.of("AlphaTestSTARSplitTest"), datapointClasses());
+        assertEquals(Set.of("AlphaTest_SplitTest"), datapointClasses());
         assertFalse(statistics().has("classFailures"));
     }
 
@@ -152,7 +152,7 @@ class StackOverflowRecoveryTest {
         JsonNode failures = statistics().get("classFailures");
         assertEquals(List.of(BETA_FILE), names(failures.fieldNames()));
         assertTrue(failures.get(BETA_FILE).asText().contains("java.lang.StackOverflowError"));
-        assertEquals(Set.of("AlphaTestSTARSplitTest"), datapointClasses());
+        assertEquals(Set.of("AlphaTest_SplitTest"), datapointClasses());
     }
 
     @Test
@@ -192,7 +192,7 @@ class StackOverflowRecoveryTest {
         }
 
         assertEquals(List.of(BETA_FILE), names(statistics().get("classesNotListed").elements()));
-        assertEquals(Set.of("AlphaTestSTARSplitTest"), datapointClasses());
+        assertEquals(Set.of("AlphaTest_SplitTest"), datapointClasses());
     }
 
     // ---------------------------------------------------------------------------------------------------------
@@ -244,7 +244,7 @@ class StackOverflowRecoveryTest {
                 inv.getMethod().getName().equals("getCompilationUnit") && inv.getArguments().length == 1
                         && inv.getArgument(0) instanceof Path path
                         && path.getFileName().toString().startsWith("BetaTest")
-                        && path.getFileName().toString().contains("STARSplitTestPrefix")
+                        && path.getFileName().toString().contains("_SplitTestPrefix")
                         && !calledByMethod("sharedCompilationUnit")))) {
             TokensDataset.generate(repo, output, "training", PROJECT, classpath);
         }
@@ -262,7 +262,7 @@ class StackOverflowRecoveryTest {
             generateOracles(selectionConfig());
         }
 
-        assertEquals(Set.of("AlphaTestSTARSplitTest"), datapointClasses());
+        assertEquals(Set.of("AlphaTest_SplitTest"), datapointClasses());
         List<String> censusFiles = new ArrayList<>();
         for (String line : Files.readAllLines(output.resolve("oracles-census/fixture/census-fixture.jsonl"))) {
             censusFiles.add(MAPPER.readTree(line).get("file").asText());

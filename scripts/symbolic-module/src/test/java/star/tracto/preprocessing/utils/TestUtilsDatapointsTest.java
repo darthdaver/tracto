@@ -188,7 +188,7 @@ class TestUtilsDatapointsTest {
         TestClazzDatapoints<OracleDatapoint> testClassDatapoints = testClassDatapoints(FixtureRepo.CONFIG, TEST_ADD);
 
         assertEquals("Calc", testClassDatapoints.focalClass().identifier());
-        assertEquals("CalcTestSTARSplitTest", testClassDatapoints.testClass().identifier());
+        assertEquals("CalcTest_SplitTest", testClassDatapoints.testClass().identifier());
         List<OracleDatapoint> datapoints = testClassDatapoints.datapoints();
         assertEquals(List.of("Calc", "add"), invokedMethodNames(datapoints.get(0)));
         assertEquals(List.of("Calc", "add", "accumulate"), invokedMethodNames(datapoints.get(1)));

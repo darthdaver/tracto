@@ -25,13 +25,13 @@ class ReferenceSplitCasesTest(unittest.TestCase):
         try:
             package = os.path.join(folder, '1', 'mod', 'src', 'test', 'java', 'p')
             os.makedirs(package)
-            with open(os.path.join(package, 'ATestSTARSplitTest.java'), 'w') as f:
-                f.write('package p;\npublic class ATestSTARSplitTest {\n'
+            with open(os.path.join(package, 'ATest_SplitTest.java'), 'w') as f:
+                f.write('package p;\npublic class ATest_SplitTest {\n'
                         '  @Before public void setUp() {}\n'
                         '  @Test public void a_split_0() { call_split_9(); }\n'
                         '  @Test\n  public void a_split_10() throws Exception {}\n}\n')
-            with open(os.path.join(package, 'ATestSTARSplitTestPrefix.java'), 'w') as f:
-                f.write('package p;\npublic class ATestSTARSplitTestPrefix {\n  public void a_split_0() {}\n'
+            with open(os.path.join(package, 'ATest_SplitTestPrefix.java'), 'w') as f:
+                f.write('package p;\npublic class ATest_SplitTestPrefix {\n  public void a_split_0() {}\n'
                         '  public void b_split_3() {}\n}\n')
             self.assertEqual({('p.ATest', 'a', 0): 1, ('p.ATest', 'a', 10): 1}, sc.reference_split_cases(folder))
         finally:
@@ -40,8 +40,8 @@ class ReferenceSplitCasesTest(unittest.TestCase):
     def test_a_test_name_with_split_inside(self):
         folder = tempfile.mkdtemp()
         try:
-            with open(os.path.join(folder, 'BSTARSplitTest.java'), 'w') as f:
-                f.write('public class BSTARSplitTest {\n  void x_split_1_split_2() {}\n}\n')
+            with open(os.path.join(folder, 'B_SplitTest.java'), 'w') as f:
+                f.write('public class B_SplitTest {\n  void x_split_1_split_2() {}\n}\n')
             self.assertEqual({('B', 'x_split_1', 2): 1}, sc.reference_split_cases(folder))
         finally:
             shutil.rmtree(folder)
@@ -51,8 +51,8 @@ class ReferenceSplitCasesOverloadTest(unittest.TestCase):
     def test_a_case_declared_twice_counts_twice(self):
         folder = tempfile.mkdtemp()
         try:
-            with open(os.path.join(folder, 'CSTARSplitTest.java'), 'w') as f:
-                f.write('public class CSTARSplitTest {\n  void t_split_0() {}\n  void t_split_0(int x) {}\n}\n')
+            with open(os.path.join(folder, 'C_SplitTest.java'), 'w') as f:
+                f.write('public class C_SplitTest {\n  void t_split_0() {}\n  void t_split_0(int x) {}\n}\n')
             self.assertEqual({('C', 't', 0): 2}, sc.reference_split_cases(folder))
         finally:
             shutil.rmtree(folder)
@@ -278,8 +278,8 @@ class OracleDatapointsTest(unittest.TestCase):
         try:
             path = os.path.join(folder, 'oracles-datapoints-1-0.json')
             with open(path, 'w', encoding='utf-8') as f:
-                json.dump([{'testClass': {'identifier': 'ATestSTARSplitTest', 'packageIdentifier': 'p',
-                                          'filePath': '/m/p/ATestSTARSplitTest.java'},
+                json.dump([{'testClass': {'identifier': 'ATest_SplitTest', 'packageIdentifier': 'p',
+                                          'filePath': '/m/p/ATest_SplitTest.java'},
                             'datapoints': [{'testPrefix': {'identifier': 'setX'}, 'target': 'fail();'},
                                            {'testPrefix': {'identifier': 't_split_0'}, 'target': 'assertTrue(a);'},
                                            {'testPrefix': {'identifier': 't_split_0'}, 'target': 'assertTrue(b);'},
@@ -367,9 +367,9 @@ class RanksTest(unittest.TestCase):
 
 class HashLinesTest(unittest.TestCase):
     def test_datapoint_and_class_lines(self):
-        text = ('/m/src/test/java/p/ASTARSplitTest.java\tt_split_0\t0\taa\t3\tassertTrue(x);\n'
-                '/m/src/test/java/p/ASTARSplitTest.java\tt_split_0\t1\tbb\t2\tassertTrue(y);\n'
-                '#class\t/m/src/test/java/p/ASTARSplitTest.java\tcc\tdd\n')
+        text = ('/m/src/test/java/p/A_SplitTest.java\tt_split_0\t0\taa\t3\tassertTrue(x);\n'
+                '/m/src/test/java/p/A_SplitTest.java\tt_split_0\t1\tbb\t2\tassertTrue(y);\n'
+                '#class\t/m/src/test/java/p/A_SplitTest.java\tcc\tdd\n')
         datapoints, classes = sc.parse_hash_lines(text.split('\n'))
         self.assertEqual({('m/src/test/java/p/A.java', 't_split_0', 0): 'aa',
                           ('m/src/test/java/p/A.java', 't_split_0', 1): 'bb'}, datapoints)
@@ -390,13 +390,13 @@ class HashLinesTest(unittest.TestCase):
         self.assertEqual(['m/A.java#getX'], unknown)
 
 
-TRUE_TARGETS = ['assertEquals(3, CalcTestSTARSplitTest.three());', 'new CalcTestSTARSplitTest()',
-                'CalcTestSTARSplitTest::three', '(CalcTestSTARSplitTest) x', 'List<CalcTestSTARSplitTest>',
-                'CalcTestSTARSplitTest.class', 'com.acme.CalcTest.three()', 'Consumer<CalcTest>',
-                'f(CalcTestSTARNormalizedTest.x, "a")', 'g(CalcTestSTARSplitTestPrefix.y)',
+TRUE_TARGETS = ['assertEquals(3, CalcTest_SplitTest.three());', 'new CalcTest_SplitTest()',
+                'CalcTest_SplitTest::three', '(CalcTest_SplitTest) x', 'List<CalcTest_SplitTest>',
+                'CalcTest_SplitTest.class', 'com.acme.CalcTest.three()', 'Consumer<CalcTest>',
+                'f(CalcTest_NormalizedTest.x, "a")', 'g(CalcTest_SplitTestPrefix.y)',
                 'assertEquals("a", CalcTest.s("b")); // c', 'h("""\n x\n""", CalcTest.z)']
-FALSE_TARGETS = ['assertEquals("CalcTestSTARSplitTest.json", name)', 'assertTrue(s.contains("CalcTest"))',
-                 'OtherCalcTest.three()', 'CalcTestSTARSplitTestHelper.x()', 'calcTest.three()',
+FALSE_TARGETS = ['assertEquals("CalcTest_SplitTest.json", name)', 'assertTrue(s.contains("CalcTest"))',
+                 'OtherCalcTest.three()', 'CalcTest_SplitTestHelper.x()', 'calcTest.three()',
                  'assertTrue(x /* CalcTest */)', 'assertTrue(x); // CalcTest', "f('\"', \"CalcTest\")",
                  'h("""\n CalcTest \"""", y)']
 

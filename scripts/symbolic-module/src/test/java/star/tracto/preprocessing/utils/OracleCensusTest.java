@@ -186,7 +186,7 @@ class OracleCensusTest {
                 }
                 """);
         Path brokenOriginal = repo.writeTestClass("pkg/BrokenTest.java", HEADER + "public class BrokenTest {}\n");
-        Path brokenNormalized = repo.writeTestClass("pkg/BrokenTestSTARNormalizedTest.java", "this is { not java");
+        Path brokenNormalized = repo.writeTestClass("pkg/BrokenTest_NormalizedTest.java", "this is { not java");
         repo.refreshParser();
 
         OracleCensus.Census census = OracleCensus.list(FixtureRepo.CONFIG, repo.root,
@@ -313,12 +313,12 @@ class OracleCensusTest {
         List<CensusRow> rows = census.rows();
         assertEquals(List.of(), census.testCasesNotListed());
         assertEquals(4, rows.size(), rows.toString());
-        assertEquals("assertEquals(3, CalcTestSTARSplitTest.three());", rows.get(0).target());
-        assertEquals("assertTrue(CalcTestSTARSplitTest.three() > 0);", rows.get(1).target());
+        assertEquals("assertEquals(3, CalcTest_SplitTest.three());", rows.get(0).target());
+        assertEquals("assertTrue(CalcTest_SplitTest.three() > 0);", rows.get(1).target());
         assertEquals("assertNotNull(new Object());", rows.get(2).target());
         assertEquals("onValue", rows.get(3).test());
         assertEquals(CensusRow.WHOLE_TEST_CASE, rows.get(3).index());
-        assertEquals("assertEquals(3, CalcTestSTARSplitTest.three());", rows.get(3).target());
+        assertEquals("assertEquals(3, CalcTest_SplitTest.three());", rows.get(3).target());
     }
 
     @Test
@@ -391,7 +391,7 @@ class OracleCensusTest {
 
         // The row names its own test class, so it is excluded (and has no key); the renaming changed nothing else
         CensusRow row = OracleRanking.rank(census.rows(), 7L, "p", 10).get(0);
-        assertEquals("assertEquals(3, CalcTestSTARSplitTest.three());", row.target());
+        assertEquals("assertEquals(3, CalcTest_SplitTest.three());", row.target());
         assertEquals("assertEquals(<number>, <obj>.<call>)", row.group());
         assertEquals("assertEquals(<number>, <name>.three())", row.variant());
         assertEquals("names-own-test-class", row.excluded());

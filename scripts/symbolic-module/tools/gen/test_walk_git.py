@@ -94,7 +94,7 @@ def history(root):
     f.commit('new', '2026-03-05T00:00:00Z', {
         FOO: java('FooTest', A, D, G, B, W), BAR: java('BarTest', C),
         'src/main/java/p/Checks.java': java('Checks', '@Test void m() { assertTrue(ok()); }'),
-        'src/test/java/p/FooSTARSplitTest.java': java('FooSTARSplitTest', '@Test void z() { assertTrue(ok()); }')})
+        'src/test/java/p/Foo_SplitTest.java': java('Foo_SplitTest', '@Test void z() { assertTrue(ok()); }')})
     f.commit('rename', '2026-03-10T00:00:00Z', {FOO: java('FooTest', A2, D, G2, B, W2)})
     f.commit('move', '2026-04-01T00:00:00Z', {FOO: java('FooTest', A2, G2, B, W2), BAZ: java('BazTest', D)})
     return f

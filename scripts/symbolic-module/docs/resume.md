@@ -1,5 +1,10 @@
 # Resuming the work on the tokens dataset (on another machine)
 
+> **2026-12-15: the generated classes are renamed** (Task 16 of the plan of 2026-12-11, spec item 16): `<Test>STARNormalizedTest`,
+> `<Test>STARSplitTest` and `<Test>STARSplitTestPrefix` are now `<Test>_NormalizedTest`, `<Test>_SplitTest` and
+> `<Test>_SplitTestPrefix`, because the author does not like the label `STAR` (it stood for a test written by the group).
+> The documents written before keep the old names.
+
 > **2026-11-23: generation of the datasets on the MacBook (M5 Pro, 64 GB):** start from `docs/mac-generation.md`
 > (setup, checks and the large run, in order); this file stays the reference for the state of the module.
 
