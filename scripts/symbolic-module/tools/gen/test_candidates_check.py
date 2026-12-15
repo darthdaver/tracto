@@ -24,11 +24,12 @@ FILE = '/src/test/java/p/ATestSTARSplitTest.java'
 
 
 def datapoint(candidates, identifier='t_split_0', md5='m', fields=None, steps=None):
-    """A parsed datapoint line of CandidateLists.java: one step per list of candidates."""
-    return {'file': FILE, 'identifier': identifier, 'md5': md5,
-            'fields': fields if fields is not None else {'testPrefix': 'p', 'target': 'g'},
-            'steps': steps if steps is not None else [{'partialSnippet': 's%d' % i, 'target': 't%d' % i}
-                                                       for i in range(len(candidates))],
+    """A parsed datapoint line of CandidateLists.java: one step per list of candidates; the md5s of the forms (rule 3,
+    the form of the name of the own test class) are the plain ones."""
+    fields = fields if fields is not None else {'testPrefix': 'p', 'target': 'g'}
+    steps = steps if steps is not None else [{'partialSnippet': 's%d' % i, 'target': 't%d' % i} for i in range(len(candidates))]
+    return {'file': FILE, 'identifier': identifier, 'md5': md5, 'formsMd5': md5,
+            'fields': fields, 'formsFields': copy.deepcopy(fields), 'steps': steps, 'formsSteps': copy.deepcopy(steps),
             'candidates': candidates}
 
 
@@ -99,7 +100,7 @@ class OwnTestClassTest(unittest.TestCase):
     def test_the_own_test_class_removed_from_the_candidates(self):
         old = dict(datapoint([[], ['ATest', 'Apple', 'BTest', 'com'], ['ATest', 'x']]), ownClass='ATest')
         new = dict(datapoint([[], ['Apple', 'BTest', 'com'], ['x']]), ownClass='ATest')
-        self.assertEqual(('allowed', 2, 0, [], 2, False), cc.compare_datapoints(old, new))
+        self.assertEqual(('allowed', 2, 0, [], 2, False, 0), cc.compare_datapoints(old, new))
 
     def test_a_new_list_that_holds_a_form_of_the_own_test_class(self):
         for form in ('ATest', 'ATestSTARSplitTest', 'ATestSTARSplitTestPrefix', 'ATestSTARNormalizedTest'):
@@ -118,7 +119,7 @@ class OwnTestClassTest(unittest.TestCase):
     def test_the_prefix_class_renamed_in_the_old_strings(self):
         old = dict(datapoint([['A']]), ownClass='ATest', renamed=3)
         new = dict(datapoint([['A']]), ownClass='ATest', renamed=0)
-        self.assertEqual(('allowed', 0, 0, [], 0, True), cc.compare_datapoints(old, new))
+        self.assertEqual(('allowed', 0, 0, [], 0, True, 0), cc.compare_datapoints(old, new))
 
     def test_the_prefix_class_renamed_with_another_difference(self):
         old = dict(datapoint([['A']]), ownClass='ATest', renamed=1)
@@ -146,16 +147,107 @@ class OwnTestClassTest(unittest.TestCase):
                          'old datapoints', counts.report()[1])
 
 
+class OwnTestMethodsTest(unittest.TestCase):
+    """Step 56, rule 2: the test methods of the own class of a datapoint (`ownTestMethods`, `ownTestMethodRecords`)."""
+
+    def test_the_names_of_the_test_methods_that_the_new_list_does_not_hold_removed(self):
+        old = ['Apple', 'testSetFormat', 'testSetFormat_split_0', 'x']
+        self.assertEqual(0, cc.allowed_change(old, ['Apple', 'x'], 'ATest', ['testSetFormat', 'testSetFormat_split_0']))
+
+    def test_a_name_of_a_test_method_that_the_new_list_holds_stays(self):
+        old = ['B', 'A', 'testSetFormat', 'x']
+        self.assertEqual(0, cc.allowed_change(old, ['A', 'B', 'testSetFormat', 'x'], 'ATest', ['testSetFormat']))
+        self.assertIsNone(cc.allowed_change(old, ['A', 'B', 'x', 'testSetFormat'], 'ATest', ['testSetFormat']))
+
+    def test_another_name_removed_with_them(self):
+        self.assertIsNone(cc.allowed_change(['Apple', 'testSetFormat', 'x'], ['Apple'], 'ATest', ['testSetFormat']))
+
+    @staticmethod
+    def lines(old_candidates, new_candidates, old_records, new_records):
+        old = dict(datapoint(old_candidates), ownClass='ATest', ownTestMethodRecords=old_records,
+                   ownTestMethods=['testSetFormat', 'testSetFormat_split_0'])
+        new = dict(datapoint(new_candidates), ownClass='ATest', ownTestMethodRecords=new_records,
+                   ownTestMethods=['testSetFormat', 'testSetFormat_split_0'])
+        return old, new
+
+    def test_the_test_methods_dropped_from_the_old_datapoint(self):
+        old, new = self.lines([['A', 'testSetFormat'], ['testSetFormat_split_0', 'x']], [['A'], ['x']], 3, 0)
+        self.assertEqual(('allowed', 2, 0, [], 0, False, 0), cc.compare_datapoints(old, new))
+
+    def test_records_of_test_methods_dropped_from_the_context_only(self):
+        old, new = self.lines([['A']], [['A']], 1, 0)
+        self.assertEqual(('allowed', 0, 0, [], 0, False, 0), cc.compare_datapoints(old, new))
+
+    def test_a_record_of_a_test_method_in_the_new_datapoint(self):
+        old, new = self.lines([['A']], [['A']], 1, 1)
+        result = cc.compare_datapoints(old, new)
+        self.assertEqual(('other', [('-', 'ownTestMethodRecords')]), (result.status, result.differences))
+        old, new = self.lines([['A']], [['A']], 0, 2)
+        self.assertEqual('other', cc.compare_datapoints(old, new).status)
+
+    def test_a_name_of_a_test_method_still_offered(self):
+        old, new = self.lines([['A', 'testSetFormat'], ['testSetFormat']], [['A', 'testSetFormat'], ['testSetFormat']], 0, 0)
+        result = cc.compare_datapoints(old, new)
+        self.assertEqual(('identical', 2), (result.status, result.still_offered))
+        counts = cc.Counts()
+        counts.add('a', result)
+        counts.add('b', cc.compare_datapoints(*self.lines([['A']], [['A']], 0, 0)))
+        self.assertEqual('own test method names still offered: 2 in 1 datapoints', counts.report()[2])
+
+
+class NameFormTest(unittest.TestCase):
+    """Task 14: the strings that differ only in the form of the name of the own test class (`formsMd5`, `formsFields`,
+    `formsSteps`, `formsTestClass`, `formsFocalClass`)."""
+
+    @staticmethod
+    def lines(old_target, new_target, forms_target='ATest.json', **new_fields):
+        old = dict(datapoint([['A']], fields={'testPrefix': 'p', 'target': old_target}), ownClass='ATest')
+        new = dict(datapoint([['A']], fields={'testPrefix': 'p', 'target': new_target}), ownClass='ATest', **new_fields)
+        old['formsFields']['target'] = new['formsFields']['target'] = forms_target
+        return old, new
+
+    def test_a_datapoint_equal_by_the_md5s_of_the_forms(self):
+        result = cc.compare_datapoints(*self.lines('ATestSTARSplitTest.json', 'ATest.json'))
+        self.assertEqual(('name form', [('-', 'target')]), (result.status, result.differences))
+
+    def test_another_difference_besides_the_form_of_the_name(self):
+        old, new = self.lines('ATestSTARSplitTest.json', 'ATest.json')
+        new['steps'][0]['target'] = new['formsSteps'][0]['target'] = 'changed'
+        self.assertEqual('other', cc.compare_datapoints(old, new).status)
+
+    def test_a_candidate_difference_besides_the_form_of_the_name(self):
+        old, new = self.lines('ATestSTARSplitTest.json', 'ATest.json')
+        new['candidates'] = [['A', 'B']]
+        self.assertEqual('other', cc.compare_datapoints(old, new).status)
+
+    def test_a_new_string_that_names_the_prefix_class(self):
+        result = cc.compare_datapoints(*self.lines('ATestSTARSplitTest.LIMIT', 'ATestSTARSplitTestPrefix.LIMIT',
+                                                   'ATest.LIMIT', prefixClassNamed=1))
+        self.assertEqual('other', result.status)
+        self.assertIn(('-', 'prefixClassNamed'), result.differences)
+
+    def test_counted_as_changed_as_allowed_and_listed_on_request(self):
+        counts = cc.Counts()
+        counts.add('a', cc.compare_datapoints(*self.lines('ATestSTARSplitTest.json', 'ATest.json')))
+        counts.class_name_form('f')
+        self.assertEqual((1, 1, 0, 0), (counts.compared, counts.allowed, counts.other, counts.exit_status()))
+        self.assertEqual('differ only in the form of the name of their own test class: 1 datapoints, 1 class records',
+                         counts.report()[3])
+        self.assertNotIn('name form: a', counts.report())
+        self.assertEqual(['name form: a', 'name form: f'],
+                         [line for line in counts.report(list_other=True) if line.startswith('name form: ')])
+
+
 class CompareDatapointsTest(unittest.TestCase):
     def test_identical(self):
         old = datapoint([[], ['A', 'B', 'com']])
         result = cc.compare_datapoints(old, copy.deepcopy(old))
-        self.assertEqual(('identical', 0, 0, [], 0, False), result)
+        self.assertEqual(('identical', 0, 0, [], 0, False, 0), result)
 
     def test_changed_as_allowed(self):
         old = datapoint([[], ['B', 'ATestSTARSplitTest', 'A', 'com'], ['C', 'A', 'x']])
         new = datapoint([[], ['A', 'B', 'com'], ['A', 'C', 'x']])
-        self.assertEqual(('allowed', 2, 1, [], 0, False), cc.compare_datapoints(old, new))
+        self.assertEqual(('allowed', 2, 1, [], 0, False, 0), cc.compare_datapoints(old, new))
 
     def test_a_candidate_removed_that_is_not_generated(self):
         result = cc.compare_datapoints(datapoint([['B', 'A', 'com']]), datapoint([['A', 'com']]))
@@ -251,7 +343,8 @@ class StreamsTest(unittest.TestCase):
         result = []
         for file, datapoints in classes:
             result.extend(line(dict(d, file=file)) for d in datapoints)
-            result.append(line({'class': file, 'testClass': 'tc', 'focalClass': 'fc'}))
+            result.append(line({'class': file, 'testClass': 'tc', 'focalClass': 'fc', 'formsTestClass': 'tc',
+                                'formsFocalClass': 'fc'}))
         return result
 
     def test_the_test_classes_of_a_stream(self):
@@ -287,10 +380,64 @@ class StreamsTest(unittest.TestCase):
     def test_another_class_record(self):
         dp = datapoint([['A']])
         new = self.lines(('/a.java', [dp]))
-        new[-1] = line({'class': '/a.java', 'testClass': 'tc', 'focalClass': 'other'})
+        new[-1] = line({'class': '/a.java', 'testClass': 'tc', 'focalClass': 'other', 'formsTestClass': 'tc',
+                        'formsFocalClass': 'other'})
         counts = cc.Counts()
         cc.compare_streams('f.json', iter(self.lines(('/a.java', [dp]))), iter(new), counts)
         self.assertEqual(1, len(counts.problems))
+        self.assertEqual(1, counts.exit_status())
+
+    def test_a_class_record_that_differs_only_in_the_form_of_the_name(self):
+        dp = datapoint([['A']])
+        new = self.lines(('/a.java', [dp]))
+        new[-1] = line({'class': '/a.java', 'testClass': 'other', 'focalClass': 'fc', 'formsTestClass': 'tc',
+                        'formsFocalClass': 'fc'})
+        counts = cc.Counts()
+        cc.compare_streams('f.json', iter(self.lines(('/a.java', [dp]))), iter(new), counts)
+        self.assertEqual(([], 1, ['/a.java'], 0), (counts.problems, counts.name_form_classes, counts.name_forms,
+                                                   counts.exit_status()))
+
+    # Rule 1: a test class that only one folder has
+
+    def compare(self, old_files, new_files):
+        counts = cc.Counts()
+        dp = datapoint([['A']])
+        cc.compare_streams('f.json', iter(self.lines(*((file, [dp]) for file in old_files))),
+                           iter(self.lines(*((file, [dp]) for file in new_files))), counts)
+        return counts
+
+    def test_a_test_class_only_in_the_new_folder_between_two_common_ones(self):
+        counts = self.compare(['/a.java', '/c.java'], ['/a.java', '/b.java', '/c.java'])
+        self.assertEqual((2, 2, [], 1), (counts.compared, counts.identical, counts.problems, counts.exit_status()))
+        self.assertEqual(([], [('/b.java', 1)], 1, ['/b.java#t_split_0']),
+                         (counts.only_old_classes, counts.only_new_classes, counts.only_new_count, counts.only_new))
+        self.assertIn('only in the new folder: test class /b.java (1 datapoints)', counts.report())
+
+    def test_a_test_class_only_in_the_old_folder(self):
+        counts = self.compare(['/a.java', '/b.java', '/c.java'], ['/a.java', '/c.java'])
+        self.assertEqual((2, [], 1), (counts.compared, counts.problems, counts.exit_status()))
+        self.assertEqual(([('/b.java', 1)], []), (counts.only_old_classes, counts.only_new_classes))
+        self.assertIn('only in the old folder: test class /b.java (1 datapoints)', counts.report())
+
+    def test_test_classes_of_each_folder_only(self):
+        counts = self.compare(['/x1.java', '/x2.java', '/x3.java', '/a.java', '/x.java', '/c.java'],
+                              ['/a.java', '/y.java', '/c.java', '/y1.java'])
+        self.assertEqual((2, [], 1), (counts.compared, counts.problems, counts.exit_status()))
+        self.assertEqual(['/x1.java', '/x2.java', '/x3.java', '/x.java'], [file for file, _ in counts.only_old_classes])
+        self.assertEqual(['/y.java', '/y1.java'], [file for file, _ in counts.only_new_classes])
+
+    def test_a_test_class_without_datapoints_only_in_one_folder(self):
+        counts = cc.Counts()
+        dp = datapoint([['A']])
+        cc.compare_streams('f.json', iter(self.lines(('/a.java', [dp]))), iter(self.lines(('/a.java', [dp]), ('/b.java', []))),
+                           counts)
+        self.assertEqual(([('/b.java', 0)], 0, 1), (counts.only_new_classes, counts.only_new_count, counts.exit_status()))
+
+    def test_common_test_classes_in_another_order_stop_the_comparison_of_the_file(self):
+        counts = self.compare(['/a.java', '/b.java', '/c.java'], ['/b.java', '/a.java', '/c.java'])
+        self.assertEqual(['f.json: test class /a.java comes before /b.java in the old folder and after it in the new folder '
+                          '(the rest of the file is not compared)'], counts.problems)
+        self.assertEqual((1, [], []), (counts.compared, counts.only_old_classes, counts.only_new_classes))
         self.assertEqual(1, counts.exit_status())
 
 
@@ -307,17 +454,46 @@ def step(partial, candidates, target='IDENTIFIER:x'):
             'contextualInfos': [{'infoType': 'IDENTIFIER', 'currentClasses': [], 'enumConstants': []}]}
 
 
-def class_record(name, datapoints):
+def class_record(name, datapoints, test_cases=None):
     return {'junitVersion': '5',
             'testClass': {'identifier': name + 'STARSplitTest', 'packageIdentifier': 'p',
                           'filePath': f'/src/test/java/p/{name}STARSplitTest.java',
-                          'prefixFilePath': f'/src/test/java/p/{name}STARSplitTestPrefix.java', 'testCases': [{'identifier': 'x'}]},
+                          'prefixFilePath': f'/src/test/java/p/{name}STARSplitTestPrefix.java',
+                          'testCases': test_cases if test_cases is not None else [{'identifier': 'x'}]},
             'focalClass': {'identifier': name[:-4], 'filePath': f'/src/main/java/p/{name[:-4]}.java'},
             'datapoints': datapoints}
 
 
-def tokens_datapoint(identifier, steps, target='assertTrue(x);'):
-    return {'testPrefix': {'identifier': identifier, 'body': '{ }'}, 'target': target, 'tokenSteps': steps}
+def tokens_datapoint(identifier, steps, target='assertTrue(x);', signature=None):
+    prefix = {'identifier': identifier, 'body': '{ }'} if signature is None else \
+        {'identifier': identifier, 'signature': signature, 'body': '{ }'}
+    return {'testPrefix': prefix, 'target': target, 'tokenSteps': steps}
+
+
+def case_record(identifier, annotations=('@Test',), parameters=(), returns='void'):
+    """A method record of `testClass.testCases`, with its `parameters` given as (type, name)."""
+    return {'identifier': identifier, 'annotations': list(annotations),
+            'signature': f"public {returns} {identifier}({', '.join(f'{t} {n}' for t, n in parameters)})",
+            'parameters': [{'name': n, 'type': {'identifier': t, 'isVoid': False}} for t, n in parameters],
+            'returnType': {'identifier': returns, 'isVoid': returns == 'void'}, 'body': '{ assertTrue(true); }'}
+
+
+def context_record(case):
+    """The record of the method of a test case in the contextual information, as the module writes it: the identifier,
+    annotations and signature of the test case, no return type, no parameter, another body."""
+    return {'identifier': case['identifier'], 'annotations': case['annotations'], 'signature': case['signature'],
+            'parameters': [], 'returnType': None, 'body': '{ }', 'invokedMethods': []}
+
+
+# The test cases of an ATest that overrides a test case of its superclass with `@Override` only (the stub and the copy
+# the split leaves), with two methods the split leaves whole (`removeCommon`, `check`: `@Override`, a parameter) and a helper
+T_SPLIT = case_record('t_split_0')
+STUB = case_record('testSetFormat', ['@Override'])
+COPY = case_record('testSetFormat_split_0', ['@Override'])
+REMOVE_COMMON = case_record('removeCommon', ['@Override'], [('List<String>', 'command')], 'List<String>')
+CHECK = case_record('check', ['@Override'], [('int', 'index')])
+LIMIT = case_record('limit', [], returns='int')
+TEST_CASES = [REMOVE_COMMON, T_SPLIT, STUB, COPY, CHECK, LIMIT]
 
 
 class WholeToolTest(unittest.TestCase):
@@ -573,6 +749,221 @@ class WholeToolTest(unittest.TestCase):
         self.assertEqual(2, status, out)
         self.assertIn('oracles-datapoints-1-0.json', out)
         self.assertIn('oracles-datapoints-1-0.json.zst', out)
+
+    # Rule 1: a test class that only one folder has
+
+    def classes(self, *names):
+        return [class_record(name, [tokens_datapoint(f'{name[0].lower()}_split_0', copy.deepcopy(self.OLD_STEPS))])
+                for name in names]
+
+    def test_a_test_class_only_in_the_new_folder_between_two_common_ones(self):
+        old = self.dataset('old', self.classes('ATest', 'CTest'))
+        status, out = self.run_tool(old, self.dataset('new', self.classes('ATest', 'BTest', 'CTest')))
+        self.assertEqual(1, status, out)
+        self.assertIn('compared 2, identical 2, changed as allowed 0 (0 steps changed, 0 generated names removed), other '
+                      'differences 0, only in the old folder 0, only in the new folder 1', out)
+        self.assertIn('only in the new folder: test class /src/test/java/p/BTestSTARSplitTest.java (1 datapoints)', out)
+        self.assertNotIn('problem: ', out)
+
+    def test_a_test_class_only_in_the_old_folder(self):
+        old = self.dataset('old', self.classes('ATest', 'BTest', 'CTest'))
+        status, out = self.run_tool(old, self.dataset('new', self.classes('ATest', 'CTest')))
+        self.assertEqual(1, status, out)
+        self.assertIn('compared 2, identical 2', out)
+        self.assertIn('only in the old folder 1, only in the new folder 0', out)
+        self.assertIn('only in the old folder: test class /src/test/java/p/BTestSTARSplitTest.java (1 datapoints)', out)
+        self.assertNotIn('problem: ', out)
+
+    def test_two_common_test_classes_in_another_order(self):
+        old = self.dataset('old', self.classes('ATest', 'BTest'))
+        status, out = self.run_tool(old, self.dataset('new', self.classes('BTest', 'ATest')))
+        self.assertEqual(1, status, out)
+        self.assertIn('problem: oracles-datapoints-1-0.json: test class /src/test/java/p/ATestSTARSplitTest.java comes before '
+                      '/src/test/java/p/BTestSTARSplitTest.java in the old folder and after it in the new folder (the rest of '
+                      'the file is not compared)', out)
+
+    # Step 56, rule 2: the test methods of the own class
+
+    @staticmethod
+    def method_steps(records, candidates, classes=None):
+        """The steps of a datapoint whose second step describes the method `records` and offers `candidates`."""
+        steps = [step('', []), step('assertTrue(', candidates)]
+        steps[1]['contextualInfos'][0]['invokedMethods'] = [context_record(record) for record in records]
+        if classes is not None:
+            steps[1]['contextualInfos'][0]['currentClasses'] = classes
+        return steps
+
+    def methods_dataset(self, name, records, candidates, datapoint_records=None):
+        """ATest with a datapoint t_split_0 (the method `records` described, `candidates` offered) and, with
+        `datapoint_records`, a datapoint of the method left whole `check` (those methods described)."""
+        datapoints = [tokens_datapoint('t_split_0', self.method_steps(records, candidates), signature=T_SPLIT['signature'])]
+        if datapoint_records is not None:
+            datapoints.append(tokens_datapoint('check', self.method_steps(datapoint_records, ['Apple']),
+                                               signature=CHECK['signature']))
+        return self.dataset(name, [class_record('ATest', datapoints, TEST_CASES)])
+
+    OLD_METHODS = [LIMIT, STUB, REMOVE_COMMON, COPY, CHECK]
+    OLD_CANDIDATES = ['Apple', 'limit', 'removeCommon', 'testSetFormat', 'testSetFormat_split_0', 'x']
+    NEW_CANDIDATES = ['Apple', 'limit', 'removeCommon', 'x']
+
+    def test_the_stub_and_the_copy_of_an_overriding_test_case_removed(self):
+        old = self.methods_dataset('old', self.OLD_METHODS, self.OLD_CANDIDATES)
+        status, out = self.run_tool(old, self.methods_dataset('new', [LIMIT, REMOVE_COMMON, CHECK], self.NEW_CANDIDATES))
+        self.assertEqual(0, status, out)
+        self.assertIn('compared 1, identical 0, changed as allowed 1 (1 steps changed, 0 generated names removed), other '
+                      'differences 0', out)
+        self.assertIn('own test method names still offered: 0 in 0 datapoints', out)
+
+    def test_the_stub_still_described_in_the_new_folder(self):
+        old = self.methods_dataset('old', self.OLD_METHODS, self.OLD_CANDIDATES)
+        status, out = self.run_tool(old, self.methods_dataset('new', [LIMIT, STUB, REMOVE_COMMON, CHECK], self.NEW_CANDIDATES))
+        self.assertEqual(1, status, out)
+        self.assertIn('other differences 1', out)
+        self.assertIn('#t_split_0 step - field ownTestMethodRecords', out)
+
+    def test_a_method_left_whole_removed_from_the_context_of_another_datapoint(self):
+        # check: `@Override` and void like the stub, but with a parameter: not a test method of t_split_0
+        old = self.methods_dataset('old', self.OLD_METHODS, self.OLD_CANDIDATES)
+        status, out = self.run_tool(old, self.methods_dataset('new', [LIMIT, REMOVE_COMMON], self.NEW_CANDIDATES))
+        self.assertEqual(1, status, out)
+        self.assertIn('other differences 1', out)
+        self.assertIn('#t_split_0 step 1 field contextualInfos', out)
+
+    def test_an_overriding_helper_and_a_void_helper_are_not_test_methods(self):
+        # getBuilder: `@Override` without parameters, not void; reset: void without parameters, without `@Override`
+        get_builder, reset = case_record('getBuilder', ['@Override'], returns='Builder'), case_record('reset', [])
+        datapoints = {}
+        for name, removed in (('old', False), ('new', True)):
+            datapoints[name] = self.dataset(name, [class_record('ATest', [
+                tokens_datapoint('t_split_0', self.method_steps([LIMIT] if removed else [LIMIT, get_builder], ['Apple']),
+                                 signature=T_SPLIT['signature']),
+                tokens_datapoint('u_split_0', self.method_steps([LIMIT] if removed else [reset, LIMIT], ['Apple']),
+                                 signature='public void u_split_0()')], TEST_CASES + [get_builder, reset])])
+        status, out = self.run_tool(datapoints['old'], datapoints['new'])
+        self.assertEqual(1, status, out)
+        self.assertIn('other differences 2', out)
+        self.assertIn('#t_split_0 step 1 field contextualInfos', out)
+        self.assertIn('#u_split_0 step 1 field contextualInfos', out)
+
+    def test_the_method_of_a_datapoint_left_whole_removed_from_its_own_datapoint(self):
+        old = self.methods_dataset('old', [LIMIT, CHECK], ['Apple'], datapoint_records=[LIMIT, REMOVE_COMMON, CHECK])
+        status, out = self.run_tool(old, self.methods_dataset('new', [LIMIT, CHECK], ['Apple'],
+                                                              datapoint_records=[LIMIT, REMOVE_COMMON]))
+        self.assertEqual(0, status, out)
+        self.assertIn('compared 2, identical 1, changed as allowed 1 (0 steps changed, 0 generated names removed), other '
+                      'differences 0', out)
+
+    def test_the_method_of_a_datapoint_matched_after_the_renaming_of_the_prefix_class(self):
+        # Before Step 56 the record built from the file of the prefix class names the prefix class in its signature; the
+        # test case and the test prefix name the split class
+        check = case_record('check', ['@Override'], [('ATestSTARSplitTest', 'other')])
+        old_record = dict(context_record(check), signature='public void check(ATestSTARSplitTestPrefix other)')
+        datapoints = {}
+        for name, records in (('old', [context_record(LIMIT), old_record]), ('new', [context_record(LIMIT)])):
+            steps = self.method_steps([], ['Apple'])
+            steps[1]['contextualInfos'][0]['invokedMethods'] = records
+            datapoints[name] = self.dataset(name, [class_record('ATest', [tokens_datapoint('check', steps, signature=check['signature'])],
+                                                                [T_SPLIT, check, LIMIT])])
+        status, out = self.run_tool(datapoints['old'], datapoints['new'])
+        self.assertEqual(0, status, out)
+        self.assertIn('compared 1, identical 0, changed as allowed 1', out)
+
+    def test_a_name_of_a_test_method_still_offered(self):
+        old = self.methods_dataset('old', self.OLD_METHODS, self.OLD_CANDIDATES)
+        still = ['Apple', 'limit', 'removeCommon', 'testSetFormat', 'x']
+        status, out = self.run_tool(old, self.methods_dataset('new', [LIMIT, REMOVE_COMMON, CHECK], still))
+        self.assertEqual(0, status, out)
+        self.assertIn('changed as allowed 1 (1 steps changed, 0 generated names removed), other differences 0', out)
+        self.assertIn('own test method names still offered: 1 in 1 datapoints', out)
+
+    def class_methods_dataset(self, name, classes):
+        steps = self.method_steps([LIMIT], ['Apple'], classes)
+        return self.dataset(name, [class_record('ATest', [tokens_datapoint('t_split_0', steps, signature=T_SPLIT['signature'])],
+                                                TEST_CASES)])
+
+    def test_the_test_methods_removed_from_the_record_of_a_form_of_the_own_test_class(self):
+        old = self.class_methods_dataset('old', [
+            {'identifier': 'ATestSTARSplitTestPrefix', 'methods': [context_record(m) for m in (LIMIT, STUB, COPY)]},
+            {'identifier': 'ATest', 'methods': [context_record(m) for m in (COPY, LIMIT)]}])
+        status, out = self.run_tool(old, self.class_methods_dataset('new', [
+            {'identifier': 'ATestSTARSplitTest', 'methods': [context_record(LIMIT)]},
+            {'identifier': 'ATest', 'methods': [context_record(LIMIT)]}]))
+        self.assertEqual(0, status, out)
+        self.assertIn('compared 1, identical 0, changed as allowed 1', out)
+
+    def test_a_method_of_another_class_with_the_signature_of_a_test_method(self):
+        old = self.class_methods_dataset('old', [
+            {'identifier': 'BaseTest', 'methods': [context_record(m) for m in (LIMIT, STUB)]}])
+        status, out = self.run_tool(old, self.class_methods_dataset('new', [
+            {'identifier': 'BaseTest', 'methods': [context_record(LIMIT)]}]))
+        self.assertEqual(1, status, out)
+        self.assertIn('#t_split_0 step 1 field contextualInfos', out)
+
+    def test_datapoints_before_their_test_class_is_an_error(self):
+        record = class_record('ATest', [tokens_datapoint('t_split_0', self.method_steps([LIMIT], ['Apple']))], TEST_CASES)
+        reordered = {'junitVersion': '5', 'datapoints': record['datapoints'], 'testClass': record['testClass'],
+                     'focalClass': record['focalClass']}
+        old = self.dataset('old', [record])
+        with stderr_of_children() as stderr:
+            status, out = self.run_tool(old, self.dataset('new', [reordered]))
+        self.assertEqual(2, status, out)
+        self.assertIn('CandidateLists failed', out)
+        self.assertIn(b'datapoints before its testClass', stderr.getvalue())
+
+    def test_a_test_prefix_after_the_token_steps_is_an_error(self):
+        datapoint_ = tokens_datapoint('t_split_0', self.method_steps([LIMIT], ['Apple']), signature=T_SPLIT['signature'])
+        reordered = {'tokenSteps': datapoint_['tokenSteps'], 'target': datapoint_['target'], 'testPrefix': datapoint_['testPrefix']}
+        old = self.dataset('old', [class_record('ATest', [datapoint_], TEST_CASES)])
+        with stderr_of_children() as stderr:
+            status, out = self.run_tool(old, self.dataset('new', [class_record('ATest', [reordered], TEST_CASES)]))
+        self.assertEqual(2, status, out)
+        self.assertIn(b'testPrefix after its tokenSteps', stderr.getvalue())
+
+    # Task 14: the form of the name of the own test class
+
+    def form_dataset(self, name, signature, body, target='IDENTIFIER:x'):
+        steps = [step('', []), step('assertTrue(', ['Apple'], target)]
+        steps[1]['contextualInfos'][0]['invokedMethods'] = [{'identifier': 'load', 'signature': signature, 'body': body}]
+        return self.dataset(name, [class_record('ATest', [tokens_datapoint('t_split_0', steps)])])
+
+    OLD_FORM = ('void load(Consumer<ATest> c)', '{ read("ATestSTARSplitTest.json"); }')
+    NEW_FORM = ('void load(Consumer<ATestSTARSplitTest> c)', '{ read("ATest.json"); }')
+
+    def test_strings_that_differ_only_in_the_form_of_the_name_of_the_own_test_class(self):
+        old = self.form_dataset('old', *self.OLD_FORM)
+        status, out = self.run_tool(old, self.form_dataset('new', *self.NEW_FORM), '--list-other')
+        self.assertEqual(0, status, out)
+        self.assertIn('compared 1, identical 0, changed as allowed 1 (0 steps changed, 0 generated names removed), other '
+                      'differences 0', out)
+        self.assertIn('differ only in the form of the name of their own test class: 1 datapoints, 0 class records', out)
+        self.assertIn('name form: /src/test/java/p/ATestSTARSplitTest.java#t_split_0', out)
+
+    def test_the_form_of_the_name_and_another_difference(self):
+        old = self.form_dataset('old', *self.OLD_FORM)
+        status, out = self.run_tool(old, self.form_dataset('new', *self.NEW_FORM, target='IDENTIFIER:y'))
+        self.assertEqual(1, status, out)
+        self.assertIn('other differences 1', out)
+        self.assertIn('differ only in the form of the name of their own test class: 0 datapoints, 0 class records', out)
+
+    def test_a_new_string_that_holds_the_name_of_the_prefix_class(self):
+        old = self.form_dataset('old', 'int limit()', '{ return ATestSTARSplitTest.LIMIT; }')
+        status, out = self.run_tool(old, self.form_dataset('new', 'int limit()', '{ return ATestSTARSplitTestPrefix.LIMIT; }'))
+        self.assertEqual(1, status, out)
+        self.assertIn('other differences 1', out)
+        self.assertIn('#t_split_0 step - field prefixClassNamed', out)
+
+    def test_a_class_record_that_differs_only_in_the_form_of_the_name_of_the_own_test_class(self):
+        records = []
+        for name, (signature, body) in (('old', self.OLD_FORM), ('new', self.NEW_FORM)):
+            record = class_record('ATest', [tokens_datapoint('t_split_0', copy.deepcopy(self.NEW_STEPS))])
+            record['testClass']['auxiliaryMethods'] = [{'identifier': 'load', 'signature': signature, 'body': body}]
+            records.append(self.dataset(name, [record]))
+        status, out = self.run_tool(*records, '--list-other')
+        self.assertEqual(0, status, out)
+        self.assertIn('compared 1, identical 1', out)
+        self.assertIn('differ only in the form of the name of their own test class: 0 datapoints, 1 class records', out)
+        self.assertIn('name form: /src/test/java/p/ATestSTARSplitTest.java\n', out)
+        self.assertNotIn('problem: ', out)
 
 
 @contextlib.contextmanager

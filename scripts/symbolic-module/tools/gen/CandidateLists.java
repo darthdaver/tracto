@@ -5,17 +5,26 @@ import com.fasterxml.jackson.core.JsonToken;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.io.StringWriter;
 import java.security.DigestOutputStream;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Reads a tokens dataset (a JSON array of test class records) from the standard input as a stream and prints one JSON
@@ -27,6 +36,10 @@ import java.util.regex.Pattern;
  *       empty array;</li>
  *   <li>{@code fields}: the md5 of each field of the datapoint but {@code tokenSteps}, and {@code steps}: the md5 of each
  *       field of each token step but {@code nextPossibleProjectTokens} (they name the field of a difference);</li>
+ *   <li>{@code formsMd5}, {@code formsFields}, {@code formsSteps}: the same md5s computed after every form of the own
+ *       test class (its original name followed by the suffix of a generated class, a whole identifier) was replaced by
+ *       its original name in every string, after the other replacements (Task 14 names the own test class in two forms:
+ *       a string literal keeps the original name, a type argument is renamed);</li>
  *   <li>{@code candidates}: the {@code nextPossibleProjectTokens} of each step ({@code null} for a step without that
  *       array);</li>
  *   <li>{@code ownClass}: the original name of the test class of the datapoint (the identifier of the test class
@@ -35,37 +48,361 @@ import java.util.regex.Pattern;
  *       number of strings of the datapoint in which the name of the prefix class of its test class
  *       ({@code <ownClass>STARSplitTestPrefix}, a whole identifier) was replaced by the name of its split class
  *       ({@code <ownClass>STARSplitTest}) before the md5s were computed (the values of the fields
- *       {@code prefixFilePath} are left as they are); 0 without the option.</li>
+ *       {@code prefixFilePath} are left as they are); 0 without the option;</li>
+ *   <li>{@code prefixClassNamed}: the number of strings of the datapoint (its candidates included), outside the fields
+ *       {@code prefixFilePath}, that hold the name of the prefix class of its test class as a whole identifier, counted
+ *       as they are read (before a renaming);</li>
+ *   <li>{@code ownTestMethods}: the names of the test methods of the own class of the datapoint (Step 56, rule 2): the
+ *       records of {@code testClass.testCases} with an annotation named {@code Override}, {@code returnType.isVoid}
+ *       true and no parameter (the stub and the copies of a test case that overrides one of the superclass), and those
+ *       with the {@code signature} of the test prefix of the datapoint;</li>
+ *   <li>{@code ownTestMethodRecords}: the number of method records of the contextual information that are one of these
+ *       test methods (the same {@code identifier} and {@code signature}): in {@code invokedMethods} of every object of
+ *       the contextual information of every step, and in {@code methods} of a class record of {@code currentClasses}
+ *       and {@code returnClasses} whose {@code identifier} is a form of the own test class. With the option
+ *       {@code --drop-own-test-methods} (the old folder of a comparison) these records are removed before the md5s
+ *       are computed. The signatures are matched after the renaming of the prefix class, when it is asked; a method of
+ *       another class with the signature of a test method of the own class is taken for it.</li>
  * </ul>
  * After the datapoints of each test class record it prints one line {@code {"class": <file>, "testClass": <md5 of the
- * testClass without its "testCases">, "focalClass": <md5 of the focalClass, "-" if absent>}}, as
- * {@code DatapointHashes.java} does for the class records. Only one datapoint is held in memory at a time.
+ * testClass without its "testCases">, "focalClass": <md5 of the focalClass, "-" if absent>, "formsTestClass": ...,
+ * "formsFocalClass": ...}}, the last two computed after the forms of the own test class were replaced by its original
+ * name, as for a datapoint. The test methods of a class are read from its {@code testClass}, which must come before its
+ * {@code datapoints} in the record, and the signature of the test prefix of a datapoint from its {@code testPrefix},
+ * which must come before its {@code tokenSteps}: otherwise the program exits with a message. Only one datapoint is
+ * read at a time, as a stream; a method record or a class record of the contextual information is held in memory
+ * while it is matched.
  */
 public class CandidateLists {
 
     private static final String CANDIDATES = "nextPossibleProjectTokens";
-    private static final List<String> GENERATED_SUFFIXES = List.of("STARSplitTestPrefix", "STARSplitTest", "STARNormalizedTest");
+    private static final String PREFIX_FILE_PATH = "prefixFilePath";
+    private static final String PREFIX_SUFFIX = "STARSplitTestPrefix";
+    private static final String SPLIT_SUFFIX = "STARSplitTest";
+    private static final List<String> GENERATED_SUFFIXES = List.of(PREFIX_SUFFIX, SPLIT_SUFFIX, "STARNormalizedTest");
     private static final String RENAME_OPTION = "--rename-prefix-class";
+    private static final String DROP_OPTION = "--drop-own-test-methods";
+    private static final JsonFactory FACTORY = new JsonFactory();
 
-    /** The replacement of the name of a prefix class by the name of its split class in the strings of a datapoint. */
-    private static final class Renaming {
-        private final Pattern name;
-        private final String replacement;
-        private int strings = 0;
+    /** The own test class of a test class record: its original name, its forms, and the replacements in a string. */
+    private static final class OwnClass {
+        private final String name;
+        private final Set<String> forms = new HashSet<>();
+        private final Pattern prefixClass;
+        private final String splitClass;
+        private final Pattern generatedForms;
 
-        Renaming(String ownClass) {
-            name = Pattern.compile("(?<!\\p{javaJavaIdentifierPart})" + Pattern.quote(ownClass + "STARSplitTestPrefix")
-                    + "(?!\\p{javaJavaIdentifierPart})");
-            replacement = Matcher.quoteReplacement(ownClass + "STARSplitTest");
+        OwnClass(String name) {
+            this.name = name;
+            forms.add(name);
+            GENERATED_SUFFIXES.forEach(suffix -> forms.add(name + suffix));
+            prefixClass = wholeIdentifier(List.of(name + PREFIX_SUFFIX));
+            splitClass = Matcher.quoteReplacement(name + SPLIT_SUFFIX);
+            generatedForms = wholeIdentifier(GENERATED_SUFFIXES.stream().map(suffix -> name + suffix).toList());
         }
 
-        /** The text with the name replaced; counts the texts changed. */
-        String apply(String text) {
-            String renamed = name.matcher(text).replaceAll(replacement);
-            if (!renamed.equals(text)) {
-                strings++;
+        /** Whether a name is a form of the own test class: its original name, or that name followed by a suffix. */
+        boolean isForm(String identifier) {
+            return forms.contains(identifier);
+        }
+
+        /** Whether the text holds the name of the prefix class as a whole identifier. */
+        boolean namesPrefixClass(String text) {
+            return text.contains(name) && prefixClass.matcher(text).find();
+        }
+
+        /** The text with the name of the prefix class, a whole identifier, replaced by the name of the split class. */
+        String renamed(String text) {
+            return text.contains(name) ? prefixClass.matcher(text).replaceAll(splitClass) : text;
+        }
+
+        /** The text with every generated form of the own test class, a whole identifier, replaced by the original name. */
+        String formsReplaced(String text) {
+            return text.contains(name) ? generatedForms.matcher(text).replaceAll(Matcher.quoteReplacement(name)) : text;
+        }
+
+        private static Pattern wholeIdentifier(List<String> names) {
+            return Pattern.compile("(?<!\\p{javaJavaIdentifierPart})(?:"
+                    + names.stream().map(Pattern::quote).collect(Collectors.joining("|"))
+                    + ")(?!\\p{javaJavaIdentifierPart})");
+        }
+    }
+
+    /**
+     * A record of {@code testClass.testCases}: its identifier, its signature, and whether it is a method with an
+     * annotation named {@code Override}, {@code void} and without parameters (the stub or a copy of an overriding test
+     * case).
+     */
+    private record TestCase(String identifier, String signature, boolean overridingVoidWithoutParameters) {
+
+        static TestCase of(Object tree) {
+            if (!(tree instanceof Map<?, ?> testCase)) {
+                return new TestCase(null, null, false);
             }
-            return renamed;
+            boolean override = testCase.get("annotations") instanceof List<?> annotations
+                    && annotations.stream().anyMatch(a -> a instanceof String name && annotationName(name).equals("Override"));
+            boolean isVoid = testCase.get("returnType") instanceof Map<?, ?> type && Boolean.TRUE.equals(type.get("isVoid"));
+            boolean noParameter = testCase.get("parameters") instanceof List<?> parameters && parameters.isEmpty();
+            return new TestCase(text(testCase.get("identifier")), text(testCase.get("signature")), override && isVoid && noParameter);
+        }
+
+        /** The simple name of an annotation written as in the source ({@code @Override}, {@code @java.lang.Override}). */
+        private static String annotationName(String annotation) {
+            String name = annotation.strip();
+            name = name.startsWith("@") ? name.substring(1) : name;
+            int arguments = name.indexOf('(');
+            name = (arguments < 0 ? name : name.substring(0, arguments)).strip();
+            return name.substring(name.lastIndexOf('.') + 1);
+        }
+    }
+
+    /** The test class of a record: its file, its own test class, its test cases and the md5s of its record. */
+    private record TestClass(String file, OwnClass own, List<TestCase> testCases, String[] md5s) {
+
+        /**
+         * The testClass whose START_OBJECT is the current token of the parser (read up to its END_OBJECT); its md5s are
+         * those of the record without its {@code testCases}.
+         */
+        static TestClass read(JsonParser p) throws IOException {
+            String file = "?";
+            OwnClass own = null;
+            List<TestCase> testCases = new ArrayList<>();
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (JsonGenerator g = FACTORY.createGenerator(bytes)) {
+                g.writeStartObject();
+                while (p.nextToken() == JsonToken.FIELD_NAME) {
+                    String field = p.currentName();
+                    JsonToken value = p.nextToken();
+                    if (field.equals("testCases")) {
+                        if (value == JsonToken.START_ARRAY) {
+                            while (p.nextToken() != JsonToken.END_ARRAY) {
+                                testCases.add(TestCase.of(tree(p)));
+                            }
+                        } else {
+                            p.skipChildren();
+                        }
+                        continue;
+                    }
+                    g.writeFieldName(field);
+                    g.copyCurrentStructure(p);
+                    if (value == JsonToken.VALUE_STRING && field.equals("filePath")) {
+                        file = p.getText();
+                    } else if (value == JsonToken.VALUE_STRING && field.equals("identifier")) {
+                        own = new OwnClass(original(p.getText()));
+                    }
+                }
+                g.writeEndObject();
+            }
+            return new TestClass(file, own, testCases, bufferedMd5s(bytes.toByteArray(), own));
+        }
+    }
+
+    /**
+     * The md5 of a JSON value written twice: with its strings as they are given, and with the forms of the own test
+     * class replaced by its original name.
+     */
+    private static final class Md5Pair {
+        private final MessageDigest plainDigest = md5();
+        private final MessageDigest formsDigest = md5();
+        private final JsonGenerator plain;
+        private final JsonGenerator forms;
+
+        Md5Pair() throws IOException {
+            plain = FACTORY.createGenerator(new DigestOutputStream(OutputStream.nullOutputStream(), plainDigest));
+            forms = FACTORY.createGenerator(new DigestOutputStream(OutputStream.nullOutputStream(), formsDigest));
+        }
+
+        /** Closes the generators and returns the two md5s: the plain one, then the one of the forms. */
+        String[] digests() throws IOException {
+            plain.close();
+            forms.close();
+            return new String[] {hex(plainDigest.digest()), hex(formsDigest.digest())};
+        }
+    }
+
+    /**
+     * Copies the values of one datapoint, or of one class record, to md5 pairs: the strings renamed if asked, the forms
+     * replaced for the second md5 of each pair; counts the strings renamed and those that name the prefix class, and
+     * matches the method records of the contextual information with the test methods of the own class.
+     */
+    private static final class Copier {
+        private final OwnClass own;
+        private final boolean rename;
+        private final boolean drop;
+        private final List<TestCase> testCases;
+        /** The test methods of the own class for the datapoint, by identifier and signature (renamed if asked). */
+        private final Set<List<String>> testMethods = new HashSet<>();
+        private final Set<String> testMethodNames = new LinkedHashSet<>();
+        private int renamed = 0;
+        private int prefixClassNamed = 0;
+        private int testMethodRecords = 0;
+
+        Copier(OwnClass own, boolean rename, boolean drop, List<TestCase> testCases) {
+            this.own = own;
+            this.rename = rename && own != null;
+            this.drop = drop;
+            this.testCases = testCases;
+            setPrefixSignature(null);
+        }
+
+        /** The test methods of the own class for a datapoint whose test prefix has this signature (null: none). */
+        void setPrefixSignature(String signature) {
+            testMethods.clear();
+            testMethodNames.clear();
+            String prefix = signature == null ? null : renamedSignature(signature);
+            for (TestCase testCase : testCases) {
+                if (testCase.identifier() == null || testCase.signature() == null) {
+                    continue;
+                }
+                String caseSignature = renamedSignature(testCase.signature());
+                if (testCase.overridingVoidWithoutParameters() || caseSignature.equals(prefix)) {
+                    testMethods.add(List.of(testCase.identifier(), caseSignature));
+                    testMethodNames.add(testCase.identifier());
+                }
+            }
+        }
+
+        private String renamedSignature(String signature) {
+            return rename ? own.renamed(signature) : signature;
+        }
+
+        /** Writes the current event of the parser to every target. */
+        private void event(JsonParser p, Md5Pair[] targets) throws IOException {
+            if (p.currentToken() != JsonToken.VALUE_STRING) {
+                for (Md5Pair target : targets) {
+                    target.plain.copyCurrentEvent(p);
+                    target.forms.copyCurrentEvent(p);
+                }
+                return;
+            }
+            String text = p.getText();
+            if (own != null && !PREFIX_FILE_PATH.equals(p.currentName())) {
+                if (own.namesPrefixClass(text)) {
+                    prefixClassNamed++;
+                }
+                if (rename) {
+                    String renamedText = own.renamed(text);
+                    if (!renamedText.equals(text)) {
+                        renamed++;
+                    }
+                    text = renamedText;
+                }
+            }
+            String formsText = own == null ? text : own.formsReplaced(text);
+            for (Md5Pair target : targets) {
+                target.plain.writeString(text);
+                target.forms.writeString(formsText);
+            }
+        }
+
+        /** Counts a candidate that names the prefix class (the candidates are not hashed). */
+        void candidate(String text) {
+            if (own != null && own.namesPrefixClass(text)) {
+                prefixClassNamed++;
+            }
+        }
+
+        /**
+         * Copies the value whose first token is the current token of the parser to every target; with {@code capture},
+         * keeps there the texts of its top-level string fields.
+         */
+        void copy(JsonParser p, Map<String, String> capture, Md5Pair... targets) throws IOException {
+            int depth = 0;
+            String field = null;
+            JsonToken t = p.currentToken();
+            while (true) {
+                event(p, targets);
+                if (t.isStructStart()) depth++;
+                else if (t.isStructEnd()) depth--;
+                else if (t == JsonToken.FIELD_NAME && depth == 1) field = p.currentName();
+                else if (capture != null && t == JsonToken.VALUE_STRING && depth == 1 && field != null) capture.put(field, p.getText());
+                if (depth == 0) break;
+                t = p.nextToken();
+            }
+        }
+
+        /**
+         * Copies the contextual information of a step (its START_ARRAY is the current token of the parser): in every
+         * object, the method records of {@code invokedMethods} and of the {@code methods} of a class record of a form of
+         * the own test class in {@code currentClasses} and {@code returnClasses} are matched with the test methods.
+         */
+        void copyContextualInfos(JsonParser p, Md5Pair... targets) throws IOException {
+            event(p, targets);
+            while (p.nextToken() != JsonToken.END_ARRAY) {
+                if (p.currentToken() != JsonToken.START_OBJECT) {
+                    copy(p, null, targets);
+                    continue;
+                }
+                event(p, targets);
+                while (p.nextToken() == JsonToken.FIELD_NAME) {
+                    String field = p.currentName();
+                    event(p, targets);
+                    JsonToken value = p.nextToken();
+                    if (value == JsonToken.START_ARRAY && field.equals("invokedMethods")) {
+                        copyMethods(p, targets);
+                    } else if (value == JsonToken.START_ARRAY && (field.equals("currentClasses") || field.equals("returnClasses"))) {
+                        copyClasses(p, targets);
+                    } else {
+                        copy(p, null, targets);
+                    }
+                }
+                event(p, targets);
+            }
+            event(p, targets);
+        }
+
+        /** Copies an array of method records (its START_ARRAY is the current token), without the test methods if asked. */
+        private void copyMethods(JsonParser p, Md5Pair[] targets) throws IOException {
+            event(p, targets);
+            while (p.nextToken() != JsonToken.END_ARRAY) {
+                byte[] record = buffer(p);
+                if (isTestMethod(record)) {
+                    testMethodRecords++;
+                    if (drop) {
+                        continue;
+                    }
+                }
+                try (JsonParser r = FACTORY.createParser(record)) {
+                    r.nextToken();
+                    copy(r, null, targets);
+                }
+            }
+            event(p, targets);
+        }
+
+        /** Copies an array of class records (its START_ARRAY is the current token): see {@link #copyContextualInfos}. */
+        private void copyClasses(JsonParser p, Md5Pair[] targets) throws IOException {
+            event(p, targets);
+            while (p.nextToken() != JsonToken.END_ARRAY) {
+                byte[] record = buffer(p);
+                String identifier = topLevelStrings(record, Set.of("identifier")).get("identifier");
+                try (JsonParser r = FACTORY.createParser(record)) {
+                    if (r.nextToken() != JsonToken.START_OBJECT || own == null || identifier == null || !own.isForm(identifier)) {
+                        copy(r, null, targets);
+                        continue;
+                    }
+                    event(r, targets);
+                    while (r.nextToken() == JsonToken.FIELD_NAME) {
+                        String field = r.currentName();
+                        event(r, targets);
+                        if (r.nextToken() == JsonToken.START_ARRAY && field.equals("methods")) {
+                            copyMethods(r, targets);
+                        } else {
+                            copy(r, null, targets);
+                        }
+                    }
+                    event(r, targets);
+                }
+            }
+            event(p, targets);
+        }
+
+        /** Whether a method record is one of the test methods of the own class (identifier and signature, renamed if asked). */
+        private boolean isTestMethod(byte[] record) throws IOException {
+            Map<String, String> strings = topLevelStrings(record, Set.of("identifier", "signature"));
+            String identifier = strings.get("identifier");
+            String signature = strings.get("signature");
+            return identifier != null && signature != null && testMethods.contains(List.of(identifier, renamedSignature(signature)));
         }
     }
 
@@ -81,64 +418,48 @@ public class CandidateLists {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length > 1 || (args.length == 1 && !args[0].equals(RENAME_OPTION))) {
-            throw new IllegalArgumentException("usage: CandidateLists [" + RENAME_OPTION + "] < dataset.json");
+        Set<String> options = new HashSet<>(Arrays.asList(args));
+        if (options.size() != args.length || !Set.of(RENAME_OPTION, DROP_OPTION).containsAll(options)) {
+            throw new IllegalArgumentException("usage: CandidateLists [" + RENAME_OPTION + "] [" + DROP_OPTION + "] < dataset.json");
         }
-        boolean renamePrefixClass = args.length == 1;
-        JsonFactory factory = new JsonFactory();
+        boolean rename = options.contains(RENAME_OPTION);
+        boolean drop = options.contains(DROP_OPTION);
         PrintStream out = new PrintStream(new BufferedOutputStream(System.out, 1 << 16), false, "UTF-8");
-        try (JsonParser p = factory.createParser(new BufferedInputStream(System.in, 1 << 20))) {
+        try (JsonParser p = FACTORY.createParser(new BufferedInputStream(System.in, 1 << 20))) {
             if (p.nextToken() != JsonToken.START_ARRAY) throw new IllegalStateException("not an array");
             while (p.nextToken() == JsonToken.START_OBJECT) {
-                String file = "?";
-                String ownClass = null;
-                String testClassMd5 = "-", focalClassMd5 = "-";
+                TestClass testClass = null;
+                byte[] focalClass = null;
                 while (p.nextToken() == JsonToken.FIELD_NAME) {
                     String name = p.currentName();
                     JsonToken value = p.nextToken();
                     if (name.equals("testClass") && value == JsonToken.START_OBJECT) {
-                        MessageDigest md5 = MessageDigest.getInstance("MD5");
-                        JsonGenerator g = factory.createGenerator(new DigestOutputStream(OutputStream.nullOutputStream(), md5));
-                        g.copyCurrentEvent(p);
-                        int depth = 1;
-                        String field = null;
-                        while (depth > 0) {
-                            JsonToken t = p.nextToken();
-                            if (t == JsonToken.FIELD_NAME && depth == 1 && p.currentName().equals("testCases")) {
-                                p.nextToken();
-                                p.skipChildren();
-                                continue;
-                            }
-                            g.copyCurrentEvent(p);
-                            if (t == JsonToken.START_OBJECT || t == JsonToken.START_ARRAY) depth++;
-                            else if (t == JsonToken.END_OBJECT || t == JsonToken.END_ARRAY) depth--;
-                            else if (t == JsonToken.FIELD_NAME && depth == 1) field = p.currentName();
-                            else if (t == JsonToken.VALUE_STRING && depth == 1 && "filePath".equals(field)) file = p.getText();
-                            else if (t == JsonToken.VALUE_STRING && depth == 1 && "identifier".equals(field)) ownClass = original(p.getText());
-                        }
-                        g.close();
-                        testClassMd5 = hex(md5.digest());
+                        testClass = TestClass.read(p);
                     } else if (name.equals("focalClass")) {
-                        MessageDigest md5 = MessageDigest.getInstance("MD5");
-                        JsonGenerator g = factory.createGenerator(new DigestOutputStream(OutputStream.nullOutputStream(), md5));
-                        g.copyCurrentStructure(p);
-                        g.close();
-                        focalClassMd5 = hex(md5.digest());
+                        focalClass = buffer(p);
                     } else if (name.equals("datapoints") && value == JsonToken.START_ARRAY) {
+                        if (testClass == null) {
+                            throw new IllegalStateException("a test class record with its datapoints before its testClass "
+                                    + "(the test methods of a class are read from its testClass before its datapoints)");
+                        }
                         while (p.nextToken() == JsonToken.START_OBJECT) {
-                            Renaming renaming = renamePrefixClass && ownClass != null ? new Renaming(ownClass) : null;
-                            out.println(datapoint(factory, p, file, ownClass, renaming));
+                            out.println(datapoint(p, testClass, new Copier(testClass.own(), rename, drop, testClass.testCases())));
                         }
                     } else {
                         p.skipChildren();
                     }
                 }
+                OwnClass own = testClass == null ? null : testClass.own();
+                String[] testClassMd5s = testClass == null ? new String[] {"-", "-"} : testClass.md5s();
+                String[] focalClassMd5s = focalClass == null ? new String[] {"-", "-"} : bufferedMd5s(focalClass, own);
                 StringWriter line = new StringWriter();
-                try (JsonGenerator w = factory.createGenerator(line)) {
+                try (JsonGenerator w = FACTORY.createGenerator(line)) {
                     w.writeStartObject();
-                    w.writeStringField("class", file);
-                    w.writeStringField("testClass", testClassMd5);
-                    w.writeStringField("focalClass", focalClassMd5);
+                    w.writeStringField("class", testClass == null ? "?" : testClass.file());
+                    w.writeStringField("testClass", testClassMd5s[0]);
+                    w.writeStringField("focalClass", focalClassMd5s[0]);
+                    w.writeStringField("formsTestClass", testClassMd5s[1]);
+                    w.writeStringField("formsFocalClass", focalClassMd5s[1]);
                     w.writeEndObject();
                 }
                 out.println(line);
@@ -148,77 +469,98 @@ public class CandidateLists {
     }
 
     /**
-     * The line of the datapoint whose START_OBJECT is the current token of the parser (read up to its END_OBJECT); with a
-     * renaming, its strings (not its candidates) are renamed before they are hashed.
+     * The line of the datapoint whose START_OBJECT is the current token of the parser (read up to its END_OBJECT); its
+     * strings (not its candidates) are copied by the copier, which renames them and drops the test methods if asked.
      */
-    private static String datapoint(JsonFactory factory, JsonParser p, String file, String ownClass, Renaming renaming) throws Exception {
-        MessageDigest md5 = MessageDigest.getInstance("MD5");
-        JsonGenerator g = factory.createGenerator(new DigestOutputStream(OutputStream.nullOutputStream(), md5));
-        Map<String, String> fields = new LinkedHashMap<>();
-        List<Map<String, String>> steps = new ArrayList<>();
+    private static String datapoint(JsonParser p, TestClass testClass, Copier copier) throws IOException {
+        Md5Pair whole = new Md5Pair();
+        Map<String, String[]> fields = new LinkedHashMap<>();
+        List<Map<String, String[]>> steps = new ArrayList<>();
         List<List<String>> candidates = new ArrayList<>();
         String identifier = "?";
-        g.writeStartObject();
+        boolean stepsRead = false;
+        copier.event(p, new Md5Pair[] {whole});
         while (p.nextToken() == JsonToken.FIELD_NAME) {
             String name = p.currentName();
-            g.writeFieldName(name);
+            copier.event(p, new Md5Pair[] {whole});
             if (p.nextToken() == JsonToken.START_ARRAY && name.equals("tokenSteps")) {
-                g.writeStartArray();
+                stepsRead = true;
+                copier.event(p, new Md5Pair[] {whole});
                 while (p.nextToken() == JsonToken.START_OBJECT) {
-                    g.writeStartObject();
-                    Map<String, String> step = new LinkedHashMap<>();
+                    copier.event(p, new Md5Pair[] {whole});
+                    Map<String, String[]> step = new LinkedHashMap<>();
                     List<String> stepCandidates = null;
                     while (p.nextToken() == JsonToken.FIELD_NAME) {
                         String field = p.currentName();
-                        g.writeFieldName(field);
-                        if (p.nextToken() == JsonToken.START_ARRAY && field.equals(CANDIDATES)) {
+                        copier.event(p, new Md5Pair[] {whole});
+                        JsonToken value = p.nextToken();
+                        if (value == JsonToken.START_ARRAY && field.equals(CANDIDATES)) {
                             stepCandidates = new ArrayList<>();
                             while (p.nextToken() != JsonToken.END_ARRAY) {
                                 stepCandidates.add(p.getText());
+                                copier.candidate(p.getText());
                             }
-                            g.writeStartArray();
-                            g.writeEndArray();
+                            whole.plain.writeStartArray();
+                            whole.plain.writeEndArray();
+                            whole.forms.writeStartArray();
+                            whole.forms.writeEndArray();
                         } else {
-                            step.put(field, copyValue(factory, p, g, null, renaming));
+                            Md5Pair md5s = new Md5Pair();
+                            if (value == JsonToken.START_ARRAY && field.equals("contextualInfos")) {
+                                copier.copyContextualInfos(p, whole, md5s);
+                            } else {
+                                copier.copy(p, null, whole, md5s);
+                            }
+                            step.put(field, md5s.digests());
                         }
                     }
-                    g.writeEndObject();
+                    copier.event(p, new Md5Pair[] {whole});
                     steps.add(step);
                     candidates.add(stepCandidates);
                 }
-                g.writeEndArray();
+                copier.event(p, new Md5Pair[] {whole});
             } else {
-                String[] prefixIdentifier = name.equals("testPrefix") ? new String[1] : null;
-                fields.put(name, copyValue(factory, p, g, prefixIdentifier, renaming));
-                if (prefixIdentifier != null && prefixIdentifier[0] != null) {
-                    identifier = prefixIdentifier[0];
+                Map<String, String> prefix = name.equals("testPrefix") ? new HashMap<>() : null;
+                if (prefix != null && stepsRead) {
+                    throw new IllegalStateException("a datapoint of " + testClass.file() + " with its testPrefix after its "
+                            + "tokenSteps (the test methods of a datapoint depend on the signature of its test prefix)");
+                }
+                Md5Pair md5s = new Md5Pair();
+                copier.copy(p, prefix, whole, md5s);
+                fields.put(name, md5s.digests());
+                if (prefix != null) {
+                    identifier = prefix.getOrDefault("identifier", identifier);
+                    copier.setPrefixSignature(prefix.get("signature"));
                 }
             }
         }
-        g.writeEndObject();
-        g.close();
+        copier.event(p, new Md5Pair[] {whole});
+        String[] md5s = whole.digests();
         StringWriter line = new StringWriter();
-        try (JsonGenerator w = factory.createGenerator(line)) {
+        try (JsonGenerator w = FACTORY.createGenerator(line)) {
             w.writeStartObject();
-            w.writeStringField("file", file);
+            w.writeStringField("file", testClass.file());
             w.writeStringField("identifier", identifier);
-            w.writeStringField("md5", hex(md5.digest()));
-            w.writeStringField("ownClass", ownClass);
-            w.writeNumberField("renamed", renaming == null ? 0 : renaming.strings);
-            w.writeObjectFieldStart("fields");
-            for (Map.Entry<String, String> field : fields.entrySet()) {
-                w.writeStringField(field.getKey(), field.getValue());
-            }
-            w.writeEndObject();
-            w.writeArrayFieldStart("steps");
-            for (Map<String, String> step : steps) {
-                w.writeStartObject();
-                for (Map.Entry<String, String> field : step.entrySet()) {
-                    w.writeStringField(field.getKey(), field.getValue());
-                }
-                w.writeEndObject();
+            w.writeStringField("md5", md5s[0]);
+            w.writeStringField("formsMd5", md5s[1]);
+            w.writeStringField("ownClass", testClass.own() == null ? null : testClass.own().name);
+            w.writeNumberField("renamed", copier.renamed);
+            w.writeNumberField("prefixClassNamed", copier.prefixClassNamed);
+            w.writeNumberField("ownTestMethodRecords", copier.testMethodRecords);
+            w.writeArrayFieldStart("ownTestMethods");
+            for (String method : copier.testMethodNames) {
+                w.writeString(method);
             }
             w.writeEndArray();
+            writeMd5s(w, "fields", fields, 0);
+            writeMd5s(w, "formsFields", fields, 1);
+            for (int forms = 0; forms < 2; forms++) {
+                w.writeArrayFieldStart(forms == 0 ? "steps" : "formsSteps");
+                for (Map<String, String[]> step : steps) {
+                    writeMd5s(w, null, step, forms);
+                }
+                w.writeEndArray();
+            }
             w.writeArrayFieldStart("candidates");
             for (List<String> stepCandidates : candidates) {
                 if (stepCandidates == null) {
@@ -237,35 +579,99 @@ public class CandidateLists {
         return line.toString();
     }
 
-    /**
-     * Copies the value whose first token is the current token of the parser to the generator of the datapoint and
-     * returns its own md5; with {@code identifier}, keeps there the text of its top-level field {@code identifier}; with
-     * a renaming, its strings are copied renamed (not the value of a field {@code prefixFilePath}).
-     */
-    private static String copyValue(JsonFactory factory, JsonParser p, JsonGenerator g, String[] identifier, Renaming renaming) throws Exception {
-        MessageDigest md5 = MessageDigest.getInstance("MD5");
-        try (JsonGenerator value = factory.createGenerator(new DigestOutputStream(OutputStream.nullOutputStream(), md5))) {
-            int depth = 0;
-            String field = null;
-            JsonToken t = p.currentToken();
-            while (true) {
-                if (renaming != null && t == JsonToken.VALUE_STRING && !"prefixFilePath".equals(p.currentName())) {
-                    String text = renaming.apply(p.getText());
-                    g.writeString(text);
-                    value.writeString(text);
+    /** Writes an object of md5s, the plain ones ({@code which} 0) or those of the forms (1), as a field or a value. */
+    private static void writeMd5s(JsonGenerator w, String field, Map<String, String[]> md5s, int which) throws IOException {
+        if (field == null) {
+            w.writeStartObject();
+        } else {
+            w.writeObjectFieldStart(field);
+        }
+        for (Map.Entry<String, String[]> entry : md5s.entrySet()) {
+            w.writeStringField(entry.getKey(), entry.getValue()[which]);
+        }
+        w.writeEndObject();
+    }
+
+    /** The value whose first token is the current token of the parser, as written by a generator. */
+    private static byte[] buffer(JsonParser p) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (JsonGenerator g = FACTORY.createGenerator(bytes)) {
+            g.copyCurrentStructure(p);
+        }
+        return bytes.toByteArray();
+    }
+
+    /** The md5s (plain, forms) of a value buffered by {@link #buffer}, its strings as they are (no renaming). */
+    private static String[] bufferedMd5s(byte[] value, OwnClass own) throws IOException {
+        Md5Pair md5s = new Md5Pair();
+        try (JsonParser r = FACTORY.createParser(value)) {
+            r.nextToken();
+            new Copier(own, false, false, List.of()).copy(r, null, md5s);
+        }
+        return md5s.digests();
+    }
+
+    /** The texts of the given top-level fields of a buffered value that are strings (none if it is not an object). */
+    private static Map<String, String> topLevelStrings(byte[] value, Set<String> fields) throws IOException {
+        Map<String, String> strings = new HashMap<>();
+        try (JsonParser r = FACTORY.createParser(value)) {
+            if (r.nextToken() != JsonToken.START_OBJECT) {
+                return strings;
+            }
+            while (r.nextToken() == JsonToken.FIELD_NAME) {
+                String field = r.currentName();
+                if (r.nextToken() == JsonToken.VALUE_STRING && fields.contains(field)) {
+                    strings.put(field, r.getText());
                 } else {
-                    g.copyCurrentEvent(p);
-                    value.copyCurrentEvent(p);
+                    r.skipChildren();
                 }
-                if (t.isStructStart()) depth++;
-                else if (t.isStructEnd()) depth--;
-                else if (t == JsonToken.FIELD_NAME && depth == 1) field = p.currentName();
-                else if (identifier != null && t == JsonToken.VALUE_STRING && depth == 1 && "identifier".equals(field)) identifier[0] = p.getText();
-                if (depth == 0) break;
-                t = p.nextToken();
             }
         }
-        return hex(md5.digest());
+        return strings;
+    }
+
+    /** The value whose first token is the current token of the parser, as maps, lists, strings, numbers and booleans. */
+    private static Object tree(JsonParser p) throws IOException {
+        switch (p.currentToken()) {
+            case START_OBJECT: {
+                Map<String, Object> object = new LinkedHashMap<>();
+                while (p.nextToken() == JsonToken.FIELD_NAME) {
+                    String field = p.currentName();
+                    p.nextToken();
+                    object.put(field, tree(p));
+                }
+                return object;
+            }
+            case START_ARRAY: {
+                List<Object> array = new ArrayList<>();
+                while (p.nextToken() != JsonToken.END_ARRAY) {
+                    array.add(tree(p));
+                }
+                return array;
+            }
+            case VALUE_STRING:
+                return p.getText();
+            case VALUE_TRUE:
+                return true;
+            case VALUE_FALSE:
+                return false;
+            case VALUE_NULL:
+                return null;
+            default:
+                return p.getNumberValue();
+        }
+    }
+
+    private static String text(Object value) {
+        return value instanceof String text ? text : null;
+    }
+
+    private static MessageDigest md5() {
+        try {
+            return MessageDigest.getInstance("MD5");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static String hex(byte[] digest) {

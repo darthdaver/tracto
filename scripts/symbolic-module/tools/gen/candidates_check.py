@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Compares two tokens datasets of one project under the rules of Step 55 (the class names of a step in alphabetical
-order, no generated class after the name of a package) and Step 56 (a split test never meets its own test class: its
-original name is not a candidate, the context names the prefix class as the split class).
+order, no generated class after the name of a package), Step 56 (a split test never meets its own test class: its
+original name is not a candidate, the context names the prefix class as the split class, the test methods of the class
+are neither offered nor described) and Task 14 (the own test class named in another form).
 
 Usage: candidates_check.py <old tokens dataset folder> <new tokens dataset folder> [--jar <jar with Jackson>] [--list-other]
 
@@ -9,46 +10,83 @@ A folder holds the `*.json` or `*.json.zst` files of test class records of one p
 `output/raw-tokens-dataset-training/<id>`); a file `x.json.zst` is the file `x.json` of the other folder (one folder
 with both forms of a file is an error). The datasets are never loaded: each file goes as a stream through
 `CandidateLists.java` (run as `selection_check.py` runs `DatapointHashes.java`), which prints one line per datapoint and
-one per test class record. The two streams of a file are read side by side, one test class at a time: the two folders
-must hold the same files, and each file the same test classes in the same order (a difference there is reported, the
-rest of that file is not compared, and the exit status is 1). Nothing is sorted or kept in memory beyond one test
-class.
+one per test class record. The two streams of a file are read once, side by side, one test class at a time, and each
+test class is compared with the test class of the same file of the other folder. The two folders must hold the same
+files (a file of one folder only is a problem of structure). A test class that only one folder has is reported (`only
+in the old folder: test class <file> (<n> datapoints)`, or the new folder), its datapoints count as datapoints of that
+folder only, and the other test classes of the file are compared. The test classes that both folders have must come in
+the same relative order: at the first that does not, the rest of that file is not compared (a problem of structure).
+Nothing is sorted. What is held in memory is the lines of the test classes read and not yet paired: the streams are
+read from the folder that holds fewer of them (from both when they hold as many), and a test class is held from when it
+is read until its pair is read or it is known to be in one folder only (when a test class that comes after it in its own
+folder finds its pair, or when the other folder ends); so at most the test classes that lie between a test class and its
+pair in the two streams, never a whole file.
 
 A datapoint is (testClass.filePath, testPrefix.identifier); several datapoints with one name are compared in their
 order, and the datapoints of a test class that both folders have must come in the same order (another order is another
 difference of the class). The own test class of a datapoint is the identifier of its test class record without the
 suffix of a generated class (`ATest` for `ATestSTARSplitTest`); its forms are that name and that name followed by each
-generated suffix. Every field of the datapoint and of each token step must be equal, except:
+generated suffix. The test methods of the own class of a datapoint (Step 56, rule 2) are the records of
+`testClass.testCases` with an annotation named `Override`, `returnType.isVoid` true and no parameter (the stub and the
+copies the split leaves of a test case that overrides one of the superclass), and the records of `testClass.testCases`
+with the `signature` of the test prefix of the datapoint (its own method: a split test, or a method left whole); a
+method record of the contextual information is one of them when it has the `identifier` and the `signature` of one of
+them (`CandidateLists.java` prints their names, `ownTestMethods`, and counts these records, `ownTestMethodRecords`).
+Every field of the datapoint and of each token step must be equal, except:
 
 - `nextPossibleProjectTokens`, which may differ as Steps 55 and 56 allow: with `old'` the old list without the
-  generated names (ending with `STARSplitTestPrefix`, `STARSplitTest` or `STARNormalizedTest`) and without the own test
-  class, `new` has no generated name and no form of the own test class, `len(old') == len(new)` and, with `s` the length
-  of the longest common suffix of `old'` and `new` and `k = len(new) - s`, `new[:k]` is `old'[:k]` in the order of
-  `String.compareTo` (UTF-16 code units). A new list that holds a form of the own test class is another difference,
-  also when it equals the old one;
+  generated names (ending with `STARSplitTestPrefix`, `STARSplitTest` or `STARNormalizedTest`), without the own test
+  class and without the names of `ownTestMethods` (of the old datapoint) that the new list does not hold, `new` has no
+  generated name and no form of the own test class, `len(old') == len(new)` and, with `s` the length of the longest
+  common suffix of `old'` and `new` and `k = len(new) - s`, `new[:k]` is `old'[:k]` in the order of `String.compareTo`
+  (UTF-16 code units). A new list that holds a form of the own test class is another difference, also when it equals
+  the old one. A name of `ownTestMethods` that the new list holds is not a difference (an overload, or a method of that
+  name inherited from another class) but is counted;
 - the strings of the old datapoint are compared with the name of the prefix class of the own test class
   (`ATestSTARSplitTestPrefix`, a whole identifier) replaced by the name of its split class (`ATestSTARSplitTest`), but
   the values of the fields `prefixFilePath` (`CandidateLists.java --rename-prefix-class`, Step 56). A new string that
-  still holds the name of the prefix class where the old one has it is another difference.
+  still holds the name of the prefix class where the old one has it is another difference;
+- the records of the test methods of the own class are removed from the contextual information of the old datapoint
+  (`CandidateLists.java --drop-own-test-methods`, Step 56), in `invokedMethods` of every object of the contextual
+  information of every step, and in `methods` of a class record of `currentClasses` and `returnClasses` whose
+  `identifier` is a form of the own test class; the signatures are matched after the renaming of the prefix class. A new
+  datapoint that holds such a record is another difference (`field ownTestMethodRecords`), whatever the old one.
+  Limit: the match is by name and signature, so a method of another class with the signature of a test method of the
+  own class is taken for it (in `invokedMethods`), and a candidate with the name of a test method is taken for it;
+- a datapoint (or the record of a test class: `testClass` without its `testCases`, `focalClass`) that is not equal
+  under the rules above but is equal by the md5s computed after every form of the own test class (a whole identifier:
+  the name followed by a generated suffix) was replaced by the original name in every string, after the other
+  replacements (`formsMd5`, `formsFields`, `formsSteps`, `formsTestClass`, `formsFocalClass`), differs only in the form
+  of the name of its own test class (Task 14: a string literal keeps the original name, a type argument is renamed): it
+  is counted apart, and as changed as allowed for a datapoint, not as another difference (nor as a problem of structure
+  for a test class record). So that this cannot hide the prefix class, a new datapoint with a string outside the fields
+  `prefixFilePath` that holds the name of the prefix class as a whole identifier (`prefixClassNamed`) is another
+  difference (`field prefixClassNamed`), whatever the old one.
 
 Prints one line of counts (datapoints compared, identical, changed as allowed with the number of steps changed and of
 generated names removed, other differences (of datapoints, and of test classes whose datapoints come in another order),
 only in the old folder, only in the new folder), one line of Step 56 (the names of the own test class removed from the
 candidates of the datapoints changed as allowed, and the datapoints compared whose old strings named the prefix class,
-whatever their status), then the problems of structure, the first 10 other differences (datapoint or test class, step,
-field) and the first 10 datapoints of one folder only; with `--list-other`, then one line for every datapoint (and test
+whatever their status), one line of the names of test methods still offered (`own test method names still offered: <n>
+in <m> datapoints`, one per step and name, whatever the status of the datapoint), one line of the form of the name
+(`differ only in the form of the name of their own test class: <n> datapoints, <k> class records`), then the problems
+of structure, the first 10 other differences (datapoint or test class, step, field), the test classes of one folder
+only and the first 10 datapoints of one folder only; with `--list-other`, then one line for every datapoint (and test
 class) with another difference, `other datapoint: <class file>#<test> (<n> differences, the first: step <s> field <f>)`,
 so that a check over many projects can list them (for example the datapoints whose context Step 56 changed beyond its
-two allowed changes, docs/fixes/step-56-own-test-class.md).
-Exit status: 0 when there is no other difference, no datapoint in one folder only and no problem of structure; 1
-otherwise; 2 on a usage error, an unreadable, missing or empty folder, a failed decompression, or when nothing was
-compared (no datapoint in either folder and nothing to report).
+allowed changes, docs/fixes/step-56-own-test-class.md), and one line for every datapoint and test class record that
+differs only in the form of the name of its own test class, `name form: <class file>#<test>` and `name form: <class
+file>`.
+Exit status: 0 when there is no other difference, no datapoint or test class in one folder only and no problem of
+structure; 1 otherwise; 2 on a usage error, an unreadable, missing or empty folder, a failed decompression, an order of
+the fields of a record that `CandidateLists.java` cannot read as a stream (the datapoints of a test class record before
+its `testClass`, the test prefix of a datapoint after its token steps), or when nothing was compared (no datapoint in
+either folder and nothing to report).
 """
 import argparse
 import collections
 import contextlib
 import glob
-import itertools
 import json
 import os
 import subprocess
@@ -61,7 +99,8 @@ GENERATED_SUFFIXES = ('STARSplitTestPrefix', 'STARSplitTest', 'STARNormalizedTes
 SHOWN = 10
 SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'CandidateLists.java')
 
-Comparison = collections.namedtuple('Comparison', 'status steps_changed removed differences own_removed renamed')
+Comparison = collections.namedtuple('Comparison', 'status steps_changed removed differences own_removed renamed still_offered',
+                                    defaults=(0,))
 
 
 # ---------------------------------------------------------------------------------------------------- pure functions
@@ -82,12 +121,14 @@ def java_sorted(names):
     return sorted(names, key=lambda name: name.encode('utf-16-be'))
 
 
-def allowed_change(old, new, own=None):
+def allowed_change(old, new, own=None, test_methods=()):
     """The number of generated names removed if `new` is `old` changed as Steps 55 and 56 allow (the class names sorted,
-    the generated names and the own test class `own` removed, nothing else moved), None otherwise."""
+    the generated names, the own test class `own` and the names of `test_methods` (the test methods of the own class)
+    that `new` does not hold removed, nothing else moved), None otherwise."""
     if any(is_generated(name) or name == own for name in new):
         return None
-    kept = [name for name in old if not is_generated(name) and name != own]
+    gone = set(test_methods).difference(new)
+    kept = [name for name in old if not is_generated(name) and name != own and name not in gone]
     if len(kept) != len(new):
         return None
     suffix = 0
@@ -102,41 +143,64 @@ def _union(first, second):
     return list(first) + [key for key in second if key not in first]
 
 
+def _md5_differences(old, new, forms):
+    """The fields whose md5s differ, by the plain md5s or (`forms`) by those computed after the forms of the own test
+    class were replaced by its name: (the differences of the datapoint, the differences of each step)."""
+    fields, steps = ('formsFields', 'formsSteps') if forms else ('fields', 'steps')
+    datapoint = [('-', field) for field in _union(old[fields], new[fields]) if old[fields].get(field) != new[fields].get(field)]
+    if len(old[steps]) != len(new[steps]):
+        datapoint.append(('-', f"tokenSteps ({len(old[steps])} steps in the old folder, {len(new[steps])} in the new)"))
+    return datapoint, [[(step, field) for field in _union(old_step, new_step) if old_step.get(field) != new_step.get(field)]
+                       for step, (old_step, new_step) in enumerate(zip(old[steps], new[steps]))]
+
+
 def compare_datapoints(old, new):
-    """The comparison of two parsed datapoint lines of `CandidateLists.java` (the old one with the prefix class
-    renamed): `status` (`identical`, `allowed` or `other`), the number of steps whose candidates changed as allowed, the
-    number of generated names removed, the other differences as (step, field), the step `-` for a field of the
-    datapoint, the number of names of the own test class removed from the candidates and whether the old strings named
-    the prefix class (the line's `renamed`)."""
+    """The comparison of two parsed datapoint lines of `CandidateLists.java` (the old one with the prefix class renamed
+    and the test methods of the own class dropped): `status` (`identical`, `allowed`, `name form` or `other`), the
+    number of steps whose candidates changed as allowed, the number of generated names removed, the other differences
+    as (step, field), the step `-` for a field of the datapoint, the number of names of the own test class removed from
+    the candidates, whether the old strings named the prefix class (the line's `renamed`) and the number of names of the
+    test methods of the own class that the new candidates still hold (one per step and name). `name form`: not equal by
+    the plain md5s, equal by those of the forms, with no other difference; the differences are then those of the plain
+    md5s."""
     own = new.get('ownClass', old.get('ownClass'))
     forms = own_forms(own)
-    differences = []
-    for field in _union(old['fields'], new['fields']):
-        if old['fields'].get(field) != new['fields'].get(field):
-            differences.append(('-', field))
-    if len(old['steps']) != len(new['steps']):
-        differences.append(('-', f"tokenSteps ({len(old['steps'])} steps in the old folder, {len(new['steps'])} in the new)"))
-    steps_changed = removed = own_removed = 0
-    for step, (old_step, new_step, old_candidates, new_candidates) in enumerate(
+    test_methods = set(old.get('ownTestMethods', []))
+    marks = [('-', field) for field in ('ownTestMethodRecords', 'prefixClassNamed') if new.get(field, 0) > 0]
+    candidates = {}
+    steps_changed = removed = own_removed = still_offered = 0
+    for step, (_, _, old_candidates, new_candidates) in enumerate(
             zip(old['steps'], new['steps'], old['candidates'], new['candidates'])):
-        for field in _union(old_step, new_step):
-            if old_step.get(field) != new_step.get(field):
-                differences.append((step, field))
+        still_offered += sum(1 for name in new_candidates or [] if name in test_methods)
         if new_candidates is not None and forms.intersection(new_candidates):
-            differences.append((step, f'{CANDIDATES} (a form of the own test class {own})'))
+            candidates[step] = (step, f'{CANDIDATES} (a form of the own test class {own})')
         elif old_candidates != new_candidates:
-            n = None if old_candidates is None or new_candidates is None else allowed_change(old_candidates, new_candidates, own)
+            n = None if old_candidates is None or new_candidates is None else \
+                allowed_change(old_candidates, new_candidates, own, test_methods)
             if n is None:
-                differences.append((step, CANDIDATES))
+                candidates[step] = (step, CANDIDATES)
             else:
                 steps_changed += 1
                 removed += n
                 own_removed += old_candidates.count(own) if own is not None else 0
-    if not differences and old['md5'] != new['md5']:
-        differences.append(('-', 'md5 (the same fields in another order)'))
+
+    def differences_by(md5_forms):
+        datapoint, steps = _md5_differences(old, new, md5_forms)
+        result = datapoint + marks
+        for step, step_differences in enumerate(steps):
+            result += step_differences + ([candidates[step]] if step in candidates else [])
+        md5 = 'formsMd5' if md5_forms else 'md5'
+        if not result and old[md5] != new[md5]:
+            result.append(('-', 'md5 (the same fields in another order)'))
+        return result
+
+    differences = differences_by(False)
     renamed = old.get('renamed', 0) > 0
-    status = 'other' if differences else 'allowed' if steps_changed or renamed else 'identical'
-    return Comparison(status, steps_changed, removed, differences, own_removed, renamed)
+    if not differences:
+        status = 'allowed' if steps_changed or renamed or old.get('ownTestMethodRecords', 0) > 0 else 'identical'
+    else:
+        status = 'other' if differences_by(True) else 'name form'
+    return Comparison(status, steps_changed, removed, differences, own_removed, renamed, still_offered)
 
 
 class Counts:
@@ -144,24 +208,36 @@ class Counts:
 
     def __init__(self):
         self.compared = self.identical = self.allowed = self.steps_changed = self.removed = self.other = 0
-        self.own_removed = self.renamed = 0
+        self.own_removed = self.renamed = self.still_offered = self.still_offered_datapoints = 0
+        self.name_form_datapoints = self.name_form_classes = 0
         self.only_old_count = self.only_new_count = 0
         # Every datapoint or test class with another difference: (name, number of differences, the first one)
         self.other_datapoints = []
+        # Every datapoint or test class record that differs only in the form of the name of its own test class
+        self.name_forms = []
+        # The test classes of one folder only: (class file, number of datapoints)
+        self.only_old_classes, self.only_new_classes = [], []
         self.only_old, self.only_new, self.differences, self.problems = [], [], [], []
 
     def add(self, name, comparison):
         """Counts a datapoint compared; the steps changed and the names removed are those of the datapoints changed as
-        allowed, the datapoints whose old strings named the prefix class are counted whatever their status."""
+        allowed (a datapoint that differs only in the form of the name of its own test class is one, and is also counted
+        apart); the datapoints whose old strings named the prefix class and the names of test methods still offered are
+        counted whatever their status."""
         self.compared += 1
         self.renamed += comparison.renamed
+        self.still_offered += comparison.still_offered
+        self.still_offered_datapoints += comparison.still_offered > 0
         if comparison.status == 'identical':
             self.identical += 1
-        elif comparison.status == 'allowed':
+        elif comparison.status in ('allowed', 'name form'):
             self.allowed += 1
             self.steps_changed += comparison.steps_changed
             self.removed += comparison.removed
             self.own_removed += comparison.own_removed
+            if comparison.status == 'name form':
+                self.name_form_datapoints += 1
+                self.name_forms.append(name)
         else:
             self.other += 1
             self.other_datapoints.append((name, len(comparison.differences), comparison.differences[0]))
@@ -176,6 +252,11 @@ class Counts:
         if len(self.differences) < SHOWN:
             self.differences.append((file, '-', field))
 
+    def class_name_form(self, file):
+        """Counts a test class record that differs only in the form of the name of its own test class."""
+        self.name_form_classes += 1
+        self.name_forms.append(file)
+
     def only_in(self, folder, names):
         """Counts the datapoints of one folder only (`old` or `new`), by name."""
         if folder == 'old':
@@ -185,37 +266,55 @@ class Counts:
             self.only_new_count += len(names)
             self.only_new.extend(names[:SHOWN - len(self.only_new)])
 
+    def class_only_in(self, folder, file, names):
+        """Counts a test class that one folder only has (`old` or `new`), and its datapoints (by name) as datapoints of
+        that folder only."""
+        (self.only_old_classes if folder == 'old' else self.only_new_classes).append((file, len(names)))
+        self.only_in(folder, names)
+
     def problem(self, text):
         self.problems.append(text)
 
+    def _to_report(self):
+        """Whether there is another difference, a datapoint or test class of one folder only or a problem of structure."""
+        return bool(self.other or self.only_old_count or self.only_new_count or self.only_old_classes or
+                    self.only_new_classes or self.problems)
+
     def nothing_compared(self):
         """Whether no datapoint was compared and there is no difference to report (nothing was judged)."""
-        return self.compared == 0 and not (self.other or self.only_old_count or self.only_new_count or self.problems)
+        return self.compared == 0 and not self._to_report()
 
     def exit_status(self):
-        """2 when nothing was compared; 0 without another difference, a datapoint of one folder only or a problem of
-        structure; 1 otherwise."""
+        """2 when nothing was compared; 0 without another difference, a datapoint or test class of one folder only or a
+        problem of structure; 1 otherwise."""
         if self.nothing_compared():
             return 2
-        return 1 if self.other or self.only_old_count or self.only_new_count or self.problems else 0
+        return 1 if self._to_report() else 0
 
     def report(self, list_other=False):
-        """The lines of the report: the counts, then the problems, the other differences, the datapoints of one folder;
-        with `list_other`, then every datapoint or test class with another difference."""
+        """The lines of the report: the counts, then the problems, the other differences, the test classes and the
+        datapoints of one folder; with `list_other`, then every datapoint or test class with another difference and every
+        datapoint or test class record that differs only in the form of the name of its own test class."""
         lines = [f'compared {self.compared}, identical {self.identical}, changed as allowed {self.allowed} '
                  f'({self.steps_changed} steps changed, {self.removed} generated names removed), other differences '
                  f'{self.other}, only in the old folder {self.only_old_count}, only in the new folder {self.only_new_count}',
                  f'own test class (Step 56): {self.own_removed} names removed from the candidates, the prefix class '
-                 f'renamed in {self.renamed} old datapoints']
+                 f'renamed in {self.renamed} old datapoints',
+                 f'own test method names still offered: {self.still_offered} in {self.still_offered_datapoints} datapoints',
+                 f'differ only in the form of the name of their own test class: {self.name_form_datapoints} datapoints, '
+                 f'{self.name_form_classes} class records']
         if self.nothing_compared():
             lines.append('error: nothing was compared (no datapoint in either folder)')
         lines += [f'problem: {text}' for text in self.problems]
         lines += [f'other difference: {name} step {step} field {field}' for name, step, field in self.differences]
+        lines += [f'only in the old folder: test class {file} ({n} datapoints)' for file, n in self.only_old_classes]
+        lines += [f'only in the new folder: test class {file} ({n} datapoints)' for file, n in self.only_new_classes]
         lines += [f'only in the old folder: {name}' for name in self.only_old]
         lines += [f'only in the new folder: {name}' for name in self.only_new]
         if list_other:
             lines += [f'other datapoint: {name} ({n} differences, the first: step {step} field {field})'
                       for name, n, (step, field) in self.other_datapoints]
+            lines += [f'name form: {name}' for name in self.name_forms]
         return lines
 
 
@@ -276,29 +375,83 @@ def test_classes(lines):
         raise ValueError('datapoint lines without the line of their test class')
 
 
+def compare_pair(name, old, new, counts):
+    """Compares a test class that both folders have, given as (the parsed class line, its datapoints): its records
+    (`testClass`, `focalClass`: a record that differs also by the md5s of the forms is a problem of structure, one that
+    differs only in the form of the name of its own test class is counted), then its datapoints."""
+    (old_record, old_datapoints), (new_record, new_datapoints) = old, new
+    file, name_form, problem = old_record['class'], False, False
+    for record in ('testClass', 'focalClass'):
+        if old_record[record] != new_record[record]:
+            forms = 'forms' + record[0].upper() + record[1:]
+            if old_record[forms] == new_record[forms]:
+                name_form = True
+            else:
+                problem = True
+                counts.problem(f"{name}: the {record} record of {file} differs")
+    if name_form and not problem:
+        counts.class_name_form(file)
+    compare_class(file, old_datapoints, new_datapoints, counts)
+
+
 def compare_streams(name, old_lines, new_lines, counts):
-    """Compares the test classes of the file `name` of the two folders, in their order (the lines of
-    `CandidateLists.java`). At the first test class that is not the same file, the rest of the file is not compared."""
-    position = 0
-    for old, new in itertools.zip_longest(test_classes(old_lines), test_classes(new_lines)):
-        position += 1
-        for folder, entry in (('old', old), ('new', new)):
-            if entry is not None and (old is None or new is None):
-                record, datapoints = entry
-                counts.problem(f"{name}: test class {record['class']} only in the {folder} folder")
-                counts.only_in(folder, [_name(record['class'], identifier, n) for identifier, lines in
-                                        _by_identifier(datapoints).items() for n in range(len(lines))])
-        if old is None or new is None:
-            continue
-        (old_record, old_datapoints), (new_record, new_datapoints) = old, new
-        if old_record['class'] != new_record['class']:
-            counts.problem(f"{name}: test class {position} is {old_record['class']} in the old folder, "
-                           f"{new_record['class']} in the new folder (the rest of the file is not compared)")
-            return
-        for record in ('testClass', 'focalClass'):
-            if old_record[record] != new_record[record]:
-                counts.problem(f"{name}: the {record} record of {old_record['class']} differs")
-        compare_class(old_record['class'], old_datapoints, new_datapoints, counts)
+    """Compares the test classes of the file `name` of the two folders (the lines of `CandidateLists.java`), each with
+    the test class of the same file of the other folder. A test class that the other folder does not have is in one
+    folder only, with its datapoints. The test classes that both folders have must come in the same relative order: at
+    the first that does not, the rest of the file is not compared (a problem of structure).
+
+    The two streams are read once, one test class at a time, from the folder that holds fewer test classes read and not
+    yet paired (from both when they hold as many). A test class is held from when it is read until its pair is read or
+    it is known to be in one folder only: when a test class that comes after it in its own folder finds its pair, or when
+    the other folder ends. So what is held is at most the test classes that lie between a test class and its pair in the
+    two streams."""
+    other = {'old': 'new', 'new': 'old'}
+    streams = {'old': test_classes(old_lines), 'new': test_classes(new_lines)}
+    pending = {'old': [], 'new': []}
+    ended = {'old': False, 'new': False}
+    # The test classes of one folder only, by folder: class file -> (the names of its datapoints, the class file whose
+    # pair showed it, None at the end of the other folder)
+    alone = {'old': {}, 'new': {}}
+
+    def leave_alone(folder, entries, paired):
+        for record, datapoints in entries:
+            alone[folder][record['class']] = ([_name(record['class'], identifier, n) for identifier, lines in
+                                               _by_identifier(datapoints).items() for n in range(len(lines))], paired)
+
+    try:
+        while not all(ended.values()):
+            open_folders = [folder for folder in ('old', 'new') if not ended[folder]]
+            fewest = min(len(pending[folder]) for folder in open_folders)
+            for folder in [folder for folder in open_folders if len(pending[folder]) == fewest]:
+                entry = next(streams[folder], None)
+                that = other[folder]
+                if entry is None:
+                    ended[folder] = True
+                    leave_alone(that, pending[that], None)
+                    pending[that] = []
+                    continue
+                file = entry[0]['class']
+                files = [record['class'] for record, _ in pending[that]]
+                if file in files:
+                    position = files.index(file)
+                    leave_alone(that, pending[that][:position], file)
+                    leave_alone(folder, pending[folder], file)
+                    pair = pending[that][position]
+                    pending[that], pending[folder] = pending[that][position + 1:], []
+                    compare_pair(name, *((entry, pair) if folder == 'old' else (pair, entry)), counts)
+                elif file in alone[that]:
+                    paired = alone[that].pop(file)[1]
+                    counts.problem(f'{name}: test class {file} comes before {paired} in the {that} folder and after it in '
+                                   f'the {folder} folder (the rest of the file is not compared)')
+                    return
+                elif ended[that]:
+                    leave_alone(folder, [entry], None)
+                else:
+                    pending[folder].append(entry)
+    finally:
+        for folder in ('old', 'new'):
+            for file, (names, _) in alone[folder].items():
+                counts.class_only_in(folder, file, names)
 
 
 # ------------------------------------------------------------------------------------------------------ the files
@@ -316,12 +469,13 @@ def folder_files(folder):
 
 
 @contextlib.contextmanager
-def candidate_lines(path, jar, rename_prefix_class=False):
-    """The lines of `CandidateLists.java` on a dataset file (a pipe: the file is never loaded), with the prefix class
-    renamed in the strings of the datapoints if asked (the old folder). Raises RuntimeError if the decompression
-    (`zstd`) or the program fails on a file read to its end."""
+def candidate_lines(path, jar, old_folder=False):
+    """The lines of `CandidateLists.java` on a dataset file (a pipe: the file is never loaded); for the old folder, with
+    the prefix class renamed in the strings of the datapoints and the test methods of the own class dropped from their
+    contextual information. Raises RuntimeError if the decompression (`zstd`) or the program fails on a file read to its
+    end."""
     process, stream = _open_stream(path)
-    option = ['--rename-prefix-class'] if rename_prefix_class else []
+    option = ['--rename-prefix-class', '--drop-own-test-methods'] if old_folder else []
     with stream:
         reader = subprocess.Popen([JAVA, '-Xmx2g', '-cp', jar, SOURCE] + option, stdin=stream, stdout=subprocess.PIPE)
     complete = [False]
@@ -369,7 +523,7 @@ def run(old_folder, new_folder, jar, out=print, list_other=False):
             if name not in new_files or name not in old_files:
                 counts.problem(f"{name}: only in the {'old' if name in old_files else 'new'} folder (not compared)")
                 continue
-            with candidate_lines(old_files[name], jar, rename_prefix_class=True) as old_lines, \
+            with candidate_lines(old_files[name], jar, old_folder=True) as old_lines, \
                     candidate_lines(new_files[name], jar) as new_lines:
                 compare_streams(name, old_lines, new_lines, counts)
     except (OSError, RuntimeError, ValueError) as e:

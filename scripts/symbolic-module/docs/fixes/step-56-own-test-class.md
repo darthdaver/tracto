@@ -27,6 +27,8 @@
   (`processTestClassForContextualInfo` takes the method of the datapoint; a record that leaves it out is not kept on the
   node); tests: `OwnTestClassTokensTest` (5 tests), `TestClassScopeTest` (2 tests; the calls of `methodsOneByOne` take
   the new argument)
+- Task 19 (2026-12-15), the comparison tool only: `tools/gen/candidates_check.py`, `tools/gen/CandidateLists.java`,
+  `tools/gen/test_candidates_check.py` (see "The comparison tool")
 
 ## Problem
 
@@ -244,8 +246,8 @@ of `ClockTest`: `ClockTest` moves from the names that must be offered to those t
 
 ## The comparison tool
 
-`tools/gen/candidates_check.py` accepts, besides the changes of Step 55, the two changes of this step, and counts them
-in a second line (`own test class (Step 56): N names removed from the candidates, the prefix class renamed in M old
+`tools/gen/candidates_check.py` accepts, besides the changes of Step 55, the changes of this step, and counts the first
+two in a second line (`own test class (Step 56): N names removed from the candidates, the prefix class renamed in M old
 datapoints`):
 
 - the own test class of a datapoint (the identifier of its test class record without a generated suffix, printed by
@@ -255,7 +257,40 @@ datapoints`):
 - the name of the prefix class of the own test class, a whole identifier, replaced by the name of its split class in
   the strings of the old datapoint before its md5s are computed (`CandidateLists.java --rename-prefix-class`, used for
   the old folder only; the values of the fields `prefixFilePath` are left; `renamed` counts the strings changed). A
-  new string that still names the prefix class where the old one does is another difference.
+  new string that still names the prefix class where the old one does is another difference;
+- (Task 19) the test methods of the own class of a datapoint, as rule 2 hides them: the records of
+  `testClass.testCases` with an annotation named `Override`, `returnType.isVoid` true and no parameter (the stub and the
+  copies of an overriding test case), and those with the `signature` of the test prefix of the datapoint (its own
+  method, which for the datapoint of a method left whole is that method). `CandidateLists.java` prints their names
+  (`ownTestMethods`) and counts the method records of the contextual information that have the `identifier` and the
+  `signature` of one of them (`ownTestMethodRecords`): in `invokedMethods` of every object of the contextual information
+  of every step, and in `methods` of a class record of `currentClasses` and `returnClasses` whose `identifier` is a form
+  of the own test class; with `--drop-own-test-methods` (the old folder, with `--rename-prefix-class`; the signatures
+  matched after the renaming) it removes them before the md5s. In the candidates the old list also loses the names of
+  `ownTestMethods` that the new list does not hold; a name the new list holds (an overload, or a method of that name
+  inherited from another class) is not a difference but is counted (`own test method names still offered: <n> in <m>
+  datapoints`). A new datapoint with `ownTestMethodRecords` above 0 is another difference (`field
+  ownTestMethodRecords`). The match is by name and signature, so a method of another class with the signature of a
+  test method of the own class is taken for it (and a candidate with the name of a test method). A method left whole
+  (`@Override` with a parameter, or not `void`) is a test method of its own datapoint only: its record leaving the
+  context of another datapoint stays another difference.
+
+Two more rules of Task 19. **The form of the name of the own test class** (Task 14 renames a type argument of the
+original name into the split name and leaves a string literal): `CandidateLists.java` prints a second set of md5s
+(`formsMd5`, `formsFields`, `formsSteps`, and `formsTestClass`, `formsFocalClass` on the line of a class) computed after
+every generated form of the own test class (a whole identifier) is replaced by the original name in every string, after
+the other replacements. A datapoint or a test class record that is not equal under the rules above but is equal by
+these md5s is counted (`differ only in the form of the name of their own test class: <n> datapoints, <k> class
+records`; a datapoint also as changed as allowed), listed by `--list-other` (`name form: <class file>#<test>`, `name
+form: <class file>`), and keeps the exit status 0. So that this cannot hide the prefix class, `CandidateLists.java`
+counts the strings of a datapoint, outside the fields `prefixFilePath`, that hold the name of the prefix class as a whole
+identifier (`prefixClassNamed`): in a new datapoint a count above 0 is another difference. **A test class that only one
+folder has** no longer stops the comparison of its file: it is reported (`only in the new folder: test class <file> (<n>
+datapoints)`), its datapoints count as datapoints of that folder only, the exit status is 1, and every other test class
+of the file is compared, each with the test class of the same file of the other folder; the test classes that both
+folders have must come in the same relative order (another order is a problem of structure and the rest of the file is
+not compared). The streams are still read once; what is held is at most the test classes that lie between a test class
+and its pair.
 
 `test_candidates_check.py`: 62 tests (42 before). Changed: the two tests that compare a whole `Comparison`
 (`test_identical`, `test_changed_as_allowed`: the tuple has two more fields, `own_removed` and `renamed`, 0 and
@@ -265,7 +300,9 @@ of the datapoints, which a new list may no longer hold: three tests compare a fo
 their expected counts are the same); the whole-tool class record has a `prefixFilePath`. Fix round 1: the option
 `--list-other` prints one line for every datapoint (and test class) with another difference,
 `other datapoint: <class file>#<test> (<n> differences, the first: step <s> field <f>)` (by default only the first 10
-differences are printed); 64 tests.
+differences are printed); 64 tests. Task 19: 100 tests; changed: the four tests that compare a whole `Comparison` (one
+more field, `still_offered`, 0 there), the parsed lines of the unit tests carry the md5s of the forms (equal to the
+plain ones unless a test sets them).
 
 Sanity runs on real data: a tokens dataset of the jar of 2026-12-13 (`tmp/gen/ab/sel2-off/963617`) against itself:
 34 compared, 34 other differences (every datapoint offers its own test class), the prefix class renamed in 17 old
@@ -277,16 +314,28 @@ of the new dataset holds `STARSplitTestPrefix` outside `prefixFilePath`.
 
 ## What the comparison with the jar before will show
 
-`candidates_check.py` accepts only the two changes above. Rule 2 changes other datapoints too, which it reports as
-other differences (field `contextualInfos`, and `nextPossibleProjectTokens` where a `void` method was offered); they
-are expected, and `--list-other` lists them by class file and test:
+`candidates_check.py` accepts only the changes above. Rule 2 changes other datapoints too, which it reports as other
+differences (field `contextualInfos`, and `nextPossibleProjectTokens` where a `void` method was offered); they are
+expected, and `--list-other` lists them by class file and test:
 
 - a datapoint that holds a value of a form of its own test class (a local variable, a field, a parameter of the class,
   the result of a method that returns it, a variable of the qualified original class): the record of the class loses
-  its test methods;
+  its test methods. Since Task 19 the stub and the copies of an overriding test case and the method of the datapoint
+  leaving a record of `currentClasses` or `returnClasses` are accepted; the other test methods (with a test
+  annotation) leaving it, and any test method leaving the record of the class of a field (`fields[].clazz`), are still
+  reported;
 - a datapoint of a test class with a test case that overrides one of the superclass with `@Override` only: the copies
   and the stub of that test case leave the method records of every step after `(` and `,`, the class records, and the
-  candidates where a `void` call is allowed.
+  candidates where a `void` call is allowed (accepted since Task 19, but in the record of the class of a field);
+- (found by Task 19 on ffmpeg-cli-wrapper) the names that rule 2 hides can change the order of the other methods of a
+  step: the method names among the candidates (after the class names) and the method records of the contextual
+  information. In `FFmpegHlsOutputBuilderTest` the root methods of a step after `assertEquals(` are 26 names before the
+  step and 23 after it (the stub, the copy and, in `sel3.jar`, `removeCommon` hidden); the order of the method
+  candidates of both jars is the iteration order of a Java `HashMap` of those names, 64 buckets for 26 names and 32 for
+  23 (`getClass, removeCommon, hashCode, assertThrows, is, …` against `getClass, is, getBuilder, hashCode, …`). With the
+  jar of fix round 2 (`removeCommon` back, 24 names) that map would still have 32 buckets, so by the same simulation
+  the order would stay changed (not measured: no dataset of that jar yet). These steps are other differences
+  (`nextPossibleProjectTokens`, `contextualInfos`).
 
 Against `sel3.jar` (fix round 1), fix round 2 changes only the datapoints of a test class with a method left whole:
 the method is offered again (`nextPossibleProjectTokens`, at the steps where a call of it is allowed) and described
