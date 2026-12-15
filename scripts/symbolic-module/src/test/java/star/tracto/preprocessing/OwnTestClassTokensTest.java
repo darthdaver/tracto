@@ -627,6 +627,81 @@ class OwnTestClassTokensTest {
         assertTrue(row.get(10).contains("public void value_split_0(String factor)"), row.toString());
     }
 
+    /** The message of a datapoint whose target is not located in its test prefix (TokensUtils.TARGET_POSITION_NOT_FOUND). */
+    private static final String TARGET_POSITION_NOT_FOUND = "Target position not found in the test prefix";
+
+    /**
+     * Fix wave 2, item 8: the position of the target is found in the split test case of the name and the signature of
+     * the test prefix. Two test cases of one name (the fixture of probe F), the target of the second inside a loop that
+     * declares a variable: that variable is offered where a value is expected, and the target is located. Before, the
+     * split class was read by name only: with two split tests of the name the position was not found, the stage fell
+     * back to the local variables of the top level of the test prefix ({@code inner} missing) and recorded the message.
+     * The first datapoint is offered its own top-level variable, as before.
+     */
+    @Test
+    void theTargetOfOneOfTwoTestCasesOfOneNameIsLocatedInItsOwnSplitTest() throws Exception {
+        TokensFixture fixture = calcTestWithTwoTestCasesOfOneName("one-name-nested", NESTED_SECOND);
+        fixture.generate();
+
+        assertEquals(Map.of(), fixture.unexpectedTokens());
+        Map<String, JsonNode> bySignature = new LinkedHashMap<>();
+        testClassEntries(fixture).get("CalcTestSTARSplitTest").get("datapoints")
+                .forEach(datapoint -> bySignature.put(datapoint.get("testPrefix").get("signature").asText(), datapoint));
+        JsonNode second = bySignature.get(VALUE_WITH_A_PARAMETER);
+        assertEquals("assertEquals(3,inner)", code(second.get("target").asText()));
+        assertTrue(candidatesAfter(second, "assertEquals(3,").contains("inner"), candidatesAfter(second, "assertEquals(3,").toString());
+        assertNoTargetPositionMessage(fixture, "value_split_0", second.get("target").asText());
+        JsonNode first = bySignature.get(VALUE_WITHOUT_PARAMETERS);
+        List<String> afterFirst = candidatesAfter(first, "assertEquals(2,");
+        assertTrue(afterFirst.contains("first") && !afterFirst.contains("second") && !afterFirst.contains("inner"), afterFirst.toString());
+        assertNoTargetPositionMessage(fixture, "value_split_0", first.get("target").asText());
+    }
+
+    /** The same at inference: the inference of the second datapoint. */
+    @Test
+    void theTargetOfOneOfTwoTestCasesOfOneNameIsLocatedInItsOwnSplitTestAtInference() throws Exception {
+        TokensFixture fixture = calcTestWithTwoTestCasesOfOneName("one-name-nested", NESTED_SECOND);
+        fixture.generate();
+
+        Inference inference = inference(fixture, "CalcTestSTARSplitTest",
+                datapoint -> datapoint.testPrefix().signature().equals(VALUE_WITH_A_PARAMETER));
+
+        assertInnerOfferedAndTheTargetLocated(inference, "assertEquals(3,");
+    }
+
+    /** At inference: {@code inner} offered at the step after the given partial oracle, and no message of the target position. */
+    private static void assertInnerOfferedAndTheTargetLocated(Inference inference, String partialSnippet) {
+        boolean offered = false;
+        for (JsonNode file : inference.steps()) {
+            JsonNode step = file.get(0).get("datapoints").get(0).get("tokenSteps").get(0);
+            offered |= step.get("partialSnippet").asText().equals(partialSnippet) && texts(step.get("nextPossibleProjectTokens")).contains("inner");
+        }
+        assertTrue(offered, "inner not offered after " + partialSnippet + " at inference");
+        assertFalse(inference.errors().toString().contains(TARGET_POSITION_NOT_FOUND), inference.errors().toString());
+    }
+
+    /** No message of the target position among the messages of the tokens stage for the given test prefix and target. */
+    private static void assertNoTargetPositionMessage(TokensFixture fixture, String testPrefix, String target) throws IOException {
+        List<String> messages = new ArrayList<>();
+        try (Stream<Path> files = Files.list(fixture.outputPath().resolve("statistics-tokens-dataset-training"))) {
+            for (Path file : files.toList()) {
+                MAPPER.readTree(file.toFile()).forEach(testClass -> testClass.path(testPrefix).path(target)
+                        .forEach(message -> messages.add(message.asText())));
+            }
+        }
+        assertTrue(messages.stream().noneMatch(message -> message.startsWith(TARGET_POSITION_NOT_FOUND)),
+                testPrefix + " / " + target + ": " + messages);
+    }
+
+    /** The second test case of probe F with its target inside a loop that declares a variable. */
+    private static final String NESTED_SECOND = """
+                    Calc second = new Calc();
+                    for (int i = 0; i < 1; i++) {
+                        int inner = second.three();
+                        assertEquals(3, inner);
+                    }
+            """;
+
     @Test
     void noTextOfADatapointNamesThePrefixClass() throws Exception {
         TokensFixture fixture = calcTestWithAHelperThatNamesItsClass();
@@ -1078,7 +1153,15 @@ class OwnTestClassTokensTest {
 
     /** The fixture of probe F of the final review 2: two test cases of one name, each with a local variable of its own. */
     private TokensFixture calcTestWithTwoTestCasesOfOneName() throws IOException {
-        TokensFixture fixture = new TokensFixture(tempDir.resolve("one-name"));
+        return calcTestWithTwoTestCasesOfOneName("one-name", """
+                        Calc second = new Calc();
+                        assertEquals(3, second.three());
+                """);
+    }
+
+    /** The fixture of probe F with the given statements as the body of the second test case, in the given folder. */
+    private TokensFixture calcTestWithTwoTestCasesOfOneName(String folder, String secondBody) throws IOException {
+        TokensFixture fixture = new TokensFixture(tempDir.resolve(folder));
         writeCalc(fixture);
         fixture.write("src/test/java/com/acme/CalcTest.java", """
                 package com.acme;
@@ -1096,11 +1179,9 @@ class OwnTestClassTokensTest {
 
                     @ParameterizedTest
                     public void value(int factor) {
-                        Calc second = new Calc();
-                        assertEquals(3, second.three());
-                    }
+                %s    }
                 }
-                """);
+                """.formatted(secondBody));
         return fixture;
     }
 
@@ -1232,6 +1313,14 @@ class OwnTestClassTokensTest {
 
     /** The same for the first oracle of the test class that the given condition accepts. */
     private List<JsonNode> inferenceSteps(TokensFixture fixture, String testClassIdentifier, Predicate<OracleDatapoint> which) throws Exception {
+        return inference(fixture, testClassIdentifier, which).steps();
+    }
+
+    /** The token steps the inference sends, and the errors it returns (by test prefix, then target). */
+    private record Inference(List<JsonNode> steps, Map<String, ? extends Map<String, List<String>>> errors) {}
+
+    /** The inference of the first oracle of the test class that the given condition accepts (see {@link #inferenceSteps}). */
+    private Inference inference(TokensFixture fixture, String testClassIdentifier, Predicate<OracleDatapoint> which) throws Exception {
         TestClazzDatapoints<OracleDatapoint> testClass = oraclesTestClass(fixture, testClassIdentifier);
         OracleDatapoint datapoint = testClass.datapoints().stream().filter(which).findFirst().orElseThrow();
         List<String> tokens = Antlr4Utils.tokenizeSnippet(datapoint.target());
@@ -1249,12 +1338,12 @@ class OwnTestClassTokensTest {
         });
         server.start();
         try {
-            TokensUtils.generateInference(fixture.repoRoot(), nextTokenPath, "http://127.0.0.1:" + server.getAddress().getPort() + "/",
+            var result = TokensUtils.generateInference(fixture.repoRoot(), nextTokenPath, "http://127.0.0.1:" + server.getAddress().getPort() + "/",
                     new TestClazzDatapoints<>(testClass.junitVersion(), testClass.testClass(), testClass.focalClass(), List.of(datapoint)));
+            return new Inference(steps, result.getValue1());
         } finally {
             server.stop(0);
         }
-        return steps;
     }
 
     /** The test class record of the oracles dataset with the given identifier. */

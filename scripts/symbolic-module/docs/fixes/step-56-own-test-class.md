@@ -38,7 +38,8 @@
   `TestClassScopeTest`, `TestUtilsSplitTest` (1 test each), `test_candidates_check.py` (3 tests); items 3 and 7:
   `TokensUtils.java` (the removal of the generated and own class names after the catch, `isDeclaredInOwnTestClass` in
   the catches of the method collectors, the javadoc of `isTestMethodOfOwnTestClass`), `LeakFiltersFailClosedTest` (new,
-  3 tests)
+  3 tests); item 8: `TokensUtils.java` (`targetPosition` by name and signature, `signatureAsTheSplitClassWritesIt`),
+  `OwnTestClassTokensTest` (2 tests), `TestPrefixMethodTest` (2 tests)
 
 ## Problem
 
@@ -439,9 +440,8 @@ error and the model is not called. On the full corpus run `sel2-off` (38 project
 scratch program before the change) every datapoint whose name is unique in its prefix class has the signature of that
 method as written by the split class (10,138), and each of the 7 others (two test classes, jansi `AnsiTest` and weld
 `ActivateScopesTest`: test cases of one name with other parameters) has exactly one method of its name with its
-signature: these 7 are the datapoints this item changes there. The split class is still read by name to locate the
-target (`targetPosition`): with several split tests of the name it finds none and the stage falls back, as before, to
-the local variables at the top level of the test prefix (message `TARGET_POSITION_NOT_FOUND` recorded).
+signature: these 7 are the datapoints this item changes there. The split class was still read by name to locate the
+target (`targetPosition`): item 8 below.
 
 Tests (`OwnTestClassTokensTest`): `theDatapointOfAMethodLeftWholeIsMadeFromThatMethodWhenAHelperHasItsName` and its
 `AtInference` (the fixture of probe A, the helper returning a value so that it can be offered after `assertTrue(`: the
@@ -505,6 +505,36 @@ of the prefix class extended to `<own>STARNormalizedTest`). Before the change th
 that names the normalized class fail (a name form, exit 0, or no problem of structure) and so does the mark test. On the
 tokens datasets of the full corpus run `sel2-off` (one file per project), no datapoint and no class record holds the
 name of the normalized class of its own test class outside the file paths (see the report of the fix wave).
+
+**Item 8, the position of the target found by name and signature** (from the observation of item 1).
+`TokensUtils.targetPosition` took the methods of the split class with the name of the test prefix and gave up unless
+there was exactly one: with two split tests of one name the stage fell back to the local variables of the top level of
+the test prefix and recorded `TARGET_POSITION_NOT_FOUND`, so a variable declared in a nested block that holds the target
+was not offered. Now it takes, of several methods of the name, the one whose signature is the `signature` of the test
+prefix record of the datapoint (`targetTestPrefix`, given by both entry points; nothing else in the two loops changes),
+with the function `testPrefixMethod` uses (`signatureAsTheSplitClassWritesIt`, extracted from it unchanged: the
+renaming of the prefix class does not apply to a node of the file of a split class, so the signature there is the text
+as printed); one method of the name is taken as before, without comparing; several and none (or more than one) with the
+signature: empty, as before, and the stage falls back with its message (the method never throws). On `sel2-off`
+(scratch, the same 38 projects): every datapoint whose name is unique in its split class has its signature there
+(10,138), and each of the 7 others has exactly one method of its name with its signature in the split class; no
+signature of a method of a split class is changed by the renaming of the prefix class. With the target located, the
+declarations in scope at the target are offered (`TargetScope`): the variables of the enclosing blocks, the variable of
+an enclosing `for`, and the parameters of the method, which the fallback does not collect.
+Not changed, found by the tests of this item: the datapoint of a method left whole never has its target located, with
+or without a helper of its name, because the prefix class keeps that method whole, its target included
+(`TestUtils.splitTest`), so it is not the split test without its target that `TargetScope.targetPosition` compares (it has as
+many statements as the split test, not one fewer); such a datapoint always takes the fallback, which is also why its parameters are not
+offered (see "Not changed" in the tests of fix round 2). No test for it here.
+Tests: `OwnTestClassTokensTest.theTargetOfOneOfTwoTestCasesOfOneNameIsLocatedInItsOwnSplitTest` and its `AtInference`
+(the fixture of probe F, the target of the second test case inside a `for` that declares `inner`: `inner` offered after
+`assertEquals(3,`, no `TARGET_POSITION_NOT_FOUND` for either datapoint, no target token missing, the first datapoint
+offered its own `first` and neither `second` nor `inner`; a scratch run of the fixture with the jar of before and of
+after this item: the first datapoint byte for byte the same, the second offered `inner`, `i` and `factor` after
+`assertEquals(` and `assertEquals(3,`); `TestPrefixMethodTest`: of two split tests of the name the target is located in
+the one with the signature, and with no method of that signature the result is empty. Before the change the two
+end-to-end tests fail (`Unexpected token: inner` after `assertEquals(3,`; `inner` not offered at inference) and the
+unit tests do not compile (`targetPosition` took no test prefix record).
 
 **Item 7, a sentence wider than the code** (review M9): the javadoc of `TokensUtils.isTestMethodOfOwnTestClass` and
 "Lists of members" above said that every list of methods takes the filter; the methods imported statically do not, and

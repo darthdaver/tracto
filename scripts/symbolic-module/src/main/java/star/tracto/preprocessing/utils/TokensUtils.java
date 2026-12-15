@@ -413,7 +413,7 @@ public class TokensUtils {
                             clazzDatapointsErrors.get(testPrefix.getNameAsString()).putIfAbsent("targetFound", new ArrayList<>());
                             clazzDatapointsErrors.get(testPrefix.getNameAsString()).putIfAbsent("targetMissing", new ArrayList<>());
                             // Setup the root token identifiers amd references collector
-                            setUpRootTokenIdentifiers(tcCu, testPrefix, targetAssertion, targetPosition(splitTestCu, testPrefix));
+                            setUpRootTokenIdentifiers(tcCu, testPrefix, targetAssertion, targetPosition(splitTestCu, testPrefix, targetTestPrefix));
                             setupRootTokenReferences(rootTokenReferencesCollector, rootTokenIdentifiersCollector);
                             TokenIdentifiersCollector currentTokenIdentifiersCollector = cloneRootTokenIdentifiers();
                             TokenReferencesCollector currentTokenReferences = new TokenReferencesCollector(); //cloneRootTokenReferences();
@@ -831,7 +831,7 @@ public class TokensUtils {
                             // Setup error map for the test case
                             clazzDatapointsErrors.get(testPrefix.getNameAsString()).putIfAbsent(targetAssertion, new ArrayList<>());
                             // Setup the root token identifiers amd references collector
-                            setUpRootTokenIdentifiers(tcCu, testPrefix, targetAssertion, targetPosition(splitTestCu, testPrefix));
+                            setUpRootTokenIdentifiers(tcCu, testPrefix, targetAssertion, targetPosition(splitTestCu, testPrefix, targetTestPrefix));
                             setupRootTokenReferences(rootTokenReferencesCollector, rootTokenIdentifiersCollector);
                             TokenIdentifiersCollector currentTokenIdentifiersCollector = cloneRootTokenIdentifiers();
                             TokenReferencesCollector currentTokenReferences = new TokenReferencesCollector(); //cloneRootTokenReferences();
@@ -3990,9 +3990,7 @@ public class TokensUtils {
             return named.stream().findFirst();
         }
         for (MethodDeclaration method : named) {
-            String signature = JavaParserUtils.getCallableSignature(method);
-            String written = TestUtils.prefixClassRenaming(method).map(names -> names.apply(signature)).orElse(signature);
-            if (written.equals(testPrefix.signature())) {
+            if (signatureAsTheSplitClassWritesIt(method).equals(testPrefix.signature())) {
                 return Optional.of(method);
             }
         }
@@ -4001,15 +3999,44 @@ public class TokensUtils {
     }
 
     /**
-     * Locates the position of the target of a test prefix ({@link TargetScope#targetPosition}), from the split test case
-     * with the same name.
+     * The signature of a method of the split or the prefix class as the split class writes it, the text of the
+     * {@code signature} of a test prefix of the oracles dataset ({@link JavaParserUtils#getCallableSignature}): for a
+     * method of the prefix class, the name of the prefix class renamed into the name of the split class
+     * ({@link TestUtils#prefixClassRenaming}); for a method of the split class, the signature as it is (no renaming
+     * applies to a node of the file of a split class).
      */
-    private static Optional<Node> targetPosition(Optional<CompilationUnit> splitTestCu, MethodDeclaration testPrefix) {
+    private static String signatureAsTheSplitClassWritesIt(MethodDeclaration method) {
+        String signature = JavaParserUtils.getCallableSignature(method);
+        return TestUtils.prefixClassRenaming(method).map(names -> names.apply(signature)).orElse(signature);
+    }
+
+    /**
+     * Locates the position of the target of a test prefix ({@link TargetScope#targetPosition}), from the split test case
+     * of the datapoint: the method of the split class with the name of the test prefix; when several have that name, the
+     * one whose signature is the {@code signature} of the test prefix record of the datapoint (as {@link #testPrefixMethod}
+     * compares it; fix wave 2, item 8). Before, the method with the name only: with two methods of the name in the split
+     * class (two test cases of one name) the position was not found, and the stage fell back to the local variables of
+     * the top level of the test prefix ({@link #TARGET_POSITION_NOT_FOUND}). (The target of a method left whole is never
+     * located: the prefix class keeps that method whole, its target included.)
+     *
+     * @param splitTestCu the split class, if it could be parsed
+     * @param testPrefix the method of the prefix class the datapoint is made from
+     * @param datapointTestPrefix the test prefix record of the datapoint
+     * @return the block (or switch entry) of the test prefix that contained the target; empty when the split class is
+     * missing, when no method of the split class has the name, when several have it and not exactly one has the
+     * signature, or when {@link TargetScope#targetPosition} does not locate it
+     */
+    static Optional<Node> targetPosition(Optional<CompilationUnit> splitTestCu, MethodDeclaration testPrefix, Callable datapointTestPrefix) {
         Optional<TypeDeclaration<?>> splitTestClass = splitTestCu.flatMap(CompilationUnit::getPrimaryType);
         if (splitTestClass.isEmpty()) {
             return Optional.empty();
         }
         List<MethodDeclaration> splitTestCases = splitTestClass.get().getMethodsByName(testPrefix.getNameAsString());
+        if (splitTestCases.size() > 1) {
+            splitTestCases = splitTestCases.stream()
+                    .filter(method -> signatureAsTheSplitClassWritesIt(method).equals(datapointTestPrefix.signature()))
+                    .toList();
+        }
         if (splitTestCases.size() != 1) {
             return Optional.empty();
         }
