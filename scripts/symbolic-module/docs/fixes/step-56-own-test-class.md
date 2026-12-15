@@ -320,7 +320,7 @@ in a new datapoint a count above 0 is another difference; and it counts the same
 `testCases`) and in the focalClass record of the line of a class (`testClassPrefixClassNamed`,
 `focalClassPrefixClassNamed`): in the new folder a count above 0 is a problem of structure, whatever the md5s. The same
 guard for the name of the normalized class of the own test class (fix wave 2, item 6: the md5s of the forms reduce all
-three generated forms, so a new string with `<own>_NormalizedTest` passed as a name form): `normalizedClassNamed` on
+three generated forms, so a new string with `<own>STARNormalizedTest` passed as a name form): `normalizedClassNamed` on
 the line of a datapoint (its strings and candidates outside the fields `filePath` and `prefixFilePath`), another
 difference above 0 in the new folder (`field normalizedClassNamed`, also under rule 4), and
 `testClassNormalizedClassNamed`, `focalClassNormalizedClassNamed` on the line of a class, a problem of structure above 0
