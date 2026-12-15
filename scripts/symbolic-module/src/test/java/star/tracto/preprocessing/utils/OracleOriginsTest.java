@@ -316,7 +316,7 @@ class OracleOriginsTest {
                 """);
 
         assertEquals(List.of(testCase("t", null, "run(Runnable)")), normalized.origins());
-        // The census: the row of the lambda is judged on its own, the row of the helper is excluded
+        // The census: the row of the lambda has no origin, the row of the helper has its signature; both are eligible
         repo.refreshParser();
         Pair<Path, Path> pair = Pair.with(normalized.path(), repo.root.resolve("src/test/java/pkg/CalcTest.java"));
         List<CensusRow> rows = OracleCensus.list(SELECTING, repo.root, List.of(pair),
@@ -326,7 +326,8 @@ class OracleOriginsTest {
         assertNull(rows.get(0).excluded());
         assertTrue(rows.get(0).eligible());
         assertEquals("run(Runnable)", rows.get(1).inlinedFrom());
-        assertEquals(CensusRow.INLINED_FROM_HELPER_METHOD, rows.get(1).excluded());
+        assertNull(rows.get(1).excluded());
+        assertTrue(rows.get(1).eligible());
     }
 
     /**

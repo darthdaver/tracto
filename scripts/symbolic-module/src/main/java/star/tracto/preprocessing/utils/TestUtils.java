@@ -1679,6 +1679,16 @@ public class TestUtils {
             TestClazz testClassTracto = processTestClass(testClass, testFilePath, testPrefixFilePath, repoRootPath, distributedMethods);
             // Process focal class
             Clazz focalClazz = processFocalClass(focalClass, sourceFilePath, repoRootPath);
+            // The methods and constructors of the class (and of the types nested in it) whose bodies are hidden in the
+            // invoked methods of a test prefix (design item 25), judged before the loop below removes the target of each
+            // test case from this tree: a hook left whole whose one assertion is its target holds no assertion once its
+            // datapoint is built (identity, membership only)
+            Set<CallableDeclaration<?>> hiddenBodies = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (Object callable : testClass.findAll(CallableDeclaration.class)) {
+                if (TestClassScope.bodyIsHidden((CallableDeclaration<?>) callable)) {
+                    hiddenBodies.add((CallableDeclaration<?>) callable);
+                }
+            }
             testClassOracleDatapointsBuilder.setJunitVersion(junitVersion.getVersion());
             testClassOracleDatapointsBuilder.setTestClass(testClassTracto);
             testClassOracleDatapointsBuilder.setFocalClass(focalClazz);
@@ -1761,7 +1771,7 @@ public class TestUtils {
                             tgtStatement.remove();
                         }
                     }
-                    Pair<Callable,List<Callable>> invokedMethodsPair = processInvokedMethods(repoSourcePath, focalClass, testClass, testCase, testsProcessingErrors, config);
+                    Pair<Callable,List<Callable>> invokedMethodsPair = processInvokedMethods(repoSourcePath, focalClass, testClass, testCase, testsProcessingErrors, config, hiddenBodies);
                     if (config.splitStrategy() == SplitStrategyType.ASSERTION && config.assertionStrategy() == AssertionStrategyType.MASK) {
                         // Mask the target statement
                         if (parentNode instanceof BlockStmt) {
@@ -2252,19 +2262,30 @@ public class TestUtils {
         testClazzBuilder.setPrefixFilePath(testPrefixFilePath.toString().replace(repoRootPath.toString(), ""));
         // Set test class fields
         testClazzBuilder.setFields(processFieldsFromTypeDeclaration(testClass));
-        // Set the list of all the test cases defined in the given test class
+        // Set the list of all the test cases defined in the given test class, every one without its body and its Javadoc
+        // (design item 25: the bodies of the split test cases hold their targets)
         List<MethodDeclaration> testCases = distributedMethods.getValue0();
         // TODO: Manage invoked methods recursion in the improved version of the dataset. In the current
         //       version the invoked methods are set to null.
-        testClazzBuilder.setTestCases(testCases.stream().map(m -> processCallable(testClass, m, null)).collect(Collectors.toList()));
+        testClazzBuilder.setTestCases(testCases.stream().map(m -> withoutBody(processCallable(testClass, m, null))).collect(Collectors.toList()));
         // Set the list of all the setup & tear down methods defined in the given test class
         HashMap<String, MethodDeclaration> setupTearDownMethods = distributedMethods.getValue1();
-        testClazzBuilder.setSetupTearDownMethods(setupTearDownMethods.values().stream().map(m -> processCallable(testClass, m, null)).collect(Collectors.toList()));
+        testClazzBuilder.setSetupTearDownMethods(setupTearDownMethods.values().stream().map(m -> recordOfTestClassMethod(testClass, m)).collect(Collectors.toList()));
         // Set the list of all the auxiliary methods defined in the given test class
         HashMap<String, MethodDeclaration> auxiliaryMethods = distributedMethods.getValue2();
-        testClazzBuilder.setAuxiliaryMethods(auxiliaryMethods.values().stream().map(m -> processCallable(testClass, m, null)).collect(Collectors.toList()));
+        testClazzBuilder.setAuxiliaryMethods(auxiliaryMethods.values().stream().map(m -> recordOfTestClassMethod(testClass, m)).collect(Collectors.toList()));
         // Generate and return the test class
         return testClazzBuilder.build();
+    }
+
+    /**
+     * The record of a set-up, tear-down or auxiliary method in the class record of a datapoint: without its body and its
+     * Javadoc when {@link TestClassScope#bodyIsHidden} (a method that holds an assertion, the stub the split leaves for an
+     * overriding test case), the full record otherwise (design item 25).
+     */
+    private static Callable recordOfTestClassMethod(TypeDeclaration testClass, MethodDeclaration method) {
+        Callable record = processCallable(testClass, method, null);
+        return TestClassScope.bodyIsHidden(method) ? withoutBody(record) : record;
     }
 
     /**
@@ -2564,9 +2585,23 @@ public class TestUtils {
         return relatedTypeDeclarations;
     }
 
-    private static Pair<Callable,List<Callable>> processInvokedMethods(Path repoSourcePath, TypeDeclaration focalClass, TypeDeclaration testClass, MethodDeclaration testCase, HashMap<String, HashMap<String, List<String>>> testsProcessingErrors, OraclesDatasetConfig config) {
+    /**
+     * The methods and constructors a test prefix invokes, and the focal method among them. The record of a method or
+     * constructor of the test class (a form of it, or a type nested in it: {@link TestClassScope#isOfTestClass}) whose
+     * body is hidden ({@link TestClassScope#bodyIsHidden}) is written without its body and its Javadoc, once the
+     * duplicates are removed (design item 25).
+     *
+     * @param hiddenBodies the callables of the test class whose bodies are hidden, judged before any target was removed
+     *                     from the tree of the test class (identity); a callable of another tree is judged here
+     */
+    private static Pair<Callable,List<Callable>> processInvokedMethods(Path repoSourcePath, TypeDeclaration focalClass, TypeDeclaration testClass, MethodDeclaration testCase, HashMap<String, HashMap<String, List<String>>> testsProcessingErrors, OraclesDatasetConfig config, Set<CallableDeclaration<?>> hiddenBodies) {
         // Define list of methods invoked in the test case
         List<Callable> invokedMethods = new ArrayList<>();
+        // The records of the methods and constructors of the test class (or of a type nested in it) whose bodies are
+        // hidden (design item 25); hidden once the duplicates are removed (membership only)
+        Set<Callable> hiddenRecords = new HashSet<>();
+        String ownClassName = testClass.getNameAsString();
+        String ownPackage = JavaParserUtils.getPackageNameFromTypeDeclaration(testClass).orElse("");
         // Define the focal method to find. Initially null.
         Callable focalMethod = null;
         // Get the name of the test case
@@ -2762,7 +2797,12 @@ public class TestUtils {
                                 // Create the focal method
                                 // TODO: Manage invoked methods recursion in the improved version of the dataset. In the current
                                 //       version the invoked methods are set to null.
-                                invokedMethods.add(processCallable(invokedClass, invokedMethod, null));
+                                Callable invokedRecord = processCallable(invokedClass, invokedMethod, null);
+                                invokedMethods.add(invokedRecord);
+                                if (TestClassScope.isOfTestClass(invokedMethod, ownClassName, ownPackage)
+                                        && (hiddenBodies.contains(invokedMethod) || TestClassScope.bodyIsHidden(invokedMethod))) {
+                                    hiddenRecords.add(invokedRecord);
+                                }
                                 // Update focal method
                                 if (invokedClass.equals(focalClass)) {
                                     focalMethod = invokedMethods.get(invokedMethods.size() - 1);
@@ -2832,8 +2872,12 @@ public class TestUtils {
             // logger.error(errMsg);
             testsProcessingErrors.get(testClassName).get(testName).add(errMsg + " | " + e.getMessage());
         }
-        // Remove duplicates from the list of invoked methods and return the focal method and the set of invoked methods (as list)
-        return new Pair<>(focalMethod, new ArrayList<>(new LinkedHashSet<>(invokedMethods)));
+        // Remove duplicates from the list of invoked methods, then hide the bodies of the methods of the test class (after:
+        // two records that differ only by their bodies stay two records, in their order), and return the focal method and
+        // the set of invoked methods (as list)
+        List<Callable> distinctInvokedMethods = new ArrayList<>(new LinkedHashSet<>(invokedMethods));
+        distinctInvokedMethods.replaceAll(record -> hiddenRecords.contains(record) ? withoutBody(record) : record);
+        return new Pair<>(focalMethod, distinctInvokedMethods);
     }
 
     /**
@@ -2916,6 +2960,20 @@ public class TestUtils {
         callableBuilder.setParameters(parameters);
         // Build the method and return it
         return callableBuilder.build();
+    }
+
+    /**
+     * The record of a method or constructor without its body and its Javadoc (design item 25), written as the records of
+     * the library methods already are ({@link #processMethodCallExpr}: {@code "body": null}, {@code "javadoc": ""}); every
+     * other component is the one of the given record. Used for the methods of the test class of a datapoint whose body
+     * is hidden ({@link TestClassScope#bodyIsHidden}).
+     *
+     * @param callable the record of a method or constructor
+     * @return the same record without body and Javadoc
+     */
+    static Callable withoutBody(Callable callable) {
+        return new Callable(callable.identifier(), callable.annotations(), callable.modifiers(), callable.signature(),
+                callable.thrownExceptions(), callable.parameters(), callable.returnType(), "", null, callable.invokedMethods());
     }
 
     /**

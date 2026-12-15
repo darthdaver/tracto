@@ -2,6 +2,10 @@ package star.tracto.preprocessing.utils;
 
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParserConfiguration;
+import com.github.javaparser.StaticJavaParser;
+import com.github.javaparser.ast.CompilationUnit;
+import com.github.javaparser.ast.body.CallableDeclaration;
+import com.github.javaparser.ast.body.ConstructorDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
@@ -22,8 +26,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Tests the members visible within a test class ({@link TestClassScope}): the fields and methods inherited from its
- * ancestors following the access rules of Java, and the methods collected one by one when the test class cannot be
- * resolved as a whole.
+ * ancestors following the access rules of Java, the methods collected one by one when the test class cannot be
+ * resolved as a whole, and the methods of the test class whose bodies the datasets hide (design item 25).
  */
 class TestClassScopeTest {
 
@@ -275,5 +279,133 @@ class TestClassScopeTest {
         assertTrue(datapointMethod.isDeclaredBy(original.get(0)), "the same method in the original class");
         assertFalse(datapointMethod.isDeclaredBy(original.get(1)), "an overload with other parameters");
         assertFalse(datapointMethod.isDeclaredBy(original.get(2)), "an overload with another parameter type");
+    }
+
+    // ------------------------------------------------------------------------------------------- hidden bodies (item 25)
+
+    /** The method of the given name of a class of one file, parsed without a symbol solver. */
+    private static MethodDeclaration method(String classSource, String name) {
+        return StaticJavaParser.parse(classSource).findAll(MethodDeclaration.class).stream()
+                .filter(m -> m.getNameAsString().equals(name)).findFirst().orElseThrow();
+    }
+
+    /** The one method of a class {@code FooTest} with the given member. */
+    private static MethodDeclaration member(String member) {
+        return StaticJavaParser.parse("class FooTest {\n" + member + "\n}").findAll(MethodDeclaration.class).get(0);
+    }
+
+    @Test
+    void anAssertionAnywhereInsideACallableIsHeld() {
+        assertTrue(TestClassScope.holdsAssertion(member("void check(int x) { assertEquals(1, x); }")), "a JUnit assertion");
+        assertTrue(TestClassScope.holdsAssertion(member("void check(boolean ok) { Assert.assertTrue(ok); }")), "a qualified assertion");
+        assertTrue(TestClassScope.holdsAssertion(member("void check() { fail(\"no\"); }")), "fail");
+        assertTrue(TestClassScope.holdsAssertion(member("void check(int x) { assert x > 0; }")), "an assert statement");
+        assertTrue(TestClassScope.holdsAssertion(member(
+                "void check(java.util.List<Object> items) { items.forEach(i -> assertNotNull(i)); }")), "inside a lambda");
+        assertTrue(TestClassScope.holdsAssertion(member("""
+                void check(int x) {
+                    Runnable r = new Runnable() {
+                        public void run() {
+                            assertEquals(2, x);
+                        }
+                    };
+                    r.run();
+                }""")), "inside an anonymous class");
+        assertTrue(TestClassScope.holdsAssertion(member("""
+                void check(int x) {
+                    if (x > 0) {
+                        for (int i = 0; i < x; i++) {
+                            { assertTrue(i < x); }
+                        }
+                    }
+                }""")), "inside a nested block");
+        ConstructorDeclaration constructor = StaticJavaParser.parse("class FooTest { FooTest() { assertTrue(true); } }")
+                .findAll(ConstructorDeclaration.class).get(0);
+        assertTrue(TestClassScope.holdsAssertion(constructor), "a constructor");
+
+        assertFalse(TestClassScope.holdsAssertion(member("void check2(int x) { check(x); }")), "a call to another helper");
+        assertFalse(TestClassScope.holdsAssertion(member("""
+                /** assertEquals(1, x); */
+                void check(int x) {
+                    // assertEquals(1, x);
+                    String s = "assertEquals(1, x);"; /* assert x > 0; */
+                }""")), "only in a comment or a string");
+        assertFalse(TestClassScope.holdsAssertion(member("void empty() {}")), "an empty body");
+        assertFalse(TestClassScope.holdsAssertion(member("abstract void none();")), "no body");
+    }
+
+    @Test
+    void theBodyOfATestMethodOrOfACallableWithAnAssertionIsHidden() {
+        assertTrue(TestClassScope.bodyIsHidden(member("@Test void t() { run(); }")), "a test method without assertion");
+        assertTrue(TestClassScope.bodyIsHidden(member("void check(int x) { assertEquals(1, x); }")), "a helper with an assertion");
+        assertTrue(TestClassScope.bodyIsHidden(member("@BeforeEach void setUp() { assertNotNull(calc); }")),
+                "a set-up method with an assertion");
+        assertTrue(TestClassScope.bodyIsHidden(member("public void testOld() { assertEquals(9, calc.add(4, 5)); }")),
+                "a test whose test annotation is commented out (it holds an assertion)");
+        CallableDeclaration<?> constructor = StaticJavaParser.parse("class FooTest { FooTest() { assertTrue(true); } }")
+                .findAll(ConstructorDeclaration.class).get(0);
+        assertTrue(TestClassScope.bodyIsHidden(constructor), "a constructor with an assertion");
+
+        assertFalse(TestClassScope.bodyIsHidden(member("int twice(int x) { return x * 2; }")), "a helper without assertion");
+        assertFalse(TestClassScope.bodyIsHidden(member("@BeforeEach void setUp() { calc = new Calc(); }")),
+                "a set-up method without assertion");
+        assertFalse(TestClassScope.bodyIsHidden(StaticJavaParser.parse("class FooTest { FooTest() { calc = new Calc(); } }")
+                .findAll(ConstructorDeclaration.class).get(0)), "a constructor without assertion");
+        String stub = """
+                @Override
+                public void shouldSub() {
+                    System.out.println("Method Overriding!");
+                }""";
+        // The stub of the split is a test method of a split or prefix class (rule (d) of isTestMethodOfTestClass), and
+        // only there
+        assertFalse(TestClassScope.bodyIsHidden(member(stub)), "the statement of the stub outside a split or prefix class");
+        assertTrue(TestClassScope.bodyIsHidden(method("class FooTest_SplitTest {\n" + stub + "\n}", "shouldSub")),
+                "the stub in the split class");
+        assertTrue(TestClassScope.bodyIsHidden(method("class FooTest_SplitTestPrefix {\n" + stub + "\n}", "shouldSub")),
+                "the stub in the prefix class");
+    }
+
+    @Test
+    void aCallableOfAFormOfTheTestClassOrOfATypeNestedInItIsOfTheTestClass() {
+        String source = """
+                package tests;
+                public class %1$s {
+                    void helper() {}
+                    %1$s() {}
+                    static class Inner {
+                        Inner() {}
+                        class Deeper {
+                            void probe() {}
+                        }
+                    }
+                    void withLocal() {
+                        Object o = new Object() {
+                            void anonymous() {}
+                        };
+                        class Local {
+                            void local() {}
+                        }
+                    }
+                }
+                """;
+        for (String form : List.of("FooTest", "FooTest_NormalizedTest", "FooTest_SplitTest", "FooTest_SplitTestPrefix")) {
+            CompilationUnit cu = StaticJavaParser.parse(source.formatted(form));
+            for (CallableDeclaration<?> callable : cu.findAll(CallableDeclaration.class)) {
+                assertTrue(TestClassScope.isOfTestClass(callable, "FooTest_SplitTest", "tests"),
+                        callable.getNameAsString() + " of " + form);
+            }
+        }
+        // Another class, another package, a class whose name only contains the name, a callable without a declaring type
+        for (String other : List.of("package tests; class OtherTest { void helper() {} }",
+                "package elsewhere; class FooTest_SplitTest { void helper() {} }",
+                "package tests; class FooTestHelper { void helper() {} }",
+                "package tests; class FooTest_SplitTestX { void helper() {} }")) {
+            MethodDeclaration helper = method(other, "helper");
+            assertFalse(TestClassScope.isOfTestClass(helper, "FooTest_SplitTest", "tests"), other);
+        }
+        assertFalse(TestClassScope.isOfTestClass(new ConstructorDeclaration("FooTest_SplitTest"), "FooTest_SplitTest", "tests"),
+                "a declaration that is not in a class (the default constructor the module builds)");
+        assertTrue(TestClassScope.isOfTestClass(method("class FooTest { void helper() {} }", "helper"), "FooTest_SplitTest", ""),
+                "the default package");
     }
 }

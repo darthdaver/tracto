@@ -224,12 +224,70 @@ class OracleSelectionTest {
                 .statistics();
 
         assertEquals(5, statistics.get("assertionsListed"));
-        assertEquals(1, statistics.get("assertionsEligible"));
-        assertEquals(Map.of(CensusRow.INLINED_FROM_HELPER_METHOD, 2, CensusRow.NAMES_OWN_TEST_CLASS, 1,
-                CensusRow.TEST_CASE_LEFT_WHOLE, 1), statistics.get("assertionsExcluded"));
+        // The two rows copied from the helper are eligible (design item 25)
+        assertEquals(3, statistics.get("assertionsEligible"));
+        assertEquals(Map.of(CensusRow.NAMES_OWN_TEST_CLASS, 1, CensusRow.TEST_CASE_LEFT_WHOLE, 1), statistics.get("assertionsExcluded"));
         // With new tests only the excluded rows of the new tests are counted
-        assertEquals(Map.of(CensusRow.INLINED_FROM_HELPER_METHOD, 1, CensusRow.NAMES_OWN_TEST_CLASS, 1),
-                withNewTests.get("assertionsExcluded"));
+        assertEquals(Map.of(CensusRow.NAMES_OWN_TEST_CLASS, 1), withNewTests.get("assertionsExcluded"));
+    }
+
+    @Test
+    void theRowsCopiedFromAHelperAndTheRowsOfUnknownOriginAreCounted() throws IOException {
+        Pair<Path, Path> pair = normalized("pkg/ATest.java", """
+                private void check(int x) {
+                    assertEquals(1, x);
+                    assertTrue(x > 0);
+                }
+
+                @Override
+                public void onValue(int value) {
+                    check(value);
+                    assertEquals(3, value);
+                }
+
+                @Test
+                public void t() {
+                    int a = 1;
+                    check(a);
+                    assertTrue(a > 0);
+                }
+
+                @Test
+                public void u() {
+                    int b = 1;
+                    check(b);
+                }
+                """);
+        OraclesDatasetConfig config = new ConfigBuilder().selection(SELECTION).build();
+        Path newTests = Files.writeString(tempDir.resolve("new-tests.txt"), "pkg.ATest#t\n");
+        Map<Path, List<OracleOrigins.TestCase>> noOrigins = Map.of();
+
+        Map<String, Object> statistics = OracleSelection.of(config, repo.root, List.of(pair), origins, Optional.empty(), "p")
+                .statistics();
+        Map<String, Object> withNewTests = OracleSelection.of(config, repo.root, List.of(pair), origins, Optional.of(newTests), "p")
+                .statistics();
+        Map<String, Object> unknown = OracleSelection.of(config, repo.root, List.of(pair), noOrigins, Optional.empty(), "p")
+                .statistics();
+        Map<String, Object> unknownWithNewTests = OracleSelection.of(config, repo.root, List.of(pair), noOrigins, Optional.of(newTests), "p")
+                .statistics();
+
+        // onValue (left whole: one row, its last assertion, written in the method), t (two copies and its own), u (two
+        // copies)
+        assertEquals(6, statistics.get("assertionsListed"));
+        assertEquals(4, statistics.get("assertionsFromHelperMethods"));
+        assertEquals(0, statistics.get("assertionsOfUnknownOrigin"));
+        // With new tests only the rows of the new tests are counted
+        assertEquals(2, withNewTests.get("assertionsFromHelperMethods"));
+        assertEquals(0, withNewTests.get("assertionsOfUnknownOrigin"));
+        // Without the origins of the class every row has an unknown origin, excluded or not
+        assertEquals(0, unknown.get("assertionsFromHelperMethods"));
+        assertEquals(6, unknown.get("assertionsOfUnknownOrigin"));
+        assertEquals(0, unknownWithNewTests.get("assertionsFromHelperMethods"));
+        assertEquals(3, unknownWithNewTests.get("assertionsOfUnknownOrigin"));
+        // The keys follow the excluded rows and are always present
+        List<String> keys = List.copyOf(statistics.keySet());
+        assertEquals(keys.indexOf("assertionsExcluded") + 1, keys.indexOf("assertionsFromHelperMethods"));
+        assertEquals(keys.indexOf("assertionsExcluded") + 2, keys.indexOf("assertionsOfUnknownOrigin"));
     }
 
     // ------------------------------------------------------------------------------------------- helpers

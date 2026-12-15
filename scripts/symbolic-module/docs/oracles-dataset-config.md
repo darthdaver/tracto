@@ -78,6 +78,22 @@ To understand the keys, it helps to know the three phases of `OraclesDataset.gen
    becomes the **target** (what the model must generate), and the rest becomes the **test prefix** (the model input),
    together with contextual information about the test class, the focal class and the invoked methods.
 
+**What a datapoint shows of its own test class** (design item 25, since 2026-12-15; with or without a selection). The
+record of a method or constructor of the test class is written **without its body and without its Javadoc**
+(`"body": null`, `"javadoc": ""`, as the records of library methods already are; every other field as before) when it
+is a test method of the class (a test case, its split copies, the stub the split leaves for an overriding test case:
+`TestClassScope.isTestMethodOfTestClass`) or when it holds an assertion (a call named like a JUnit assertion, `fail`
+included, or an `assert` statement, anywhere inside it, lambdas and anonymous classes included:
+`TestClassScope.holdsAssertion`). In the class record, every record of `testCases` is written so; a record of
+`setupTearDownMethods` or `auxiliaryMethods` when that rule applies (a helper or a set-up method with an assertion, a
+test whose test annotation is commented out, the stub of the split, which is then a record with `@Override`, `void`,
+no parameter and no body). In the `invokedMethods` of a test prefix, the rule applies to a method or constructor
+declared in a form of the test class (original, normalized, split or prefix class, in the package of the test class)
+or in a type nested in it at any depth (`TestClassScope.isOfTestClass`); it is judged on the split class before the
+targets are removed from it, and applied after the removal of the duplicates (the records and their order are those
+of before). Helpers and set-up methods without assertion are written in full. So no datapoint shows an oracle through
+the body of another method of its class, in particular an oracle the normalization copied from a helper.
+
 ## Keys in detail
 
 ### `split`: where test cases are split
@@ -312,15 +328,16 @@ An ignored test case (`@Ignore`, `@Disabled`) has no row. A test case annotated 
 has parameters is not split: a full run builds one datapoint for its last assertion, named `<test>`; the census lists
 that assertion as one row with the index `-1` (excluded, see below).
 
-`inlinedFrom` is the origin of the assertion: the signature of the helper method of the test class it was copied from
-by the normalization (which replaces a call to an auxiliary method with a copy of its body), for example
-`"check(Invocation)"`; for a helper called by a helper, the innermost one, whose body holds the statement. It is `null`
-for an assertion written in the test case, also inside an argument of the call to a helper (a lambda passed to the
-helper is bound to a variable before the copy of its body: it is the text of the caller, not of the helper). The
-normalization marks the statements it copies in memory only, and only with a selection (the normalized class is
-written as before, with or without it), and the census reads the normalized file: when the origins computed on the
-class in memory and the census do not agree on a test case (its name, the number of its rows), every row of that test
-case has `"inlinedFrom": "<unknown>"`.
+`inlinedFrom` is the origin of the assertion (information only: it excludes nothing, since the datapoints do not show
+the body of the helper, see "What a datapoint shows of its own test class" above): the signature of the helper method
+of the test class it was copied from by the normalization (which replaces a call to an auxiliary method with a copy of
+its body), for example `"check(Invocation)"`; for a helper called by a helper, the innermost one, whose body holds the
+statement. It is `null` for an assertion written in the test case, also inside an argument of the call to a helper (a
+lambda passed to the helper is bound to a variable before the copy of its body: it is the text of the caller, not of
+the helper). The normalization marks the statements it copies in memory only, and only with a selection (the
+normalized class is written as before, with or without it), and the census reads the normalized file: when the origins
+computed on the class in memory and the census do not agree on a test case (its name, the number of its rows), every
+row of that test case has `"inlinedFrom": "<unknown>"`.
 
 An assertion with a risk of leak is excluded: it keeps its row, with the reason in `excluded` (otherwise `null`), it is
 not eligible and has no key and no rank, so it is never selected and no datapoint is built for it (in a fine-tuning
@@ -332,16 +349,11 @@ written, and `inlinedFrom` is filled whatever the reason:
 2. `names-own-test-class`: the assertion names its own test class in code. The rule looks at the target as the row
    prints it: an identifier equal to the name of the test class, or to that name followed by the suffix of a
    normalized, split or split prefix class, counts; the same text inside a string, a character literal, a text block or
-   a comment does not, and neither does a longer identifier that only contains the name;
-3. `inlined-from-helper-method`: `inlinedFrom` is a signature: the helper stays in the class, and the datapoints of the
-   class describe it with its body, which shows the assertion;
-4. `origin-unknown`: `inlinedFrom` is `<unknown>`;
-5. `shown-by-method-of-test-class`: the text of the assertion is contained in the text of the body of a method of the
-   normalized test class, or of a type declared in it (at any depth of member types), that the datasets show: a method
-   with a body that is not a test method of the class for the tokens stage (a helper, a set-up method, a test whose
-   test annotation is commented out, a hook left whole). The two texts are printed without comments and without white
-   space, the assertion (before the renaming of the test class) without its final `;`: `assertEquals(a, b)` is found in
-   `Assert.assertEquals( a, /* x */ b );`.
+   a comment does not, and neither does a longer identifier that only contains the name.
+
+An assertion copied from a helper method, of unknown origin, or whose text is also in another method of its class is
+not excluded (design item 25, which replaced the three reasons of these cases of the first version of 2026-12-15):
+the datapoints do not show the bodies of those methods.
 
 **The rank.** The key of an eligible row is the SHA-256 (lowercase hexadecimal) of the seed, the project id, the file,
 the class, the test position, the test name and the index, separated by line feeds. Inside a group the eligible rows
@@ -358,7 +370,9 @@ identifier being `<test>_split_<index>`, or `<test>` for a test case left whole.
 |-----|---------|
 | `selection` | `seed`, `maxRank` (`null` with new tests), `rules` |
 | `assertionsListed`, `assertionsEligible`, `assertionsSelected` | numbers of rows |
-| `assertionsExcluded` | by reason (the five reasons of `excluded` above), the number of excluded rows that would be eligible otherwise (with new tests: the excluded rows of the new tests); `{}` when none |
+| `assertionsExcluded` | by reason (the two reasons of `excluded` above), the number of excluded rows that would be eligible otherwise (with new tests: the excluded rows of the new tests); `{}` when none |
+| `assertionsFromHelperMethods` | the number of rows whose `inlinedFrom` is a signature (copied from a helper method), excluded or not, among the same rows as `assertionsExcluded` (with new tests: the rows of the new tests); `0` when none |
+| `assertionsOfUnknownOrigin` | the number of rows whose `inlinedFrom` is `<unknown>`, counted alike; `0` when none |
 | `groups` | the number of groups of the eligible rows |
 | `testCasesNotListed`, `testCasesNotListedNames` | the test cases the census could not read (for example refused by the splitter): their number, and their names `<file>#<test>` |
 | `newTestsGiven` | the number of new tests given (the distinct lines of the file); absent without a file |

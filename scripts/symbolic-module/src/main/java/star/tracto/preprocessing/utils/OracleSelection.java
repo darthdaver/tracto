@@ -62,8 +62,8 @@ public final class OracleSelection {
      * @param normalizedAndOriginalPaths the pairs (normalized class file, original class file)
      * @param origins                    the origins of the rows of each normalized class, by normalized file, as the
      *                                   normalization computed them ({@link TestUtils.NormalizedTest#origins()}): the
-     *                                   rows copied from a helper method are excluded, and so are the rows of a test case
-     *                                   the origins do not cover ({@link OracleCensus#list})
+     *                                   census records them and counts the rows copied from a helper method and those of
+     *                                   a test case the origins do not cover ({@link OracleCensus#list})
      * @param newTestsPath               the "new tests" file; when present only its test cases are eligible and all of
      *                                   their assertions are selected, otherwise the ranks up to the {@code max-rank}
      * @param projectIdentifier          the identifier of the project (part of the seeded key)
@@ -201,8 +201,10 @@ public final class OracleSelection {
 
     /**
      * The numbers of the selection, for the statistics of the stage: the selection itself, the assertions listed,
-     * eligible, excluded (by reason, see {@link CensusRow#excluded}; those that today's rule alone would make eligible) and selected, the groups of the eligible ones, the test cases not listed (with their names), the new
-     * tests given (with a "new tests" file only) and not listed, and the classes the census could not read.
+     * eligible, excluded (by reason, see {@link CensusRow#excluded}; those that today's rule alone would make eligible),
+     * copied from a helper method and of unknown origin (counted alike, {@link OracleCensus.Census}) and selected, the
+     * groups of the eligible ones, the test cases not listed (with their names), the new tests given (with a "new tests"
+     * file only) and not listed, and the classes the census could not read.
      */
     public Map<String, Object> statistics() {
         Map<String, Object> selectionStatistics = new LinkedHashMap<>();
@@ -226,6 +228,8 @@ public final class OracleSelection {
         statistics.put("assertionsListed", rows.size());
         statistics.put("assertionsEligible", eligible);
         statistics.put("assertionsExcluded", new TreeMap<>(census.assertionsExcluded()));
+        statistics.put("assertionsFromHelperMethods", census.assertionsFromHelperMethods());
+        statistics.put("assertionsOfUnknownOrigin", census.assertionsOfUnknownOrigin());
         statistics.put("groups", groups.size());
         statistics.put("assertionsSelected", selected);
         statistics.put("testCasesNotListed", census.testCasesNotListed().size());

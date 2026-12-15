@@ -3,7 +3,6 @@ package star.tracto.preprocessing.utils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
-import com.github.javaparser.ast.body.BodyDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.stmt.Statement;
@@ -30,8 +29,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.function.BooleanSupplier;
-import java.util.regex.Pattern;
 
 /**
  * The census of a project: one row per assertion of its normalized test classes for which a full run would try to
@@ -41,15 +38,13 @@ import java.util.regex.Pattern;
  * does; a test case left whole gives one row for its last assertion, found and printed as the datapoint step does
  * ({@code TestUtils.processSplitTestClass}), with the index {@link CensusRow#WHOLE_TEST_CASE}. The origin of a row (the
  * helper method its statement was copied from, {@link CensusRow#inlinedFrom}) comes from the origins of the normalized
- * class in memory ({@link OracleOrigins}). A row with a risk of leak is excluded with its reason and not eligible
- * ({@link #excluded}): a test case left whole, a target that names the test class of its own ({@link OwnTestClass}), a
- * statement copied from a helper method or of unknown origin, a text shown by a method of the class.
+ * class in memory ({@link OracleOrigins}): a row copied from a helper is kept (the datapoints hide the body of the
+ * helper, design item 25). A row with a risk of leak is excluded with its reason and not eligible ({@link #excluded}):
+ * a test case left whole, a target that names the test class of its own ({@link OwnTestClass}).
  */
 final class OracleCensus {
 
     private static final Logger logger = LoggerFactory.getLogger(OracleCensus.class);
-
-    private static final Pattern WHITE_SPACE = Pattern.compile("\\s+");
 
     private OracleCensus() {
         throw new UnsupportedOperationException("This class cannot be instantiated.");
@@ -68,9 +63,15 @@ final class OracleCensus {
      * @param classesNotListed    the original files of the classes the census could not read (all their assertions are
      *                            missing), written like the {@code file} of a row; sorted, without duplicates. A class
      *                            read normally that has no assertion is not in the list
+     * @param assertionsFromHelperMethods the number of rows whose origin is a helper method ({@link CensusRow#inlinedFrom}
+     *                                    is a signature), excluded or not, among the rows that today's rule of
+     *                                    eligibility concerns (every row without a "new tests" file; with one, the rows
+     *                                    of its test cases)
+     * @param assertionsOfUnknownOrigin   the number of rows whose origin is {@link OracleOrigins#UNKNOWN}, counted alike
      */
     record Census(List<CensusRow> rows, List<String> testCasesNotListed, Set<String> newTestsNotListed,
-                  Map<String, Integer> assertionsExcluded, List<String> classesNotListed) {
+                  Map<String, Integer> assertionsExcluded, List<String> classesNotListed, int assertionsFromHelperMethods,
+                  int assertionsOfUnknownOrigin) {
     }
 
     /**
@@ -109,7 +110,6 @@ final class OracleCensus {
                 String clazz = packageName.isEmpty() ? simpleName : packageName + "." + simpleName;
                 String normalizedName = type.getNameAsString();
                 List<OracleOrigins.TestCase> originsOfClass = origins.get(pair.getValue0());
-                List<String> shownBodies = shownBodies(type);
                 List<MethodDeclaration> testCases = TestUtils.distributeMethods(type.getMethods()).getValue0();
                 for (int ordinal = 0; ordinal < testCases.size(); ordinal++) {
                     MethodDeclaration testCase = testCases.get(ordinal);
@@ -125,7 +125,7 @@ final class OracleCensus {
                         for (int index = 0; index < targets.size(); index++) {
                             rowsOfTestCase.add(row(clazz, file, normalizedName, testCase.getNameAsString(), ordinal,
                                     whole ? CensusRow.WHOLE_TEST_CASE : index, targets.get(index), inlinedFrom.get(index),
-                                    shownBodies, newTests));
+                                    newTests));
                         }
                         rows.addAll(rowsOfTestCase);
                     } catch (RuntimeException | StackOverflowError e) {
@@ -146,14 +146,24 @@ final class OracleCensus {
             notListedNewTests.remove(row.clazz() + "#" + row.test());
         }
         Map<String, Integer> excluded = new TreeMap<>();
+        int fromHelperMethods = 0;
+        int ofUnknownOrigin = 0;
         for (CensusRow row : rows) {
-            if (row.excluded() != null && inNewTests(newTests, row.clazz(), row.test())) {
+            if (!inNewTests(newTests, row.clazz(), row.test())) {
+                continue;
+            }
+            if (row.excluded() != null) {
                 excluded.merge(row.excluded(), 1, Integer::sum);
+            }
+            if (OracleOrigins.UNKNOWN.equals(row.inlinedFrom())) {
+                ofUnknownOrigin++;
+            } else if (row.inlinedFrom() != null) {
+                fromHelperMethods++;
             }
         }
         notListed.sort(null);
         return new Census(List.copyOf(rows), List.copyOf(notListed), notListedNewTests, Collections.unmodifiableMap(excluded),
-                List.copyOf(classesNotListed));
+                List.copyOf(classesNotListed), fromHelperMethods, ofUnknownOrigin);
     }
 
     /** Today's rule of eligibility: every test case without a "new tests" file, otherwise the test cases listed in it. */
@@ -224,17 +234,15 @@ final class OracleCensus {
      * group, the variant and the other fields come from the statement before the renaming.
      *
      * @param inlinedFrom the origin of the row ({@link CensusRow#inlinedFrom})
-     * @param shownBodies the texts of the bodies of the methods of the class that the datasets show ({@link #shownBodies})
      */
     private static CensusRow row(String clazz, String file, String normalizedName, String test, int ordinal, int index, Statement target,
-                                 String inlinedFrom, List<String> shownBodies, Optional<Set<String>> newTests) {
+                                 String inlinedFrom, Optional<Set<String>> newTests) {
         // The same steps as the generation of the datapoints: comments out, assigned assertion, printing
         removeComments(target);
         Statement assertion = AssignedAssertions.split(target).map(AssignedAssertions.Split::assertion).orElse(target);
         String printed = TestUtils.renameTestClass(TestUtils.printTarget(assertion), normalizedName,
                 NamingConvention.TEST_SPLIT_CLASS);
-        String excluded = excluded(index, OwnTestClass.namedIn(printed, normalizedName), inlinedFrom,
-                () -> isShown(assertion, shownBodies));
+        String excluded = excluded(index, OwnTestClass.namedIn(printed, normalizedName));
         boolean eligible = inNewTests(newTests, clazz, test) && excluded == null;
         return new CensusRow(clazz, file, test, ordinal, index, printed, AssertionKinds.group(assertion),
                 AssertionKinds.variant(assertion), eligible, excluded, inlinedFrom, null, null, false);
@@ -242,67 +250,21 @@ final class OracleCensus {
 
     /**
      * The reason why a row is excluded, the first that applies, or {@code null}: an oracle with a risk of leak is not
-     * generated (its row stays, with the reason).
+     * generated (its row stays, with the reason). The origin of a row excludes nothing (design item 25: the datapoints
+     * hide the bodies of the methods of the test class that hold an assertion).
      * <ol>
      *   <li>{@link CensusRow#TEST_CASE_LEFT_WHOLE}: the row of a test case left whole;</li>
-     *   <li>{@link CensusRow#NAMES_OWN_TEST_CLASS}: the target names its own test class ({@link OwnTestClass});</li>
-     *   <li>{@link CensusRow#INLINED_FROM_HELPER_METHOD}: the origin is a helper method;</li>
-     *   <li>{@link CensusRow#ORIGIN_UNKNOWN}: the origin is {@link OracleOrigins#UNKNOWN};</li>
-     *   <li>{@link CensusRow#SHOWN_BY_METHOD_OF_TEST_CLASS}: the text of the assertion is in the body of a method of the
-     *       class that the datasets show (asked only when no other reason applies).</li>
+     *   <li>{@link CensusRow#NAMES_OWN_TEST_CLASS}: the target names its own test class ({@link OwnTestClass}).</li>
      * </ol>
      */
-    private static String excluded(int index, boolean namesOwnTestClass, String inlinedFrom, BooleanSupplier shown) {
+    private static String excluded(int index, boolean namesOwnTestClass) {
         if (index == CensusRow.WHOLE_TEST_CASE) {
             return CensusRow.TEST_CASE_LEFT_WHOLE;
         }
         if (namesOwnTestClass) {
             return CensusRow.NAMES_OWN_TEST_CLASS;
         }
-        if (inlinedFrom != null && !inlinedFrom.equals(OracleOrigins.UNKNOWN)) {
-            return CensusRow.INLINED_FROM_HELPER_METHOD;
-        }
-        if (OracleOrigins.UNKNOWN.equals(inlinedFrom)) {
-            return CensusRow.ORIGIN_UNKNOWN;
-        }
-        if (shown.getAsBoolean()) {
-            return CensusRow.SHOWN_BY_METHOD_OF_TEST_CLASS;
-        }
         return null;
-    }
-
-    /**
-     * The texts of the bodies of the methods of a normalized class that the datasets show (design item 24): every method
-     * with a body that is a member of the class or of a type declared inside it (at any depth of member types) and is
-     * not a test method of the class for the tokens stage ({@link TestClassScope#isTestMethodOfTestClass} without a
-     * datapoint): a helper, a set-up method, a test without a test annotation, a hook left whole. The text of a body is
-     * printed from a copy of the method without its comments, without white space.
-     */
-    private static List<String> shownBodies(TypeDeclaration<?> type) {
-        List<String> bodies = new ArrayList<>();
-        for (BodyDeclaration<?> member : type.getMembers()) {
-            if (member instanceof MethodDeclaration method) {
-                if (method.getBody().isPresent() && !TestClassScope.isTestMethodOfTestClass(method, Optional.empty())) {
-                    MethodDeclaration copy = method.clone();
-                    removeComments(copy);
-                    bodies.add(withoutWhiteSpace(copy.getBody().orElseThrow().toString()));
-                }
-            } else if (member instanceof TypeDeclaration<?> memberType) {
-                bodies.addAll(shownBodies(memberType));
-            }
-        }
-        return bodies;
-    }
-
-    /**
-     * Whether the text of an assertion (without comments, printed without white space and without its final semicolon)
-     * is contained in one of the texts of the shown bodies: {@code assertEquals(a,b)} is found in
-     * {@code Assert.assertEquals(a,b);}.
-     */
-    private static boolean isShown(Statement assertion, List<String> shownBodies) {
-        String text = withoutWhiteSpace(assertion.toString());
-        String withoutSemicolon = text.endsWith(";") ? text.substring(0, text.length() - 1) : text;
-        return shownBodies.stream().anyMatch(body -> body.contains(withoutSemicolon));
     }
 
     /** Removes the comments of a node: its own, the orphan ones and those of the nodes it contains. */
@@ -310,10 +272,6 @@ final class OracleCensus {
         node.getAllContainedComments().forEach(Node::remove);
         node.getOrphanComments().forEach(Node::remove);
         node.getComment().ifPresent(Node::remove);
-    }
-
-    private static String withoutWhiteSpace(String text) {
-        return WHITE_SPACE.matcher(text).replaceAll("");
     }
 
     /**

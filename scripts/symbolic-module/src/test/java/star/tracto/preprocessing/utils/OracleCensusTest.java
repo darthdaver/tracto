@@ -114,8 +114,12 @@ class OracleCensusTest {
         assertFalse(first.selected());
     }
 
+    /**
+     * Design item 25: an oracle copied from a helper method is kept (the datapoints hide the body of the helper, which
+     * holds an assertion); its row has the origin. Before, it was excluded (Task 20).
+     */
     @Test
-    void aRowCopiedFromAHelperHasItsOriginAndIsExcluded() throws IOException {
+    void aRowCopiedFromAHelperHasItsOriginAndIsEligible() throws IOException {
         OracleCensus.Census census = list("""
                 private void check(int x) {
                     assertEquals(1, x);
@@ -135,12 +139,11 @@ class OracleCensusTest {
         assertEquals(5, rows.size());
         assertTrue(rows.stream().allMatch(r -> r.test().equals("testTwice")));
         assertEquals(List.of(0, 1, 2, 3, 4), rows.stream().map(CensusRow::index).toList());
-        // Those of the helper have its signature and are excluded (the reason comes before the text shown by the helper)
+        // Those of the helper have its signature and are eligible
         for (CensusRow row : rows.subList(0, 4)) {
             assertEquals("check(int)", row.inlinedFrom(), row.toString());
-            assertEquals(CensusRow.INLINED_FROM_HELPER_METHOD, row.excluded(), row.toString());
-            assertEquals("inlined-from-helper-method", row.excluded());
-            assertFalse(row.eligible(), row.toString());
+            assertNull(row.excluded(), row.toString());
+            assertTrue(row.eligible(), row.toString());
         }
         // The row written in the test case has no origin
         CensusRow written = rows.get(4);
@@ -148,7 +151,9 @@ class OracleCensusTest {
         assertNull(written.inlinedFrom());
         assertNull(written.excluded());
         assertTrue(written.eligible());
-        assertEquals(Map.of("inlined-from-helper-method", 4), census.assertionsExcluded());
+        assertEquals(Map.of(), census.assertionsExcluded());
+        assertEquals(4, census.assertionsFromHelperMethods());
+        assertEquals(0, census.assertionsOfUnknownOrigin());
     }
 
     @Test
@@ -186,8 +191,12 @@ class OracleCensusTest {
         assertFalse(copied.eligible());
     }
 
+    /**
+     * The rows of a test case on which the origins and the census do not agree have an unknown origin; since design item
+     * 25 they are not excluded for it (before, they were: Task 20).
+     */
     @Test
-    void originsThatDoNotAgreeExcludeTheRowsOfTheTestCase() throws IOException {
+    void originsThatDoNotAgreeGiveTheRowsOfTheTestCaseAnUnknownOrigin() throws IOException {
         Pair<Path, Path> pair = normalized("""
                 @Test
                 public void first() {
@@ -222,7 +231,7 @@ class OracleCensusTest {
         assertJudged(list(FixtureRepo.CONFIG, pair, Optional.empty()).rows(), false, false);
     }
 
-    /** Asserts the three rows of first (two) and second (one): unknown origin or judged normally (eligible). */
+    /** Asserts the three rows of first (two) and second (one): unknown origin or none, every row eligible. */
     private static void assertJudged(List<CensusRow> rows, boolean firstUnknown, boolean secondUnknown) {
         assertEquals(List.of("first", "first", "second"), rows.stream().map(CensusRow::test).toList());
         List<Boolean> unknown = List.of(firstUnknown, firstUnknown, secondUnknown);
@@ -231,19 +240,21 @@ class OracleCensusTest {
             if (unknown.get(i)) {
                 assertEquals(OracleOrigins.UNKNOWN, row.inlinedFrom(), row.toString());
                 assertEquals("<unknown>", row.inlinedFrom());
-                assertEquals(CensusRow.ORIGIN_UNKNOWN, row.excluded(), row.toString());
-                assertEquals("origin-unknown", row.excluded());
-                assertFalse(row.eligible(), row.toString());
             } else {
                 assertNull(row.inlinedFrom(), row.toString());
-                assertNull(row.excluded(), row.toString());
-                assertTrue(row.eligible(), row.toString());
             }
+            assertNull(row.excluded(), row.toString());
+            assertTrue(row.eligible(), row.toString());
         }
     }
 
+    /**
+     * Design item 25: a row whose text is also in a method of the class that is not a test method (a test whose test
+     * annotation is commented out, a helper, a hook left whole) is eligible: the datapoints hide the bodies of those
+     * methods, which hold an assertion. Before, it was excluded (Task 20).
+     */
     @Test
-    void aRowWhoseTextIsInAShownMethodIsExcluded() throws IOException {
+    void aRowWhoseTextIsInAMethodOfTheClassWithoutTestAnnotationIsEligible() throws IOException {
         List<CensusRow> rows = list("""
                 static int[] make() {
                     return new int[4];
@@ -255,88 +266,33 @@ class OracleCensusTest {
                     assertEquals(4, r.length);
                 }
 
-                @Test
-                public void testNew() {
-                    int[] r = make();
-                    assertEquals(4, r.length);
-                    assertEquals(5, r.length + 1);
-                }
-                """).rows();
-
-        assertEquals(List.of("assertEquals(4, r.length);", "assertEquals(5, r.length + 1);"),
-                rows.stream().map(CensusRow::target).toList());
-        assertEquals(CensusRow.SHOWN_BY_METHOD_OF_TEST_CLASS, rows.get(0).excluded());
-        assertEquals("shown-by-method-of-test-class", rows.get(0).excluded());
-        assertNull(rows.get(0).inlinedFrom());
-        assertFalse(rows.get(0).eligible());
-        assertNull(rows.get(1).excluded());
-        assertTrue(rows.get(1).eligible());
-    }
-
-    @Test
-    void theShownTextIsComparedWithoutQualifierCommentsAndSpaces() throws IOException {
-        List<CensusRow> rows = list("""
                 private void old(int[] r) {
                     Assert.assertEquals( 4, /* n */ r.length );
                 }
 
-                @Test
-                public void testNew() {
-                    int[] r = new int[4];
-                    assertEquals(4, r.length);
-                }
-                """).rows();
-
-        assertEquals(1, rows.size());
-        assertEquals(CensusRow.SHOWN_BY_METHOD_OF_TEST_CLASS, rows.get(0).excluded());
-    }
-
-    @Test
-    void aTextInATestMethodOrInACommentDoesNotExclude() throws IOException {
-        List<CensusRow> rows = list("""
-                @Test
-                public void testOther() {
-                    int[] r = new int[4];
-                    assertEquals(4, r.length);
-                }
-
-                /** assertEquals(4, r.length); */
-                private void helper() {
-                    // assertEquals(4, r.length);
-                    int x = 1; /* assertEquals(4, r.length); */
-                }
-
-                @Test
-                public void testNew() {
-                    int[] r = new int[4];
-                    assertEquals(4, r.length);
-                }
-                """).rows();
-
-        assertEquals(List.of("testOther", "testNew"), rows.stream().map(CensusRow::test).toList());
-        assertEquals(Arrays.asList(null, null), rows.stream().map(CensusRow::excluded).toList());
-        assertEquals(List.of(true, true), rows.stream().map(CensusRow::eligible).toList());
-    }
-
-    @Test
-    void aTextInAHookLeftWholeExcludes() throws IOException {
-        List<CensusRow> rows = list("""
                 @Override
                 public void onValue(int value) {
                     assertEquals(3, value);
                 }
 
                 @Test
-                public void testValue() {
+                public void testNew() {
+                    int[] r = make();
+                    assertEquals(4, r.length);
                     int value = 3;
                     assertEquals(3, value);
                 }
                 """).rows();
 
-        assertEquals(List.of("onValue", "testValue"), rows.stream().map(CensusRow::test).toList());
+        assertEquals(List.of("onValue", "testNew", "testNew"), rows.stream().map(CensusRow::test).toList());
+        assertEquals(List.of("assertEquals(3, value);", "assertEquals(4, r.length);", "assertEquals(3, value);"),
+                rows.stream().map(CensusRow::target).toList());
         assertEquals(CensusRow.TEST_CASE_LEFT_WHOLE, rows.get(0).excluded());
-        assertEquals(CensusRow.SHOWN_BY_METHOD_OF_TEST_CLASS, rows.get(1).excluded());
-        assertEquals("assertEquals(3, value);", rows.get(1).target());
+        for (CensusRow row : rows.subList(1, 3)) {
+            assertNull(row.excluded(), row.toString());
+            assertNull(row.inlinedFrom(), row.toString());
+            assertTrue(row.eligible(), row.toString());
+        }
     }
 
     @Test
@@ -489,7 +445,7 @@ class OracleCensusTest {
                 new CensusRow("pkg.A", "/src/test/java/pkg/A.java", "t", 0, 2,
                         "assertEquals(3, A.three());", "g", "v", false, OwnTestClass.REASON, null, null, null, false),
                 new CensusRow("pkg.A", "/src/test/java/pkg/A.java", "t", 0, 3,
-                        "check(x);", "g", "v", false, CensusRow.INLINED_FROM_HELPER_METHOD, "check(Invocation)", null, null, false));
+                        "check(x);", "g", "v", true, null, "check(Invocation)", "def", 2, true));
         Path file = tempDir.resolve("census/census-x.jsonl");
 
         OracleCensus.write(file, rows);
@@ -504,8 +460,8 @@ class OracleCensusTest {
         assertTrue(lines.get(2).contains("\"eligible\":false,\"excluded\":\"names-own-test-class\",\"inlinedFrom\":null,"
                 + "\"key\":null,\"rank\":null,\"selected\":false"), lines.get(2));
         assertTrue(lines.get(0).contains("\"excluded\":null,\"inlinedFrom\":null,\"key\":null,"), lines.get(0));
-        assertTrue(lines.get(3).contains("\"excluded\":\"inlined-from-helper-method\",\"inlinedFrom\":\"check(Invocation)\","
-                + "\"key\":null,"), lines.get(3));
+        assertTrue(lines.get(3).contains("\"eligible\":true,\"excluded\":null,\"inlinedFrom\":\"check(Invocation)\","
+                + "\"key\":\"def\","), lines.get(3));
     }
 
     @Test
@@ -527,7 +483,7 @@ class OracleCensusTest {
 
         List<String> lines = Files.readAllLines(file);
         assertEquals(2, lines.size());
-        assertTrue(lines.get(0).contains(",\"excluded\":\"inlined-from-helper-method\",\"inlinedFrom\":\"check(int)\",\"key\":null,"),
+        assertTrue(lines.get(0).contains(",\"eligible\":true,\"excluded\":null,\"inlinedFrom\":\"check(int)\",\"key\":null,"),
                 lines.get(0));
         assertTrue(lines.get(1).contains(",\"excluded\":null,\"inlinedFrom\":null,\"key\":null,"), lines.get(1));
     }

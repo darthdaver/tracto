@@ -3,18 +3,22 @@ package star.tracto.preprocessing.utils;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Modifier;
 import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.body.CallableDeclaration;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.FieldDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
+import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.nodeTypes.NodeWithModifiers;
+import com.github.javaparser.ast.stmt.AssertStmt;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import star.tracto.data.enums.JUnitAssertionType;
 import star.tracto.data.enums.NamingConvention;
 
 import java.util.ArrayList;
@@ -30,7 +34,9 @@ import java.util.regex.Pattern;
 /**
  * The members visible within a test class (Step 22): its fields and methods, whatever their access modifier, and the
  * members it inherits from its superclasses and interfaces, following the access rules of Java (the private members of
- * an ancestor are not inherited, its package-private members only within the same package).
+ * an ancestor are not inherited, its package-private members only within the same package). Also which methods of the
+ * test class of a datapoint are its test methods ({@link #isTestMethodOfTestClass}, design item 15) and which records of
+ * its methods the datasets write without body ({@link #bodyIsHidden}, {@link #isOfTestClass}, design item 25).
  *
  * <p>The members of the ancestors are read from their declarations (the classes of the project and the JDK sources);
  * an ancestor that cannot be resolved (for example a class of a dependency missing from the classpath) is skipped,
@@ -213,6 +219,62 @@ final class TestClassScope {
         String name = method.getNameAsString();
         return TestCaseSplitter.isSplitName(name) || TestCaseSplitter.isOverrideStub(method) || (TestCaseSplitter.isOverride(method)
                 && type.get().getMethods().stream().anyMatch(other -> TestCaseSplitter.isSplitNameOf(other.getNameAsString(), name)));
+    }
+
+    /**
+     * Whether a method or constructor holds an assertion (design item 25): a call whose name is the name of a JUnit
+     * assertion ({@link JUnitAssertionType#isJUnitAssertion}, {@code fail} included) or an {@code assert} statement,
+     * anywhere inside the declaration, in a lambda or an anonymous class included. A text in a comment or in a string is
+     * not an assertion.
+     *
+     * @param callable a method or constructor
+     * @return whether it holds an assertion
+     */
+    static boolean holdsAssertion(CallableDeclaration<?> callable) {
+        return !callable.findAll(AssertStmt.class).isEmpty() || callable.findAll(MethodCallExpr.class).stream()
+                .anyMatch(call -> JUnitAssertionType.isJUnitAssertion(call.getNameAsString()));
+    }
+
+    /**
+     * Whether the datasets write the record of a method or constructor of the test class of a datapoint without its body
+     * and without its Javadoc (design item 25): a test method of the class ({@link #isTestMethodOfTestClass} without a
+     * datapoint: its test cases, their split copies and the stub the split leaves in a split or prefix class), or a
+     * method or constructor that holds an assertion ({@link #holdsAssertion}: a helper, a set-up method, a test whose
+     * test annotation is commented out, a hook left whole). The caller decides that the callable is declared in the test
+     * class or in a type nested in it ({@link #isOfTestClass}); the predicate does not look at the class.
+     *
+     * @param callableOfTheTestClass a method or constructor declared in a form of the test class, or in a type nested in
+     *                               it
+     * @return whether its body is hidden
+     */
+    static boolean bodyIsHidden(CallableDeclaration<?> callableOfTheTestClass) {
+        if (callableOfTheTestClass instanceof MethodDeclaration method && isTestMethodOfTestClass(method, Optional.empty())) {
+            return true;
+        }
+        return holdsAssertion(callableOfTheTestClass);
+    }
+
+    /**
+     * Whether a declaration belongs to the test class of a datapoint (design item 25): the outermost type declaration
+     * that contains it is in the package of the test class and has the name of a form of the test class
+     * ({@link OwnTestClass#forms}: the original, normalized, split or prefix class). So a member of the test class, of a
+     * type nested in it at any depth, of an anonymous or local class declared inside it. A declaration outside a type
+     * (the default constructor the module builds when the class declares none) belongs to no class.
+     *
+     * @param declaration   a declaration of a parsed file
+     * @param testClassName the name of a form of the test class (for example the name of the split class)
+     * @param testPackage   the package of the test class, {@code ""} for the default package
+     * @return whether the declaration belongs to the test class
+     */
+    static boolean isOfTestClass(Node declaration, String testClassName, String testPackage) {
+        TypeDeclaration<?> outermost = null;
+        for (Node current = declaration; current != null; current = current.getParentNode().orElse(null)) {
+            if (current instanceof TypeDeclaration<?> type) {
+                outermost = type;
+            }
+        }
+        return outermost != null && OwnTestClass.forms(testClassName).contains(outermost.getNameAsString())
+                && packageOf(outermost).equals(testPackage);
     }
 
     /** The type that declares a method, if it is a member of a type declaration. */

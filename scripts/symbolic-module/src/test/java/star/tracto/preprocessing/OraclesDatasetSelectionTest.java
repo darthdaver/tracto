@@ -61,8 +61,8 @@ class OraclesDatasetSelectionTest {
 
         assertFalse(Files.exists(today.output().resolve("oracles-census")), "No census without a selection");
         JsonNode statistics = readJson(today.statistics());
-        for (String key : List.of("selection", "assertionsListed", "assertionsEligible", "assertionsExcluded", "groups",
-                "assertionsSelected",
+        for (String key : List.of("selection", "assertionsListed", "assertionsEligible", "assertionsExcluded",
+                "assertionsFromHelperMethods", "assertionsOfUnknownOrigin", "groups", "assertionsSelected",
                 "testCasesNotListed", "testCasesNotListedNames", "newTestsGiven", "newTestsNotListed", "classesNotListed",
                 "selectedWithoutDatapoint", "datapointsNotSelected", "targetMismatches", "classFailures")) {
             assertFalse(statistics.has(key), "Key " + key + " only with a selection");
@@ -276,8 +276,13 @@ class OraclesDatasetSelectionTest {
         assertEquals(0, statistics.get("selectedWithoutDatapoint").size());
     }
 
+    /**
+     * Design item 25: an oracle copied from a helper method is selectable and generated, and the datapoints of its class
+     * (of a full run as well) describe the helper, which holds an assertion, without its body. Before, the oracle was
+     * excluded and not generated (Task 20).
+     */
     @Test
-    void anOracleCopiedFromAHelperIsNotGeneratedAndAnotherOracleOfItsTestIs() throws IOException {
+    void anOracleCopiedFromAHelperIsGeneratedAndTheHelperHasNoBody() throws IOException {
         ExtraFiles counter = repo -> {
             write(repo, "src/main/java/com/acme/Counter.java", """
                     package com.acme;
@@ -297,6 +302,10 @@ class OraclesDatasetSelectionTest {
                     public class CounterTest {
                         private void check(Counter counter) {
                             assertEquals(3, counter.value());
+                        }
+
+                        private Counter make() {
+                            return new Counter();
                         }
 
                         @Test
@@ -324,19 +333,36 @@ class OraclesDatasetSelectionTest {
         JsonNode copied = rows.get("com.acme.CounterTest#testValue_split_0");
         assertEquals("assertEquals(3, counter.value());", copied.get("target").asText());
         assertEquals("check(Counter)", copied.get("inlinedFrom").asText());
-        assertEquals("inlined-from-helper-method", copied.get("excluded").asText());
-        assertFalse(copied.get("selected").asBoolean());
+        assertTrue(copied.get("excluded").isNull());
+        assertTrue(copied.get("eligible").asBoolean());
+        assertTrue(copied.get("selected").asBoolean());
         JsonNode written = rows.get("com.acme.CounterTest#testValue_split_1");
         assertTrue(written.get("inlinedFrom").isNull());
         assertTrue(written.get("excluded").isNull());
         assertTrue(written.get("selected").asBoolean());
-        // The selection writes the other oracle of the test only; a full run writes both
-        assertEquals(Set.of("com.acme.CounterTest#testValue_split_1"), datapointNames(run).stream()
-                .filter(name -> name.startsWith("com.acme.CounterTest#")).collect(Collectors.toSet()));
-        assertEquals(Set.of("com.acme.CounterTest#testValue_split_0", "com.acme.CounterTest#testValue_split_1"),
-                datapointNames(full).stream().filter(name -> name.startsWith("com.acme.CounterTest#")).collect(Collectors.toSet()));
+        // The selection writes both oracles of the test, as a full run does, and the datapoints are the same
+        Set<String> both = Set.of("com.acme.CounterTest#testValue_split_0", "com.acme.CounterTest#testValue_split_1");
+        assertEquals(both, datapointNames(run).stream().filter(name -> name.startsWith("com.acme.CounterTest#")).collect(Collectors.toSet()));
+        assertEquals(both, datapointNames(full).stream().filter(name -> name.startsWith("com.acme.CounterTest#")).collect(Collectors.toSet()));
+        for (String name : both) {
+            assertEquals(datapoints(full).get(name).toString(), datapoints(run).get(name).toString(), name);
+        }
+        // In the class record of the datapoints the helper with an assertion has no body, the one without has its body
+        for (Run generated : List.of(run, full)) {
+            JsonNode auxiliary = testClasses(generated).get("com.acme.CounterTest").get("auxiliaryMethods");
+            Map<String, JsonNode> methods = new LinkedHashMap<>();
+            auxiliary.forEach(method -> methods.put(method.get("identifier").asText(), method));
+            assertEquals(Set.of("check", "make"), methods.keySet());
+            assertTrue(methods.get("check").get("body").isNull(), methods.get("check").toString());
+            assertEquals("", methods.get("check").get("javadoc").asText());
+            assertEquals("private void check(Counter counter)", methods.get("check").get("signature").asText());
+            assertEquals("private Counter make(){\n    return new Counter();\n}", methods.get("make").get("body").asText());
+        }
         JsonNode statistics = readJson(run.statistics());
-        assertEquals(1, statistics.get("assertionsExcluded").get("inlined-from-helper-method").asInt());
+        // The only excluded row is the one of the test case left whole of the fixture (ShapeTest#onValue)
+        assertEquals("{\"test-case-left-whole\":1}", statistics.get("assertionsExcluded").toString());
+        assertEquals(1, statistics.get("assertionsFromHelperMethods").asInt());
+        assertEquals(0, statistics.get("assertionsOfUnknownOrigin").asInt());
         assertEquals(0, statistics.get("selectedWithoutDatapoint").size());
         assertEquals(0, statistics.get("targetMismatches").size());
     }
@@ -760,6 +786,25 @@ class OraclesDatasetSelectionTest {
             }
         }
         return datapoints;
+    }
+
+    /** The class records of the dataset by qualified name of the test class (the name of the split class without its suffix). */
+    private static Map<String, JsonNode> testClasses(Run run) throws IOException {
+        Map<String, JsonNode> testClasses = new LinkedHashMap<>();
+        Path dataset = run.output().resolve("raw-oracles-dataset-training/fixture");
+        List<Path> files;
+        try (Stream<Path> list = Files.list(dataset)) {
+            files = list.sorted().collect(Collectors.toList());
+        }
+        for (Path file : files) {
+            for (JsonNode testClass : readJson(file)) {
+                JsonNode clazz = testClass.get("testClass");
+                String pkg = clazz.get("packageIdentifier").asText();
+                String simple = clazz.get("identifier").asText().replace("_SplitTest", "");
+                testClasses.put(pkg.isEmpty() ? simple : pkg + "." + simple, clazz);
+            }
+        }
+        return testClasses;
     }
 
     private static Set<String> datapointNames(Run run) throws IOException {
