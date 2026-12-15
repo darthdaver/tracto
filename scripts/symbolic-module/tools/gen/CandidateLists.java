@@ -84,11 +84,29 @@ import java.util.stream.Collectors;
  *       {@code --drop-own-test-methods} (the old folder of a comparison) these records are removed before the md5s
  *       are computed. The signatures are matched after the renaming of the prefix class, when it is asked; a method of
  *       another class with the signature of a test method of the own class is taken for it.</li>
+ *   <li>{@code ownHiddenBodyShown} (design item 25): the number of method and constructor records of the datapoint with
+ *       a body (a string that is not empty) whose {@code identifier} and {@code signature} (renamed as above, when it is
+ *       asked) are those of a record of {@code testCases}, {@code auxiliaryMethods} or {@code setupTearDownMethods} of
+ *       its testClass that has none: in {@code testPrefix.invokedMethods}, and in the contextual information of every
+ *       step, in {@code invokedMethods}, in {@code invokedConstructors} and in the {@code methods} and
+ *       {@code constructors} of every class record inside ({@code currentClasses}, {@code returnClasses},
+ *       {@code fields[].clazz}, at any depth) whose {@code identifier} is a form of the own test class (the records of
+ *       the class record of another class are not matched: a method that the test class overrides is rightly shown
+ *       there). The records of a list without class ({@code testPrefix.invokedMethods}, {@code invokedMethods},
+ *       {@code invokedConstructors}) are all matched: one of another class with the identifier and signature of a
+ *       method of the test class is counted too; {@code ownHiddenBodyShownOverride} is the part of them whose method of
+ *       the test class is annotated with {@code Override} (an ancestor has a method of that signature, so the record
+ *       may be its).</li>
+ *   <li>{@code fieldDeclaratorWithAssertion}: the number of field records of the contextual information whose
+ *       {@code declarator} holds an assertion in its code (as {@code classRecordBodyWithAssertion} below, on the whole
+ *       declarator): those of {@code fields} of every object (their class is not written: all are counted) and those
+ *       of the {@code fields} of a class record of a form of the own test class, at any depth.</li>
  * </ul>
  * After the datapoints of each test class record it prints one line {@code {"class": <file>, "testClass": <md5 of the
  * testClass without its "testCases">, "focalClass": <md5 of the focalClass, "-" if absent>, "formsTestClass": ...,
  * "formsFocalClass": ..., "testClassPrefixClassNamed": ..., "focalClassPrefixClassNamed": ...,
- * "testClassNormalizedClassNamed": ..., "focalClassNormalizedClassNamed": ..., "classRecordBodyWithAssertion": ...}}:
+ * "testClassNormalizedClassNamed": ..., "focalClassNormalizedClassNamed": ..., "classRecordBodyWithAssertion": ...,
+ * "fieldDeclaratorWithAssertion": ...}}:
  * the md5s of the forms computed as for a datapoint, the top-level {@code identifier} of the testClass left as it is
  * too; the next two count the strings of each record (the testClass without its {@code testCases}), outside the fields
  * {@code prefixFilePath}, that hold the name of the prefix class as a whole identifier, and the next two those, outside
@@ -100,7 +118,9 @@ import java.util.stream.Collectors;
  * literals, text blocks and character literals (a body without <code>{</code> has none); an assertion in it is the name
  * of a JUnit assertion of the module ({@code JUnitAssertionType}) not preceded by an identifier character and followed
  * by optional white space and {@code (}, or the reserved word {@code assert} not preceded by an identifier character or
- * a dot and not followed by an identifier character. The test methods of a class
+ * a dot and not followed by an identifier character. {@code fieldDeclaratorWithAssertion} counts the field records of
+ * {@code fields} of the testClass whose {@code declarator} holds an assertion in its code (the same search on the whole
+ * declarator; design item 25 leaves the fields as they are: a count, not a check). The test methods of a class
  * are read from its {@code testClass}, which must come before its {@code datapoints} in the record, and the signature
  * of the test prefix of a datapoint from its {@code testPrefix}, which must come before its {@code tokenSteps}:
  * otherwise the program exits with a message.
@@ -109,8 +129,9 @@ import java.util.stream.Collectors;
  * class whole (its {@code testCases}, and the stubs of its {@code auxiliaryMethods} that join them, reduced to
  * identifier, signature and two flags each: an {@code Override}, {@code void} method without parameters, and the stub;
  * its {@code auxiliaryMethods} and {@code setupTearDownMethods} as bytes while they are read)
- * and its focalClass record whole, as bytes; one method record or class record of the contextual information while it
- * is matched; and the whole value of {@code contextualInfos} of the current step, as bytes and as its canonical string
+ * and its focalClass record whole, as bytes; for the test class, the identifier, the signature and one flag of each
+ * method record of its record without body; one method record or class record of the contextual information while it
+ * is matched (a class record inside another, through {@code fields[].clazz}, while the outer one is held); and the whole value of {@code contextualInfos} of the current step, as bytes and as its canonical string
  * (for the md5s of the order). Never more than one datapoint.
  */
 public class CandidateLists {
@@ -302,7 +323,7 @@ public class CandidateLists {
         }
 
         /** The simple name of an annotation written as in the source ({@code @Override}, {@code @java.lang.Override}). */
-        private static String annotationName(String annotation) {
+        static String annotationName(String annotation) {
             String name = annotation.strip();
             name = name.startsWith("@") ? name.substring(1) : name;
             int arguments = name.indexOf('(');
@@ -318,23 +339,30 @@ public class CandidateLists {
     private record Hashed(String[] md5s, int prefixClassNamed, int normalizedClassNamed) {}
 
     /**
-     * The test class of a record: its file, its own test class, its test cases, the md5s of its record and the number
-     * of its method records that show a body design item 25 hides ({@link TestCase#showsHiddenBody}).
+     * The test class of a record: its file, its own test class, its test cases, the md5s of its record, the number of
+     * its method records that show a body design item 25 hides ({@link TestCase#showsHiddenBody}), its method records
+     * without body ({@code hidden}: identifier and signature, mapped to whether the method is annotated with
+     * {@code Override}) and the number of its field records whose declarator holds an assertion.
      */
-    private record TestClass(String file, OwnClass own, List<TestCase> testCases, Hashed hashed, int bodiesWithAssertion) {
+    private record TestClass(String file, OwnClass own, List<TestCase> testCases, Hashed hashed, int bodiesWithAssertion,
+                             Map<List<String>, Boolean> hidden, int fieldDeclarators) {
 
         /**
          * The testClass whose START_OBJECT is the current token of the parser (read up to its END_OBJECT); its md5s are
          * those of the record without its {@code testCases}. Its test cases are the records of {@code testCases} and
          * the stubs of {@code auxiliaryMethods} (a stub whose name has no {@code test} and that has no copy is not a test
          * case for the oracles stage). The records of {@code testCases}, {@code auxiliaryMethods} and
-         * {@code setupTearDownMethods} are counted when they show a body that item 25 hides.
+         * {@code setupTearDownMethods} are counted when they show a body that item 25 hides, and kept by identifier and
+         * signature when they have none; the records of {@code fields} are counted when their declarator holds an
+         * assertion.
          */
         static TestClass read(JsonParser p) throws IOException {
             String file = "?";
             OwnClass own = null;
             List<TestCase> testCases = new ArrayList<>();
             int bodiesWithAssertion = 0;
+            int fieldDeclarators = 0;
+            Map<List<String>, Boolean> hidden = new HashMap<>();
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             try (JsonGenerator g = FACTORY.createGenerator(bytes)) {
                 g.writeStartObject();
@@ -347,6 +375,7 @@ public class CandidateLists {
                                 Object record = tree(p);
                                 testCases.add(TestCase.of(record));
                                 bodiesWithAssertion += TestCase.showsHiddenBody(record, true) ? 1 : 0;
+                                keepWithoutBody(record, hidden);
                             }
                         } else {
                             p.skipChildren();
@@ -355,18 +384,25 @@ public class CandidateLists {
                     }
                     g.writeFieldName(field);
                     boolean auxiliary = field.equals("auxiliaryMethods");
-                    if ((auxiliary || field.equals("setupTearDownMethods")) && value == JsonToken.START_ARRAY) {
-                        // Hashed as it is, and read for its bodies and (the auxiliary methods) its stubs
-                        byte[] methods = buffer(p);
-                        try (JsonParser r = FACTORY.createParser(methods)) {
+                    boolean fields = field.equals("fields");
+                    if ((auxiliary || fields || field.equals("setupTearDownMethods")) && value == JsonToken.START_ARRAY) {
+                        // Hashed as it is, and read for its bodies and (the auxiliary methods) its stubs, or (the fields)
+                        // for their declarators
+                        byte[] records = buffer(p);
+                        try (JsonParser r = FACTORY.createParser(records)) {
                             r.nextToken();
                             g.copyCurrentStructure(r);
                         }
-                        try (JsonParser r = FACTORY.createParser(methods)) {
+                        try (JsonParser r = FACTORY.createParser(records)) {
                             r.nextToken();
                             while (r.nextToken() != JsonToken.END_ARRAY) {
                                 Object record = tree(r);
+                                if (fields) {
+                                    fieldDeclarators += record instanceof Map<?, ?> f && holdsAssertion(f.get("declarator")) ? 1 : 0;
+                                    continue;
+                                }
                                 bodiesWithAssertion += TestCase.showsHiddenBody(record, false) ? 1 : 0;
+                                keepWithoutBody(record, hidden);
                                 TestCase method = TestCase.of(record);
                                 if (auxiliary && method.stub()) {
                                     testCases.add(method);
@@ -384,8 +420,24 @@ public class CandidateLists {
                 }
                 g.writeEndObject();
             }
-            return new TestClass(file, own, testCases, hashClassRecord(bytes.toByteArray(), own, true), bodiesWithAssertion);
+            return new TestClass(file, own, testCases, hashClassRecord(bytes.toByteArray(), own, true), bodiesWithAssertion,
+                    hidden, fieldDeclarators);
         }
+
+        /** Keeps a method record without body (no body, or an empty one) by its identifier and signature. */
+        private static void keepWithoutBody(Object tree, Map<List<String>, Boolean> hidden) {
+            if (tree instanceof Map<?, ?> record && !(record.get("body") instanceof String body && !body.isEmpty())
+                    && text(record.get("identifier")) != null && text(record.get("signature")) != null) {
+                boolean override = record.get("annotations") instanceof List<?> annotations
+                        && annotations.stream().anyMatch(a -> a instanceof String name && TestCase.annotationName(name).equals("Override"));
+                hidden.merge(List.of(text(record.get("identifier")), text(record.get("signature"))), override, Boolean::logicalOr);
+            }
+        }
+    }
+
+    /** Whether a text (a field declarator) holds an assertion in its code ({@link #ASSERTION}, {@link TestCase#codeOnly}). */
+    private static boolean holdsAssertion(Object text) {
+        return text instanceof String code && ASSERTION.matcher(TestCase.codeOnly(code)).find();
     }
 
     /**
@@ -434,17 +486,31 @@ public class CandidateLists {
         private int normalizedClassNamed = 0;
         private int testMethodRecords = 0;
         /**
+         * The method records of the class record without body, by identifier and signature, mapped to whether the
+         * method is annotated with {@code Override} (see {@link TestClass#hidden}).
+         */
+        private final Map<List<String>, Boolean> hidden;
+        /** The method records of the datapoint with a body whose identifier and signature are of {@link #hidden}. */
+        private int hiddenBodyShown = 0;
+        /** Those of them in a list without class (see {@link Place#NO_CLASS}) whose method is annotated with Override. */
+        private int hiddenBodyShownOverride = 0;
+        /** The field records of the contextual information whose declarator holds an assertion (see {@link #copyFields}). */
+        private int fieldDeclarators = 0;
+        /**
          * While the contextual information of a step is copied: the generator that receives its events as the md5s of
          * the forms do (once), in place of the generators of the order of the targets; the datapoint writes its text in
          * the canonical order to those afterwards.
          */
         private JsonGenerator capture;
 
-        Copier(OwnClass own, boolean rename, boolean drop, List<TestCase> testCases) {
+        Copier(OwnClass own, boolean rename, boolean drop, List<TestCase> testCases, Map<List<String>, Boolean> hidden) {
             this.own = own;
             this.rename = rename && own != null;
             this.drop = drop;
             this.testCases = testCases;
+            this.hidden = new HashMap<>();
+            hidden.forEach((key, override) -> this.hidden.merge(List.of(key.get(0), renamedSignature(key.get(1))), override,
+                    Boolean::logicalOr));
             setPrefixSignature(null);
         }
 
@@ -554,9 +620,40 @@ public class CandidateLists {
         }
 
         /**
-         * Copies the contextual information of a step (its START_ARRAY is the current token of the parser): in every
+         * Copies the test prefix of a datapoint (its first token is the current token of the parser), keeping the texts of
+         * its top-level string fields in {@code topStrings}: the method records of its {@code invokedMethods} are matched
+         * with the records of the class record without body ({@link Place#NO_CLASS}).
+         */
+        void copyPrefix(JsonParser p, Map<String, String> topStrings, Md5s... targets) throws IOException {
+            if (p.currentToken() != JsonToken.START_OBJECT) {
+                copy(p, topStrings, targets);
+                return;
+            }
+            event(p, targets);
+            while (p.nextToken() == JsonToken.FIELD_NAME) {
+                String field = p.currentName();
+                event(p, targets);
+                JsonToken value = p.nextToken();
+                if (value == JsonToken.START_ARRAY && field.equals("invokedMethods")) {
+                    copyMethods(p, targets, false, Place.NO_CLASS);
+                } else {
+                    if (value == JsonToken.VALUE_STRING) {
+                        topStrings.put(field, p.getText());
+                    }
+                    copy(p, null, targets);
+                }
+            }
+            event(p, targets);
+        }
+
+        /**
+         * Copies the contextual information of a step (its START_ARRAY is the current token of the parser). In every
          * object, the method records of {@code invokedMethods} and of the {@code methods} of a class record of a form of
-         * the own test class in {@code currentClasses} and {@code returnClasses} are matched with the test methods.
+         * the own test class in {@code currentClasses} and {@code returnClasses} are matched with the test methods; the
+         * method and constructor records of {@code invokedMethods}, {@code invokedConstructors} and of every class
+         * record inside ({@code currentClasses}, {@code returnClasses}, {@code fields[].clazz}, at any depth) are matched
+         * with the records of the class record without body ({@link Place}); the field records of {@code fields} and of
+         * the class records of a form of the own test class are counted when their declarator holds an assertion.
          */
         void copyContextualInfos(JsonParser p, Md5s... targets) throws IOException {
             event(p, targets);
@@ -571,9 +668,13 @@ public class CandidateLists {
                     event(p, targets);
                     JsonToken value = p.nextToken();
                     if (value == JsonToken.START_ARRAY && field.equals("invokedMethods")) {
-                        copyMethods(p, targets);
+                        copyMethods(p, targets, true, Place.NO_CLASS);
+                    } else if (value == JsonToken.START_ARRAY && field.equals("invokedConstructors")) {
+                        copyMethods(p, targets, false, Place.NO_CLASS);
                     } else if (value == JsonToken.START_ARRAY && (field.equals("currentClasses") || field.equals("returnClasses"))) {
                         copyClasses(p, targets);
+                    } else if (value == JsonToken.START_ARRAY && field.equals("fields")) {
+                        copyFields(p, targets, true);
                     } else {
                         copy(p, null, targets);
                     }
@@ -583,12 +684,28 @@ public class CandidateLists {
             event(p, targets);
         }
 
-        /** Copies an array of method records (its START_ARRAY is the current token), without the test methods if asked. */
-        private void copyMethods(JsonParser p, Md5s[] targets) throws IOException {
+        /**
+         * Copies an array of method or constructor records (its START_ARRAY is the current token): with
+         * {@code testMethods}, without the test methods if asked (and they are counted); a record with a body whose
+         * identifier and signature are those of a record of the class record without body is counted, but in the class
+         * record of another class ({@link Place#OTHER_CLASS}).
+         */
+        private void copyMethods(JsonParser p, Md5s[] targets, boolean testMethods, Place place) throws IOException {
             event(p, targets);
             while (p.nextToken() != JsonToken.END_ARRAY) {
                 byte[] record = buffer(p);
-                if (isTestMethod(record)) {
+                Map<String, String> strings = topLevelStrings(record, Set.of("identifier", "signature", "body"));
+                String identifier = strings.get("identifier");
+                String signature = strings.get("signature");
+                if (place != Place.OTHER_CLASS && identifier != null && signature != null && strings.get("body") != null
+                        && !strings.get("body").isEmpty()) {
+                    Boolean override = hidden.get(List.of(identifier, renamedSignature(signature)));
+                    if (override != null) {
+                        hiddenBodyShown++;
+                        hiddenBodyShownOverride += place == Place.NO_CLASS && override ? 1 : 0;
+                    }
+                }
+                if (testMethods && isTestMethod(identifier, signature)) {
                     testMethodRecords++;
                     if (drop) {
                         continue;
@@ -602,41 +719,99 @@ public class CandidateLists {
             event(p, targets);
         }
 
-        /** Copies an array of class records (its START_ARRAY is the current token): see {@link #copyContextualInfos}. */
+        /**
+         * Copies an array of class records of {@code currentClasses} or {@code returnClasses} (its START_ARRAY is the
+         * current token): see {@link #copyContextualInfos}; the {@code methods} of a class record of a form of the own
+         * test class are matched with the test methods.
+         */
         private void copyClasses(JsonParser p, Md5s[] targets) throws IOException {
             event(p, targets);
             while (p.nextToken() != JsonToken.END_ARRAY) {
-                byte[] record = buffer(p);
-                String identifier = topLevelStrings(record, Set.of("identifier")).get("identifier");
-                try (JsonParser r = FACTORY.createParser(record)) {
-                    if (r.nextToken() != JsonToken.START_OBJECT || own == null || identifier == null || !own.isForm(identifier)) {
-                        copy(r, null, targets);
-                        continue;
-                    }
-                    event(r, targets);
-                    while (r.nextToken() == JsonToken.FIELD_NAME) {
-                        String field = r.currentName();
-                        event(r, targets);
-                        if (r.nextToken() == JsonToken.START_ARRAY && field.equals("methods")) {
-                            copyMethods(r, targets);
-                        } else {
-                            copy(r, null, targets);
-                        }
-                    }
-                    event(r, targets);
+                copyClass(p, targets, true);
+            }
+            event(p, targets);
+        }
+
+        /**
+         * Copies a class record (its first token is the current token of the parser; it is held as bytes while it is
+         * copied): its {@code methods} and {@code constructors} are matched with the records of the class record without
+         * body as the methods of a form of the own test class ({@link Place#OWN_CLASS}) or of another class, and, with
+         * {@code testMethods}, its {@code methods} with the test methods when it is a form; the field records of its
+         * {@code fields} are counted when it is a form, and the class records of their {@code clazz} are copied the same
+         * way (without matching the test methods).
+         */
+        private void copyClass(JsonParser p, Md5s[] targets, boolean testMethods) throws IOException {
+            byte[] record = buffer(p);
+            String identifier = topLevelStrings(record, Set.of("identifier")).get("identifier");
+            boolean form = own != null && identifier != null && own.isForm(identifier);
+            try (JsonParser r = FACTORY.createParser(record)) {
+                if (r.nextToken() != JsonToken.START_OBJECT) {
+                    copy(r, null, targets);
+                    return;
                 }
+                event(r, targets);
+                while (r.nextToken() == JsonToken.FIELD_NAME) {
+                    String field = r.currentName();
+                    event(r, targets);
+                    JsonToken value = r.nextToken();
+                    if (value == JsonToken.START_ARRAY && field.equals("methods")) {
+                        copyMethods(r, targets, testMethods && form, form ? Place.OWN_CLASS : Place.OTHER_CLASS);
+                    } else if (value == JsonToken.START_ARRAY && field.equals("constructors")) {
+                        copyMethods(r, targets, false, form ? Place.OWN_CLASS : Place.OTHER_CLASS);
+                    } else if (value == JsonToken.START_ARRAY && field.equals("fields")) {
+                        copyFields(r, targets, form);
+                    } else {
+                        copy(r, null, targets);
+                    }
+                }
+                event(r, targets);
+            }
+        }
+
+        /**
+         * Copies an array of field records (its START_ARRAY is the current token): with {@code count}, a field whose
+         * declarator holds an assertion is counted ({@link #fieldDeclarators}); the class record of its {@code clazz} is
+         * copied by {@link #copyClass}.
+         */
+        private void copyFields(JsonParser p, Md5s[] targets, boolean count) throws IOException {
+            event(p, targets);
+            while (p.nextToken() != JsonToken.END_ARRAY) {
+                if (p.currentToken() != JsonToken.START_OBJECT) {
+                    copy(p, null, targets);
+                    continue;
+                }
+                event(p, targets);
+                while (p.nextToken() == JsonToken.FIELD_NAME) {
+                    String field = p.currentName();
+                    event(p, targets);
+                    JsonToken value = p.nextToken();
+                    if (value == JsonToken.START_OBJECT && field.equals("clazz")) {
+                        copyClass(p, targets, false);
+                    } else {
+                        if (count && value == JsonToken.VALUE_STRING && field.equals("declarator") && holdsAssertion(p.getText())) {
+                            fieldDeclarators++;
+                        }
+                        copy(p, null, targets);
+                    }
+                }
+                event(p, targets);
             }
             event(p, targets);
         }
 
         /** Whether a method record is one of the test methods of the own class (identifier and signature, renamed if asked). */
-        private boolean isTestMethod(byte[] record) throws IOException {
-            Map<String, String> strings = topLevelStrings(record, Set.of("identifier", "signature"));
-            String identifier = strings.get("identifier");
-            String signature = strings.get("signature");
+        private boolean isTestMethod(String identifier, String signature) {
             return identifier != null && signature != null && testMethods.contains(List.of(identifier, renamedSignature(signature)));
         }
     }
+
+    /**
+     * Where a method or constructor record of a datapoint is: in a list without class ({@code testPrefix.invokedMethods},
+     * {@code invokedMethods}, {@code invokedConstructors}: the record may be of another class with the same identifier and
+     * signature, a method the test class overrides for example), in a class record of a form of the own test class, or
+     * in a class record of another class (never matched with the records of the class record without body).
+     */
+    private enum Place { NO_CLASS, OWN_CLASS, OTHER_CLASS }
 
     /** The name without the longest suffix of a generated class that it ends with, or the name itself. */
     private static String original(String name) {
@@ -675,7 +850,7 @@ public class CandidateLists {
                                     + "(the test methods of a class are read from its testClass before its datapoints)");
                         }
                         while (p.nextToken() == JsonToken.START_OBJECT) {
-                            out.println(datapoint(p, testClass, new Copier(testClass.own(), rename, drop, testClass.testCases())));
+                            out.println(datapoint(p, testClass, new Copier(testClass.own(), rename, drop, testClass.testCases(), testClass.hidden())));
                         }
                     } else {
                         p.skipChildren();
@@ -698,6 +873,7 @@ public class CandidateLists {
                     w.writeNumberField("testClassNormalizedClassNamed", testClassMd5s.normalizedClassNamed());
                     w.writeNumberField("focalClassNormalizedClassNamed", focalClassMd5s.normalizedClassNamed());
                     w.writeNumberField("classRecordBodyWithAssertion", testClass == null ? 0 : testClass.bodiesWithAssertion());
+                    w.writeNumberField("fieldDeclaratorWithAssertion", testClass == null ? 0 : testClass.fieldDeclarators());
                     w.writeEndObject();
                 }
                 out.println(line);
@@ -771,7 +947,11 @@ public class CandidateLists {
                             + "tokenSteps (the test methods of a datapoint depend on the signature of its test prefix)");
                 }
                 Md5s md5s = new Md5s();
-                copier.copy(p, prefix, whole, md5s);
+                if (prefix != null) {
+                    copier.copyPrefix(p, prefix, whole, md5s);
+                } else {
+                    copier.copy(p, null, whole, md5s);
+                }
                 fields.put(name, md5s.digests());
                 if (prefix != null) {
                     identifier = prefix.getOrDefault("identifier", identifier);
@@ -794,6 +974,9 @@ public class CandidateLists {
             w.writeNumberField("prefixClassNamed", copier.prefixClassNamed);
             w.writeNumberField("normalizedClassNamed", copier.normalizedClassNamed);
             w.writeNumberField("ownTestMethodRecords", copier.testMethodRecords);
+            w.writeNumberField("ownHiddenBodyShown", copier.hiddenBodyShown);
+            w.writeNumberField("ownHiddenBodyShownOverride", copier.hiddenBodyShownOverride);
+            w.writeNumberField("fieldDeclaratorWithAssertion", copier.fieldDeclarators);
             w.writeArrayFieldStart("ownTestMethods");
             for (String method : copier.testMethodNames) {
                 w.writeString(method);
@@ -858,7 +1041,7 @@ public class CandidateLists {
     private static Hashed hashClassRecord(byte[] value, OwnClass own, boolean testClassRecord) throws IOException {
         Md5s md5s = new Md5s();
         Md5s[] targets = {md5s};
-        Copier copier = new Copier(own, false, false, List.of());
+        Copier copier = new Copier(own, false, false, List.of(), Map.of());
         try (JsonParser r = FACTORY.createParser(value)) {
             if (r.nextToken() != JsonToken.START_OBJECT || !testClassRecord) {
                 copier.copy(r, null, targets);

@@ -59,6 +59,18 @@ in every test class whose record shows the body of a stub or of a method with an
 record, `auxiliaryMethods` and `setupTearDownMethods` included) and in every datapoint whose context describes such a
 method of its own test class. The comparison across that change is made by another, rule-based tool of the controller,
 not by this one.
+A datapoint of the new folder that shows the body of a method of its own test class that its class record has without
+body is a problem of structure (design item 25; `CandidateLists.java` counts these records, `ownHiddenBodyShown`: in
+`testPrefix.invokedMethods`, and in the contextual information of its steps in `invokedMethods`, `invokedConstructors`
+and the `methods` and `constructors` of every class record of a form of the own test class, at any depth; a record of a
+list without class, `testPrefix.invokedMethods`, `invokedMethods` or `invokedConstructors`, may be of another class with
+the identifier and signature of a method of the test class and is counted too; `ownHiddenBodyShownOverride`, the part
+of them whose method is annotated with `Override`, is given on the line of the problem). Like the mark of the class
+record it needs no second folder: a folder compared with itself is checked by it. It is judged for the datapoints
+compared in pairs, in the new folder only. The field records whose declarator holds an assertion (in the `fields` of
+the testClass record, `fieldDeclaratorWithAssertion` of the class line; in the contextual information, those of
+`fields` and of the class records of a form of the own test class) are counted, not judged: design item 25 leaves the
+fields as they are (a note line).
 Every field of the datapoint and of each token step must be equal, except:
 
 - `nextPossibleProjectTokens`, which may differ as Steps 55 and 56 allow: with `old'` the old list without the
@@ -124,7 +136,10 @@ the own test class removed from the candidates of the datapoints changed as allo
 old strings named the prefix class, whatever their status), one line of the names of test methods still offered (`own
 test method names still offered: <n> in <m> datapoints`, one per step and name, whatever the status of the datapoint),
 one line of the form of the name (`differ only in the form of the name of their own test class: <n> datapoints, <k>
-class records`), one line of rule 4 (`same content in another order: <n> datapoints in <k> classes`), then the problems
+class records`), one line of rule 4 (`same content in another order: <n> datapoints in <k> classes`), one line of
+design item 25 (`bodies of the own test class shown: <n> in <m> datapoints of the new folder`), one note (`note: field
+declarators with an assertion (counted, not judged), in the new folder: <a> in the class records, <b> in the
+datapoints`), then the problems
 of structure, the first 10 other differences (datapoint or test class, step, field), the test classes of one folder
 only and the first 10 datapoints of one folder only; with `--list-other`, then one line for every datapoint (and test
 class) with another difference, `other datapoint: <class file>#<test> (<n> differences, the first: step <s> field <f>)`,
@@ -296,6 +311,10 @@ class Counts:
         self.own_removed = self.renamed = self.still_offered = self.still_offered_datapoints = 0
         self.name_form_datapoints = self.name_form_classes = self.another_order = 0
         self.only_old_count = self.only_new_count = 0
+        # The bodies of methods of the own test class that the class record has without body, shown by the datapoints of
+        # the new folder (each such datapoint is also a problem), and the field declarators with an assertion (a note)
+        self.own_hidden_body = self.own_hidden_body_datapoints = 0
+        self.field_declarators_classes = self.field_declarators_datapoints = 0
         # The test classes whose common datapoints come in another order (each datapoint is counted under its status)
         self.classes_reordered = 0
         # Every datapoint or test class with another difference: (name, number of differences, the first one)
@@ -337,6 +356,19 @@ class Counts:
             for step, field in comparison.differences:
                 if len(self.differences) < SHOWN:
                     self.differences.append((name, step, field))
+
+    def judge_new_datapoint(self, name, new):
+        """Judges the line of a datapoint of the new folder that is compared: one that shows a body of a method of its
+        own test class that its class record has without body (`ownHiddenBodyShown`) is a problem; its field declarators
+        with an assertion are counted."""
+        shown = new.get('ownHiddenBodyShown', 0)
+        self.field_declarators_datapoints += new.get('fieldDeclaratorWithAssertion', 0)
+        if shown > 0:
+            self.own_hidden_body += shown
+            self.own_hidden_body_datapoints += 1
+            self.problem(f"{name}: shows {shown} bodies of methods of its own test class that its class record has without "
+                         f"body, in the new folder ({new.get('ownHiddenBodyShownOverride', 0)} of them in a list without "
+                         f"class, of a method annotated with Override)")
 
     def class_difference(self, file, field):
         """Counts a test class whose datapoints come in another order (a difference of the class, not of one of its
@@ -404,7 +436,12 @@ class Counts:
                  f'differ only in the form of the name of their own test class: {self.name_form_datapoints} datapoints, '
                  f'{self.name_form_classes} class records',
                  f'same content in another order: {self.another_order} datapoints in {len(self.another_order_classes)} '
-                 f'classes']
+                 f'classes',
+                 f'bodies of the own test class shown: {self.own_hidden_body} in {self.own_hidden_body_datapoints} '
+                 f'datapoints of the new folder',
+                 f'note: field declarators with an assertion (counted, not judged), in the new folder: '
+                 f'{self.field_declarators_classes} in the class records, {self.field_declarators_datapoints} in the '
+                 f'datapoints']
         if self.nothing_compared():
             lines.append('error: nothing was compared (no datapoint in either folder)')
         lines += [f'problem: {text}' for text in self.problems]
@@ -456,7 +493,9 @@ def compare_class(file, old_datapoints, new_datapoints, counts):
     for identifier in _union(old_groups, new_groups):
         olds, news = old_groups.get(identifier, []), new_groups.get(identifier, [])
         for occurrence, (old, new) in enumerate(zip(olds, news)):
-            counts.add(_name(file, identifier, occurrence), compare_datapoints(json.loads(old), json.loads(new)), file)
+            name, new = _name(file, identifier, occurrence), json.loads(new)
+            counts.add(name, compare_datapoints(json.loads(old), new), file)
+            counts.judge_new_datapoint(name, new)
         counts.only_in('old', [_name(file, identifier, n) for n in range(len(news), len(olds))])
         counts.only_in('new', [_name(file, identifier, n) for n in range(len(olds), len(news))])
 
@@ -488,6 +527,7 @@ def compare_pair(name, old, new, counts):
     and only on the new record: a test class of one folder only is not judged on it (it is a difference anyway)."""
     (old_record, old_datapoints), (new_record, new_datapoints) = old, new
     file, name_form, problem = old_record['class'], False, False
+    counts.field_declarators_classes += new_record['fieldDeclaratorWithAssertion']
     shown = new_record['classRecordBodyWithAssertion']
     if shown > 0:
         problem = True

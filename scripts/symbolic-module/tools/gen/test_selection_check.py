@@ -577,6 +577,134 @@ class CensusWithoutOriginTest(unittest.TestCase):
         self.assertEqual(1, len(out.getvalue().splitlines()), out.getvalue())
 
 
+def parameter(type_, array_level=0):
+    """A parameter record as the class record writes it: the type as written, its arrays in `arrayLevel`."""
+    return {'name': 'p', 'type': {'identifier': type_, 'fullyQualifiedIdentifiers': [], 'isVoid': False,
+                                  'isPrimitive': type_ in ('int', 'boolean', 'long', 'byte'), 'isGeneric': False,
+                                  'arrayLevel': array_level, 'clazzes': []}}
+
+
+def helper(identifier, signature, parameters, body=None):
+    """A method record of `auxiliaryMethods` (`signature` is the declaration as the record writes it)."""
+    return {'identifier': identifier, 'annotations': [], 'modifiers': ['private'], 'signature': signature,
+            'thrownExceptions': [], 'parameters': parameters, 'returnType': {'identifier': 'void', 'isVoid': True},
+            'javadoc': '', 'body': None if body is None else signature + body, 'invokedMethods': None}
+
+
+class OriginsTest(unittest.TestCase):
+    """Final review of the round, Important 1: the helper an oracle is copied from (`inlinedFrom`) is a record of the
+    class record of its class without body."""
+
+    # The forms of the census (JavaParser's getSignature().asString() of the helper) and the records they name
+    RECORDS = [
+        ('check(Invocation)', helper('check', 'private void check(Invocation invocation)', [parameter('Invocation')])),
+        ('assertExpr(String, Object, Expr.ObjectBinding, ExprMacroTable)', helper(
+            'assertExpr', 'public static void assertExpr(final String expression, @Nullable final Object expectedResult, '
+                          'Expr.ObjectBinding bindings, ExprMacroTable macroTable)',
+            [parameter('String'), parameter('Object'), parameter('Expr.ObjectBinding'), parameter('ExprMacroTable')])),
+        ('doTest(ClusterBy, boolean, Iterable, BiConsumer)', helper(
+            'doTest', 'private void doTest(ClusterBy clusterBy, boolean descending, Iterable<Pair<String, Integer>> rows, '
+                      'BiConsumer<Long, List<Object>> check)',
+            [parameter('ClusterBy'), parameter('boolean'), parameter('Iterable<Pair<String, Integer>>'),
+             parameter('BiConsumer<Long, List<Object>>')])),
+        ('testRotation(int, int, Map.Entry)', helper(
+            'testRotation', 'void testRotation(int expectedX, int expectedY, @NotNull Map.Entry<Integer, Integer> coordinates)',
+            [parameter('int'), parameter('int'), parameter('Map.Entry<Integer, Integer>')])),
+        # an array: its levels in arrayLevel
+        ('checkBinary(int[][], String)', helper('checkBinary', 'private void checkBinary(int[][] expected, String s)',
+                                                [parameter('int', 2), parameter('String')])),
+        # a variable arity parameter: `...` in the signature only (arrayLevel 0), an array in the census
+        ('assertClosed(TestCloseable[])', helper('assertClosed', 'private static void assertClosed(final TestCloseable... closeables)',
+                                                 [parameter('TestCloseable')])),
+        ('validateConstantExpression(String, Object[])', helper(
+            'validateConstantExpression', 'private void validateConstantExpression(String expression, Object... args) throws Exception',
+            [parameter('String'), parameter('Object')])),
+        ('testFullRead(byte[][], byte[])', helper('testFullRead', 'void testFullRead(byte[][] chunks, @Size(max = 3) byte... expected)',
+                                                  [parameter('byte', 2), parameter('byte')])),
+        # JavaParser keeps the type arguments of an array of a generic type (`List<String>[]`) and of a scope
+        ('merge(List<String>[], Outer<String>.Inner)', helper(
+            'merge', 'void merge(List<String>[] lists, Outer<String>.Inner<Integer> inner)',
+            [parameter('List<String>', 1), parameter('Outer<String>.Inner<Integer>')])),
+    ]
+
+    def test_the_signature_of_a_record_is_the_one_of_the_census(self):
+        for census, record in self.RECORDS:
+            self.assertEqual(sc.comparable_signature(census), sc.comparable_signature(sc.record_signature(record)), census)
+
+    def test_another_signature_is_not_the_one_of_the_census(self):
+        records = dict(self.RECORDS)
+        for census, other in (('check(Invocation[])', 'check(Invocation)'), ('checkBinary(int[], String)', 'checkBinary(int[][], String)'),
+                              ('assertClosed(TestCloseable)', 'assertClosed(TestCloseable[])'),
+                              ('doTest(ClusterBy, Iterable, BiConsumer)', 'doTest(ClusterBy, boolean, Iterable, BiConsumer)')):
+            self.assertNotEqual(sc.comparable_signature(census), sc.comparable_signature(sc.record_signature(records[other])),
+                                census)
+
+    def test_a_form_of_the_own_test_class_is_its_name(self):
+        record = helper('compare', 'private void compare(CalcTest_SplitTest other)', [parameter('CalcTest_SplitTest')])
+        self.assertEqual(sc.comparable_signature('compare(CalcTest)', 'CalcTest'),
+                         sc.comparable_signature(sc.record_signature(record), 'CalcTest'))
+
+    def rows(self):
+        return [excluded_row('p.CalcTest', 't', 0, 'assertTrue(x);', inlinedFrom='check(Invocation)'),
+                excluded_row('p.CalcTest', 't', 1, 'assertTrue(y);', inlinedFrom='check(Invocation)'),
+                excluded_row('p.CalcTest', 'u', 0, 'assertTrue(z);', inlinedFrom='assertClosed(TestCloseable[])'),
+                excluded_row('p.CalcTest', 'u', 1, 'assertTrue(z);', inlinedFrom=None),
+                excluded_row('p.CalcTest', 'v', 0, 'assertTrue(w);', inlinedFrom='<unknown>'),
+                excluded_row('p.CalcTest', 'w', 0, 'assertTrue(w);', inlinedFrom='gone(int)', selected=False)]
+
+    @staticmethod
+    def helpers(**bodies):
+        """file key -> {comparable signature: whether the record has a body} for p.CalcTest."""
+        return {'src/test/java/p/CalcTest.java': {sc.comparable_signature(signature, 'CalcTest'): body
+                                                   for signature, body in bodies.items()}}
+
+    def test_the_helpers_of_the_selected_rows_are_records_without_body(self):
+        helpers = self.helpers(**{'check(Invocation)': False, 'assertClosed(TestCloseable[])': False, 'limit()': True})
+        self.assertEqual(('PASS', '3 selected rows from a helper method, 2 helpers, 0 not found, 0 with a body'),
+                         sc.origins_line(self.rows(), helpers))
+
+    def test_a_helper_that_is_not_a_record_of_the_class_record(self):
+        status, text = sc.origins_line(self.rows(), self.helpers(**{'check(Invocation)': False}))
+        self.assertEqual('FAIL', status)
+        self.assertEqual('3 selected rows from a helper method, 2 helpers, 1 not found, 0 with a body e.g. '
+                         'src/test/java/p/CalcTest.java#assertClosed(TestCloseable[])', text)
+
+    def test_a_helper_with_a_body(self):
+        status, text = sc.origins_line(self.rows(), self.helpers(**{'check(Invocation)': True,
+                                                                     'assertClosed(TestCloseable[])': False}))
+        self.assertEqual(('FAIL', '3 selected rows from a helper method, 2 helpers, 0 not found, 1 with a body e.g. '
+                                  'src/test/java/p/CalcTest.java#check(Invocation)'), (status, text))
+
+    def test_the_rows_of_a_class_without_a_class_record_are_not_judged(self):
+        rows = self.rows() + [excluded_row('p.OtherTest', 't', 0, 'assertTrue(x);', inlinedFrom='check(int)')]
+        helpers = self.helpers(**{'check(Invocation)': False, 'assertClosed(TestCloseable[])': False})
+        self.assertEqual(('PASS', '3 selected rows from a helper method, 2 helpers, 0 not found, 0 with a body; 1 rows '
+                                  'not judged: their class has no class record here'), sc.origins_line(rows, helpers))
+        self.assertEqual(('EMPTY', '0 selected rows from a helper method, 0 helpers, 0 not found, 0 with a body; 1 rows '
+                                   'not judged: their class has no class record here'),
+                         sc.origins_line(rows[-1:], helpers))
+
+    def test_no_selected_row_from_a_helper_method(self):
+        self.assertEqual(('SKIP', 'no selected row from a helper method'), sc.origins_line(self.rows()[3:], {}))
+
+    def test_the_helpers_of_the_class_records_of_an_oracles_dataset(self):
+        folder = tempfile.mkdtemp()
+        try:
+            path = os.path.join(folder, 'oracles-datapoints-1-0.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump([{'testClass': {'identifier': 'CalcTest_SplitTest', 'packageIdentifier': 'p',
+                                          'filePath': '/src/test/java/p/CalcTest_SplitTest.java', 'testCases': [],
+                                          'auxiliaryMethods': [dict(self.RECORDS[0][1]),
+                                                               helper('limit', 'int limit()', [], '{\n    return 3;\n}')],
+                                          'setupTearDownMethods': [helper('setUp', 'public void setUp()', [])]},
+                            'datapoints': [{'testPrefix': {'identifier': 't_split_0'}, 'target': 'assertTrue(x);'}]}], f)
+            found = sc.oracle_datapoints([path], [])
+            self.assertEqual({'src/test/java/p/CalcTest.java': {'check(Invocation)': False, 'limit()': True, 'setUp()': False}},
+                             found.helpers)
+        finally:
+            shutil.rmtree(folder)
+
+
 class NewTestsExcludedTest(unittest.TestCase):
     def test_a_reference_datapoint_of_an_excluded_row_is_not_missing(self):
         reference = [('p.A', 't', 0), ('p.A', 't', 1)]

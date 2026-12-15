@@ -34,6 +34,12 @@ Checks (spec "Verification" 3, 4 and 7, and the amendments of the design):
                            the signature of the helper method the assertion was copied from, null, or `<unknown>`); a
                            row of unknown origin fails the line. Every row must have the field `inlinedFrom`: a census
                            without it (the module before Task 20) is refused with one line, and nothing is checked;
+  origins                  every helper method a selected row is copied from (`inlinedFrom` is its signature) is a
+                           record of `auxiliaryMethods` or `setupTearDownMethods` of the class record of its class here
+                           (its name and the types of its parameters give the signature: arrays from `arrayLevel`, a
+                           parameter of variable arity from the `...` of the `signature` of the record, compared without
+                           type arguments), and that record has no body (design item 25); the rows of a class without a
+                           class record here are not judged (said on the line); SKIP without a selected row from a helper;
   identifiers <kind>       every datapoint identifier, here and in the reference, is a split test case or the name of
                            a census row of a test case left whole of its file;
   only selected            no datapoint here belongs to a row that is not selected;
@@ -350,6 +356,91 @@ def excluded_line(census_rows):
             + _sample([_case_of(r) for r in different + inconsistent + unknown]))
 
 
+TYPE_ARGUMENTS = re.compile(r'<[^<>]*>')
+# The end of the parameters of a declaration whose last parameter has a variable arity: `... name`
+VARIABLE_ARITY = re.compile(r'\.\.\.\s*[\w$]+\s*$')
+
+
+def _without_type_arguments(text):
+    """The text without its type arguments (`<...>`, nested ones included)."""
+    previous = None
+    while previous != text:
+        previous, text = text, TYPE_ARGUMENTS.sub('', text)
+    return text
+
+
+def comparable_signature(signature, own=None):
+    """A signature `name(Type1, Type2)` as two are compared: without type arguments and white space, and with every
+    generated form of the own test class `own` (its simple name followed by a generated suffix) reduced to the name.
+    JavaParser's `getSignature().asString()` (the census) drops the type arguments of a parameter type but not those of
+    an array of a generic type or of the scope of a type (`List<String>[]`, `Outer<String>.Inner`): compared without
+    any, two signatures differ only where the erasures differ, and Java allows no two methods of a class with one
+    erasure."""
+    text = re.sub(r'\s+', '', _without_type_arguments(signature))
+    if own:
+        text = re.sub(r'(?<![\w$])' + re.escape(own) + '(?:' + '|'.join(map(re.escape, GENERATED_SUFFIXES)) + r')(?![\w$])',
+                      own, text)
+    return text
+
+
+def _variable_arity(record):
+    """Whether the last parameter of a method record has a variable arity: the record writes it in its `signature`
+    only (`Type... name`; the parameter has the type and the `arrayLevel` of one element)."""
+    signature = _without_type_arguments(record.get('signature') or '')
+    start = signature.find(record['identifier'] + '(')
+    end = signature.rfind(')')
+    return start >= 0 and end > start and bool(VARIABLE_ARITY.search(signature[start + len(record['identifier']) + 1:end]))
+
+
+def record_signature(record):
+    """The signature `name(Type1, Type2)` of a method record of a class record, as JavaParser writes the one of its
+    declaration: the type of each parameter as written (`identifier`), followed by `[]` for each level of its
+    `arrayLevel`, and by one more for a parameter of variable arity (the last one)."""
+    types = [p['type']['identifier'] + '[]' * (p['type'].get('arrayLevel') or 0) for p in record.get('parameters') or []]
+    if types and _variable_arity(record):
+        types[-1] += '[]'
+    return f"{record['identifier']}({', '.join(types)})"
+
+
+def _has_body(record):
+    return isinstance(record.get('body'), str) and record['body'] != ''
+
+
+def class_record_helpers(test_class):
+    """{comparable signature: whether the record has a body} of the records of `auxiliaryMethods` and
+    `setupTearDownMethods` of a testClass record."""
+    own = test_class.get('identifier') or ''
+    own = own[:-len(SPLIT_SUFFIX)] if own.endswith(SPLIT_SUFFIX) else own
+    return {comparable_signature(record_signature(r), own): _has_body(r)
+            for kind in ('auxiliaryMethods', 'setupTearDownMethods') for r in test_class.get(kind) or []
+            if isinstance(r, dict) and r.get('identifier')}
+
+
+def origins_line(census_rows, helpers):
+    """(status, text) of the line `origins`: every helper a selected row is copied from (`inlinedFrom` is a signature)
+    is a record of `auxiliaryMethods` or `setupTearDownMethods` of the class record of its class, without body (design
+    item 25). `helpers` maps a file key to the `class_record_helpers` of the class record of that file here; the rows
+    of a class without a class record here are not judged (said on the line). The helpers are counted per (file, name
+    of the census); `SKIP` without a selected row from a helper method, `EMPTY` when none of them could be judged."""
+    rows = [r for r in census_rows if r['selected'] and isinstance(r.get('inlinedFrom'), str)
+            and r['inlinedFrom'] != UNKNOWN_ORIGIN]
+    if not rows:
+        return 'SKIP', 'no selected row from a helper method'
+    judged = [r for r in rows if file_key(r['file']) in helpers]
+    found = {}
+    for r in judged:
+        file = file_key(r['file'])
+        signature = comparable_signature(r['inlinedFrom'], r['class'].rpartition('.')[2])
+        found.setdefault(f"{file}#{r['inlinedFrom']}", helpers[file].get(signature))
+    not_found = [name for name, body in found.items() if body is None]
+    with_body = [name for name, body in found.items() if body]
+    text = (f'{len(judged)} selected rows from a helper method, {len(found)} helpers, {len(not_found)} not found, '
+            f'{len(with_body)} with a body'
+            + (f'; {len(rows) - len(judged)} rows not judged: their class has no class record here' if len(judged) < len(rows) else '')
+            + _sample(not_found) + _sample(with_body))
+    return ('FAIL' if not_found or with_body else 'EMPTY' if not judged else 'PASS'), text
+
+
 def selected_without_datapoint(census_rows, datapoint_keys):
     """The names `<file key>#<identifier>` of the selected rows minus the datapoints, per (file, identifier), as many
     times as the selected rows exceed the datapoints; sorted. `datapoint_keys` maps (file key, identifier) to the
@@ -527,15 +618,16 @@ def _open_stream(path):
     return None, open(path, 'rb')
 
 
-OracleDatapoints = collections.namedtuple('OracleDatapoints', 'cases targets keys unknown')
+OracleDatapoints = collections.namedtuple('OracleDatapoints', 'cases targets keys unknown helpers')
 
 
 def oracle_datapoints(files, census_rows):
     """The datapoints of oracles dataset files (small enough to load): `cases`, the sorted (class, test, index) of
     every datapoint; `targets`, the mapping (class, test, index) -> targets; `keys`, a Counter (file key, identifier)
     -> number of datapoints; `unknown`, the sorted `<file key>#<identifier>` of the identifiers that are neither a
-    split case nor a test left whole of the census of their file (`census_rows`)."""
-    targets, keys, unknown = {}, collections.Counter(), set()
+    split case nor a test left whole of the census of their file (`census_rows`); `helpers`, the file key -> the
+    `class_record_helpers` of the class record of that file."""
+    targets, keys, unknown, helpers = {}, collections.Counter(), set(), {}
     whole = whole_tests(census_rows)
     for path in files:
         process, stream = _open_stream(path)
@@ -551,6 +643,7 @@ def oracle_datapoints(files, census_rows):
             package = test_class.get('packageIdentifier')
             clazz = f'{package}.{name}' if package else name
             file = file_key(test_class.get('filePath') or '')
+            helpers.setdefault(file, {}).update(class_record_helpers(test_class))
             for datapoint in entry['datapoints']:
                 identifier_ = datapoint['testPrefix']['identifier']
                 keys[(file, identifier_)] += 1
@@ -559,7 +652,7 @@ def oracle_datapoints(files, census_rows):
                     unknown.add(f'{file}#{identifier_}')
                     continue
                 targets.setdefault((clazz,) + parsed, []).append(datapoint['target'])
-    return OracleDatapoints(sorted(targets), targets, keys, sorted(unknown))
+    return OracleDatapoints(sorted(targets), targets, keys, sorted(unknown), helpers)
 
 
 def dataset_hashes(files, jar):
@@ -668,6 +761,8 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
                  + _sample(sorted((collections.Counter(computed) - collections.Counter(listed)).elements())))
     else:
         line('FAIL', 'selected without datapoint', f'no statistics file {statistics_path}')
+    status, text = origins_line(rows, here_oracles.helpers)
+    line(status, 'origins', text)
     per_kind_unknown = {'oracles': (reference_oracles.unknown, here_oracles.unknown)}
     new_tests = None
     if new_tests_path:

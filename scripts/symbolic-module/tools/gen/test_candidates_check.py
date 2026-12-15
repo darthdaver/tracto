@@ -364,6 +364,25 @@ class CompareDatapointsTest(unittest.TestCase):
 
 
 class CompareClassTest(unittest.TestCase):
+    def test_a_new_datapoint_that_shows_a_hidden_body_of_its_test_class_is_a_problem(self):
+        old = dict(datapoint([['A']]), ownHiddenBodyShown=4)
+        new = dict(datapoint([['A']]), ownHiddenBodyShown=2, ownHiddenBodyShownOverride=1, fieldDeclaratorWithAssertion=3)
+        counts = cc.Counts()
+        cc.compare_class(FILE, [('t_split_0', line(old))], [('t_split_0', line(new))], counts)
+        self.assertEqual([FILE + '#t_split_0: shows 2 bodies of methods of its own test class that its class record has '
+                                 'without body, in the new folder (1 of them in a list without class, of a method annotated '
+                                 'with Override)'], counts.problems)
+        self.assertEqual((1, 1, 1), (counts.identical, counts.exit_status(), counts.own_hidden_body_datapoints))
+        self.assertIn('bodies of the own test class shown: 2 in 1 datapoints of the new folder', counts.report())
+        self.assertIn('note: field declarators with an assertion (counted, not judged), in the new folder: 0 in the class '
+                      'records, 3 in the datapoints', counts.report())
+
+    def test_an_old_datapoint_that_shows_one_is_not_judged(self):
+        counts = cc.Counts()
+        cc.compare_class(FILE, [('t_split_0', line(dict(datapoint([['A']]), ownHiddenBodyShown=4)))],
+                         [('t_split_0', line(datapoint([['A']])))], counts)
+        self.assertEqual(([], 0), (counts.problems, counts.exit_status()))
+
     def test_two_datapoints_with_one_name_are_compared_in_their_order(self):
         first, second = datapoint([['B', 'A']], md5='1'), datapoint([['D', 'C']], md5='2')
         sorted_first, sorted_second = datapoint([['A', 'B']], md5='1'), datapoint([['C', 'D']], md5='2')
@@ -438,7 +457,8 @@ class StreamsTest(unittest.TestCase):
         """A parsed class line of CandidateLists.java, with `fields` changed."""
         return dict({'class': file, 'testClass': 'tc', 'focalClass': 'fc', 'formsTestClass': 'tc', 'formsFocalClass': 'fc',
                      'testClassPrefixClassNamed': 0, 'focalClassPrefixClassNamed': 0, 'testClassNormalizedClassNamed': 0,
-                     'focalClassNormalizedClassNamed': 0, 'classRecordBodyWithAssertion': 0}, **fields)
+                     'focalClassNormalizedClassNamed': 0, 'classRecordBodyWithAssertion': 0,
+                     'fieldDeclaratorWithAssertion': 0}, **fields)
 
     def test_the_test_classes_of_a_stream(self):
         dp = datapoint([['A']])
@@ -500,6 +520,17 @@ class StreamsTest(unittest.TestCase):
                           'the new folder (testCases, auxiliaryMethods, setupTearDownMethods)'], counts.problems)
         # a problem of the record: not counted as a record that differs only in the form of the name
         self.assertEqual((0, 1, 1), (counts.name_form_classes, counts.identical, counts.exit_status()))
+
+    def test_the_field_declarators_of_a_new_class_record_are_counted_not_judged(self):
+        dp = datapoint([['A']])
+        old, new = self.lines(('/a.java', [dp])), self.lines(('/a.java', [dp]))
+        old[-1] = line(self.class_line('/a.java', fieldDeclaratorWithAssertion=5))
+        new[-1] = line(self.class_line('/a.java', fieldDeclaratorWithAssertion=2))
+        counts = cc.Counts()
+        cc.compare_streams('f.json', iter(old), iter(new), counts)
+        self.assertEqual(([], 0), (counts.problems, counts.exit_status()))
+        self.assertIn('note: field declarators with an assertion (counted, not judged), in the new folder: 2 in the class '
+                      'records, 0 in the datapoints', counts.report())
 
     def test_an_old_class_record_with_such_bodies_is_not_a_problem(self):
         dp = datapoint([['A']])
@@ -593,9 +624,10 @@ def case_record(identifier, annotations=('@Test',), parameters=(), returns='void
 
 def context_record(case):
     """The record of the method of a test case in the contextual information, as the module writes it: the identifier,
-    annotations and signature of the test case, no return type, no parameter, another body."""
+    annotations and signature of the test case, no return type, no parameter, another body; no body when the record of
+    the class record has none (design item 25 hides the same bodies in both places)."""
     return {'identifier': case['identifier'], 'annotations': case['annotations'], 'signature': case['signature'],
-            'parameters': [], 'returnType': None, 'body': '{ }', 'invokedMethods': []}
+            'parameters': [], 'returnType': None, 'body': None if case.get('body') is None else '{ }', 'invokedMethods': []}
 
 
 # The test cases of an ATest that overrides a test case of its superclass with `@Override` only (the stub and the copy
@@ -1512,6 +1544,151 @@ class WholeToolTest(unittest.TestCase):
             test_class['auxiliaryMethods'] = [self.method(f'helper{n}', f'{{\n    {name}(x);\n}}')
                                               for n, name in enumerate(names)]
         self.assertEqual(len(names), self.class_line(change)['classRecordBodyWithAssertion'])
+
+    # Final review of the round, Important 1: a datapoint shows no body of a method of its own test class that the class
+    # record has without body, in `testPrefix.invokedMethods` and in the contextual information of its token steps
+    # (`ownHiddenBodyShown`; `ownHiddenBodyShownOverride`, the part of a list without class whose method of the test
+    # class is annotated with Override, so that the record may be of an ancestor)
+
+    HIDDEN_CHECK = case_record('check', [], [('int', 'index')])  # an asserting helper of the class: no body
+    CHECK_SHOWN = dict(HIDDEN_CHECK, body='public void check(int index){\n    assertTrue(index > 0);\n}')
+    CHECK_OTHER = dict(case_record('check', [], [('long', 'index')]), body='public void check(long index){\n    x = index;\n}')
+    HIDDEN_TO_STRING = case_record('toString', ['@Override'], returns='String')
+    TO_STRING_SHOWN = dict(HIDDEN_TO_STRING, body='public String toString(){\n    return "x";\n}')
+
+    @staticmethod
+    def context_class(identifier, methods=(), fields=()):
+        return {'identifier': identifier, 'packageIdentifier': 'p', 'superclasses': [], 'interfaces': [], 'filePath': '',
+                'fields': list(fields), 'constructors': [], 'methods': list(methods)}
+
+    @staticmethod
+    def field(identifier, declarator, clazz=None):
+        record = {'identifier': identifier, 'fullSignature': f'private Object {declarator};', 'declarator': declarator,
+                  'modifiers': ['private'], 'type': {'identifier': 'Object', 'isVoid': False, 'arrayLevel': 0, 'clazzes': []}}
+        if clazz is not None:
+            record['clazz'] = clazz
+        return record
+
+    def marked_datapoints(self, places, prefix_records=None):
+        """The datapoint lines of CandidateLists.java, by identifier, for ATest (the class record with HIDDEN_CHECK and
+        HIDDEN_TO_STRING in `auxiliaryMethods`) with one datapoint per entry of `places` (identifier -> the changes of
+        the context object of its second step) and, with `prefix_records`, one datapoint `prefix_split_0` whose test
+        prefix invokes those records."""
+        datapoints = []
+        for identifier, change in places.items():
+            steps = [step('', []), step('assertTrue(', ['Apple'])]
+            steps[1]['contextualInfos'][0].update(change)
+            datapoints.append(tokens_datapoint(identifier, steps, signature=f'public void {identifier}()'))
+        if prefix_records is not None:
+            dp = tokens_datapoint('prefix_split_0', [step('', []), step('assertTrue(', ['Apple'])],
+                                  signature='public void prefix_split_0()')
+            dp['testPrefix']['invokedMethods'] = prefix_records
+            datapoints.append(dp)
+        record = class_record('ATest', datapoints, [T_SPLIT])
+        record['testClass']['auxiliaryMethods'] = [self.HIDDEN_CHECK, self.HIDDEN_TO_STRING,
+                                                   self.method('limit', '{\n    return 3;\n}')]
+        folder = self.dataset('marks', [record])
+        with cc.candidate_lines(os.path.join(folder, 'oracles-datapoints-1-0.json'), self.jar) as lines:
+            parsed = [json.loads(text) for text in lines if text.strip()]
+        return {r['identifier']: r for r in parsed if 'class' not in r}
+
+    def test_a_body_of_the_own_test_class_that_the_class_record_hides_is_counted_in_every_place(self):
+        shown, form, other = self.CHECK_SHOWN, self.context_class, self.context_class
+        places = {
+            'invoked_split_0': {'invokedMethods': [shown]},
+            'constructor_split_0': {'invokedConstructors': [shown]},
+            'current_split_0': {'currentClasses': [form('ATest_SplitTest', [shown])]},
+            'return_split_0': {'returnClasses': [form('ATest', [shown])]},
+            'field_split_0': {'fields': [self.field('self', 'self', form('ATest_SplitTest', [shown]))]},
+            # a form of the test class reached through a field of another class record
+            'nested_split_0': {'currentClasses': [other('Helper', fields=[self.field('owner', 'owner',
+                                                                                    form('ATest_SplitTestPrefix', [shown]))])]},
+            'two_split_0': {'invokedMethods': [shown], 'currentClasses': [form('ATest', [shown])]},
+            # the same records without body, a record of another signature, a record of the methods of another class
+            'hidden_split_0': {'invokedMethods': [self.HIDDEN_CHECK], 'currentClasses': [form('ATest', [self.HIDDEN_CHECK])]},
+            'other_signature_split_0': {'invokedMethods': [self.CHECK_OTHER], 'currentClasses': [form('ATest', [self.CHECK_OTHER])]},
+            'other_class_split_0': {'currentClasses': [other('BaseTest', [shown])],
+                                    'fields': [self.field('base', 'base', other('BaseTest', [shown]))]},
+            # a method of the test class annotated with Override: in a list without class the record may be an ancestor's
+            'override_split_0': {'invokedMethods': [self.TO_STRING_SHOWN]},
+            'override_in_form_split_0': {'currentClasses': [form('ATest', [self.TO_STRING_SHOWN])]},
+        }
+        marks = self.marked_datapoints(places, prefix_records=[shown, self.HIDDEN_CHECK, self.CHECK_OTHER])
+        self.assertEqual({'invoked_split_0': (1, 0), 'constructor_split_0': (1, 0), 'current_split_0': (1, 0),
+                          'return_split_0': (1, 0), 'field_split_0': (1, 0), 'nested_split_0': (1, 0), 'two_split_0': (2, 0),
+                          'hidden_split_0': (0, 0), 'other_signature_split_0': (0, 0), 'other_class_split_0': (0, 0),
+                          'override_split_0': (1, 1), 'override_in_form_split_0': (1, 0), 'prefix_split_0': (1, 0)},
+                         {identifier: (r['ownHiddenBodyShown'], r['ownHiddenBodyShownOverride'])
+                          for identifier, r in marks.items()})
+
+    def leak_dataset(self, name, records):
+        """ATest with one datapoint t_split_0 whose second step invokes `records`."""
+        steps = [step('', []), step('assertTrue(', ['Apple'])]
+        steps[1]['contextualInfos'][0]['invokedMethods'] = records
+        record = class_record('ATest', [tokens_datapoint('t_split_0', steps, signature=T_SPLIT['signature'])], [T_SPLIT])
+        record['testClass']['auxiliaryMethods'] = [self.HIDDEN_CHECK]
+        return self.dataset(name, [record])
+
+    def test_a_datapoint_that_shows_such_a_body_is_a_problem_also_against_itself(self):
+        folder = self.leak_dataset('one', [self.CHECK_SHOWN])
+        status, out = self.run_tool(folder, folder)
+        self.assertEqual(1, status, out)
+        self.assertIn('compared 1, identical 1', out)
+        self.assertEqual(['problem: /src/test/java/p/ATest_SplitTest.java#t_split_0: shows 1 bodies of methods of its own '
+                          'test class that its class record has without body, in the new folder (0 of them in a list '
+                          'without class, of a method annotated with Override)'],
+                         [text for text in out.splitlines() if text.startswith('problem: ')])
+        self.assertIn('bodies of the own test class shown: 1 in 1 datapoints of the new folder', out)
+
+    def test_a_datapoint_without_such_a_body_against_itself(self):
+        folder = self.leak_dataset('one', [self.HIDDEN_CHECK, self.CHECK_OTHER])
+        status, out = self.run_tool(folder, folder)
+        self.assertEqual(0, status, out)
+        self.assertIn('bodies of the own test class shown: 0 in 0 datapoints of the new folder', out)
+
+    def test_such_a_body_in_the_old_folder_only_is_not_this_problem(self):
+        status, out = self.run_tool(self.leak_dataset('old', [self.CHECK_SHOWN]), self.leak_dataset('new', [self.HIDDEN_CHECK]))
+        self.assertEqual(1, status, out)
+        self.assertIn('#t_split_0 step 1 field contextualInfos', out)
+        self.assertNotIn('problem: ', out)
+
+    # Final review of the round, Minor 1: the field declarators that hold an assertion are counted, not judged
+
+    def test_the_field_declarators_with_an_assertion_of_the_class_record(self):
+        def change(test_class):
+            test_class['fields'] = [self.field('check', 'check = () -> assertEquals(200, status)'),
+                                    self.field('name', 'name = "assertEquals(1, x)"'),  # a literal
+                                    self.field('x', 'x'),
+                                    self.field('y', 'y = fail("no")'),
+                                    self.field('z', 'z = new Thread(() -> {\n    assert ready;\n})'),
+                                    self.field('w', 'w = 1 // assertTrue(x)')]  # a comment
+        self.assertEqual(3, self.class_line(change)['fieldDeclaratorWithAssertion'])
+
+    def test_the_field_declarators_with_an_assertion_of_the_contextual_information(self):
+        asserting = self.field('check', 'check = () -> assertEquals(200, status)')
+        places = {
+            # a field of the context without class: counted (its class cannot be told)
+            'fields_split_0': {'fields': [asserting, self.field('x', 'x')]},
+            'form_split_0': {'currentClasses': [self.context_class('ATest_SplitTest', fields=[asserting])]},
+            'other_split_0': {'currentClasses': [self.context_class('BaseTest', fields=[asserting])],
+                              'fields': [self.field('base', 'base', self.context_class('BaseTest', fields=[asserting]))]},
+            'nested_split_0': {'returnClasses': [self.context_class('Helper', fields=[
+                self.field('owner', 'owner', self.context_class('ATest', fields=[asserting]))])]},
+        }
+        marks = self.marked_datapoints(places)
+        self.assertEqual({'fields_split_0': 1, 'form_split_0': 1, 'other_split_0': 0, 'nested_split_0': 1},
+                         {identifier: r['fieldDeclaratorWithAssertion'] for identifier, r in marks.items()})
+
+    def test_the_field_declarators_with_an_assertion_are_a_note(self):
+        steps = [step('', []), step('assertTrue(', ['Apple'])]
+        steps[1]['contextualInfos'][0]['fields'] = [self.field('check', 'check = () -> fail("x")')]
+        record = class_record('ATest', [tokens_datapoint('t_split_0', steps)])
+        record['testClass']['fields'] = [self.field('check', 'check = () -> fail("x")'), self.field('y', 'y = fail("y")')]
+        folder = self.dataset('one', [record])
+        status, out = self.run_tool(folder, folder)
+        self.assertEqual(0, status, out)
+        self.assertIn('note: field declarators with an assertion (counted, not judged), in the new folder: 2 in the class '
+                      'records, 1 in the datapoints', out)
 
     def test_a_class_record_of_the_new_code_counts_none(self):
         def change(test_class):
