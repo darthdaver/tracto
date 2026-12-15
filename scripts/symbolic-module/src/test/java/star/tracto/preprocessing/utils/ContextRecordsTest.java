@@ -90,21 +90,89 @@ class ContextRecordsTest {
         MethodCallExpr call = cu.findFirst(MethodCallExpr.class).orElseThrow();
         ObjectCreationExpr creation = cu.findFirst(ObjectCreationExpr.class).orElseThrow();
 
-        Callable method = TestUtils.processCallable(new MethodUsage(call.resolve()));
-        Callable constructor = TestUtils.processCallable(creation.resolve());
+        Callable method = TestUtils.processCallable(new MethodUsage(call.resolve()), false);
+        Callable constructor = TestUtils.processCallable(creation.resolve(), false);
 
-        assertSame(method, TestUtils.processCallable(new MethodUsage(call.resolve())));
-        assertSame(constructor, TestUtils.processCallable(creation.resolve()));
+        assertSame(method, TestUtils.processCallable(new MethodUsage(call.resolve()), false));
+        assertSame(constructor, TestUtils.processCallable(creation.resolve(), false));
         assertEquals("public int sides()", method.signature());
         assertEquals("public Shape(int sides)", constructor.signature());
+    }
+
+    /**
+     * Design item 25: a called method and a constructor of a test class that hold an assertion have two records, the one
+     * written to the datapoints of that test class (without body and Javadoc) and the one written to the datapoints of
+     * another class (with them, as before). Both are kept on the declaration and neither is ever served for the other,
+     * whichever is built first; a method without assertion has one record for both.
+     */
+    @Test
+    void theRecordsOfACalledCallableForItsOwnTestClassAndForAnotherClassAreKeptApart() throws IOException {
+        Path repoRoot = tempDir.resolve("repo");
+        Path testFile = Files.createDirectories(repoRoot.resolve("src/test/java/com/acme")).resolve("ShapeTest.java");
+        Files.writeString(testFile, """
+                package com.acme;
+
+                public class ShapeTest {
+                    /** Creates the test. */
+                    ShapeTest() {
+                        assert true;
+                    }
+
+                    /** Checks the sides. */
+                    static int checked(int sides) {
+                        assert sides > 0;
+                        return sides;
+                    }
+
+                    int plain(int sides) {
+                        return sides;
+                    }
+
+                    Object make() {
+                        return new ShapeTest().plain(checked(1));
+                    }
+                }
+                """);
+        JavaParserUtils.setRepoJavaParser(repoRoot, tempDir.resolve("no-libs").toString());
+        JavaParserUtils.shareParsedFiles(true);
+        for (boolean ownFirst : List.of(true, false)) {
+            CompilationUnit cu = JavaParserUtils.getCompilationUnit(testFile);
+            MethodCallExpr checked = cu.findFirst(MethodCallExpr.class, call -> call.getNameAsString().equals("checked")).orElseThrow();
+            MethodCallExpr plain = cu.findFirst(MethodCallExpr.class, call -> call.getNameAsString().equals("plain")).orElseThrow();
+            ObjectCreationExpr creation = cu.findFirst(ObjectCreationExpr.class).orElseThrow();
+
+            Callable ownMethod = ownFirst ? TestUtils.processCallable(new MethodUsage(checked.resolve()), true) : null;
+            Callable ownConstructor = ownFirst ? TestUtils.processCallable(creation.resolve(), true) : null;
+            Callable otherMethod = TestUtils.processCallable(new MethodUsage(checked.resolve()), false);
+            Callable otherConstructor = TestUtils.processCallable(creation.resolve(), false);
+            if (!ownFirst) {
+                ownMethod = TestUtils.processCallable(new MethodUsage(checked.resolve()), true);
+                ownConstructor = TestUtils.processCallable(creation.resolve(), true);
+            }
+
+            String order = ownFirst ? " (own record first)" : " (other record first)";
+            assertTrue(otherMethod.body().contains("assert sides > 0;"), otherMethod.body() + order);
+            assertTrue(otherMethod.javadoc().contains("Checks the sides."), otherMethod.javadoc() + order);
+            assertEquals(TestUtils.withoutBody(otherMethod), ownMethod, order);
+            assertTrue(otherConstructor.body().contains("assert true;"), otherConstructor.body() + order);
+            assertEquals(TestUtils.withoutBody(otherConstructor), ownConstructor, order);
+            assertSame(ownMethod, TestUtils.processCallable(new MethodUsage(checked.resolve()), true), order);
+            assertSame(otherMethod, TestUtils.processCallable(new MethodUsage(checked.resolve()), false), order);
+            assertSame(ownConstructor, TestUtils.processCallable(creation.resolve(), true), order);
+            assertSame(otherConstructor, TestUtils.processCallable(creation.resolve(), false), order);
+            // Without assertion: one record, with its body, for both
+            Callable plainOther = TestUtils.processCallable(new MethodUsage(plain.resolve()), false);
+            assertSame(plainOther, TestUtils.processCallable(new MethodUsage(plain.resolve()), true), order);
+            assertTrue(plainOther.body().contains("return sides;"), plainOther.body() + order);
+        }
     }
 
     @Test
     void theRecordOfACalledMethodIsBuiltAtEveryCallWhenTheParsedFilesAreNotShared() throws IOException {
         MethodCallExpr call = JavaParserUtils.getCompilationUnit(file).findFirst(MethodCallExpr.class).orElseThrow();
 
-        Callable first = TestUtils.processCallable(new MethodUsage(call.resolve()));
-        Callable second = TestUtils.processCallable(new MethodUsage(call.resolve()));
+        Callable first = TestUtils.processCallable(new MethodUsage(call.resolve()), false);
+        Callable second = TestUtils.processCallable(new MethodUsage(call.resolve()), false);
 
         assertNotSame(first, second);
         assertEquals(first, second);

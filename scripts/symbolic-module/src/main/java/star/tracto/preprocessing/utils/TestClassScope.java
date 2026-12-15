@@ -14,6 +14,7 @@ import com.github.javaparser.ast.nodeTypes.NodeWithModifiers;
 import com.github.javaparser.ast.stmt.AssertStmt;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.ast.AccessSpecifier;
+import com.github.javaparser.resolution.declarations.ResolvedMethodLikeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import org.slf4j.Logger;
@@ -267,13 +268,27 @@ final class TestClassScope {
      * @return whether the declaration belongs to the test class
      */
     static boolean isOfTestClass(Node declaration, String testClassName, String testPackage) {
+        return isOfTestClass(declaration, OwnTestClass.forms(testClassName), testPackage);
+    }
+
+    /**
+     * Whether a declaration belongs to the test class of a datapoint ({@link #isOfTestClass(Node, String, String)}),
+     * given the names of the forms of the test class ({@link OwnTestClass#forms}): for the tokens stage, which decides
+     * it for many declarations of the datapoints of one test class, with the forms computed once.
+     *
+     * @param declaration    a declaration of a parsed file
+     * @param testClassForms the names of the forms of the test class
+     * @param testPackage    the package of the test class, {@code ""} for the default package
+     * @return whether the declaration belongs to the test class
+     */
+    static boolean isOfTestClass(Node declaration, Set<String> testClassForms, String testPackage) {
         TypeDeclaration<?> outermost = null;
         for (Node current = declaration; current != null; current = current.getParentNode().orElse(null)) {
             if (current instanceof TypeDeclaration<?> type) {
                 outermost = type;
             }
         }
-        return outermost != null && OwnTestClass.forms(testClassName).contains(outermost.getNameAsString())
+        return outermost != null && testClassForms.contains(outermost.getNameAsString())
                 && packageOf(outermost).equals(testPackage);
     }
 
@@ -288,6 +303,20 @@ final class TestClassScope {
      */
     static boolean isOfTestClass(Node declaration, TypeDeclaration<?> testClass) {
         return isOfTestClass(declaration, testClass.getNameAsString(), packageOf(testClass));
+    }
+
+    /**
+     * The declaration of a resolved method or constructor in a parsed file, if it has one: none for a callable read from
+     * a jar or by reflection, for the default constructor of a class, for the implicit accessor of a record (whose node
+     * is the record). The records of the contextual information of a token step are built from it, and it decides
+     * whether a callable is declared in the test class of a datapoint by its enclosing types (design items 15 and 25):
+     * one function, so that the two never disagree.
+     *
+     * @param callable a resolved method or constructor
+     * @return its declaration, if it has one in a parsed file
+     */
+    static Optional<CallableDeclaration<?>> declarationOf(ResolvedMethodLikeDeclaration callable) {
+        return callable.toAst().filter(CallableDeclaration.class::isInstance).map(node -> (CallableDeclaration<?>) node);
     }
 
     /** The type that declares a method, if it is a member of a type declaration. */

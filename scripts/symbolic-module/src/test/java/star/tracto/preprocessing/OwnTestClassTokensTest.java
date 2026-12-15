@@ -292,21 +292,25 @@ class OwnTestClassTokensTest {
         // Every token of the target is offered at its step (the datapoint `check` is not: the parameters of a test prefix
         // are not offered, a limit of the stage that this test does not concern)
         assertNull(fixture.unexpectedTokens().get("stripsTheHead_split_0"));
-        // Described with its body; the other method left whole (void, so never offered where a value is needed) is
-        // described with its body where the helpers of the class are: the method records of the steps after `(` and `,`,
-        // which describe the methods callable without a receiver
-        Map<String, List<String>> bodies = describedBodies(datapoint);
-        assertTrue(bodies.getOrDefault("strip", List.of()).stream().anyMatch(body -> body.contains("values.subList")),
-                "strip not described with its body to stripsTheHead_split_0: " + bodies.keySet());
-        assertTrue(helperRecords(datapoint).stream().anyMatch(record -> record.get("identifier").asText().equals("check") && hasABody(record)),
-                "check not described with its body among the method records of the steps after ( and , of stripsTheHead_split_0");
+        // Described; the other method left whole (void, so never offered where a value is needed) is described where the
+        // helpers of the class are: the method records of the steps after `(` and `,`, which describe the methods callable
+        // without a receiver. Both hold an assertion: their records have no body and no Javadoc (design item 25), and no
+        // record shows their bodies
+        List<JsonNode> strip = records(datapoint, "strip");
+        assertTrue(strip.stream().anyMatch(OwnTestClassTokensTest::isWithoutBody), "strip not described to stripsTheHead_split_0: " + strip);
+        assertTrue(strip.stream().noneMatch(record -> record.get("body").asText().contains("values.subList")), strip.toString());
+        List<JsonNode> check = helperRecords(datapoint).stream().filter(record -> record.get("identifier").asText().equals("check")).toList();
+        assertTrue(check.stream().anyMatch(OwnTestClassTokensTest::isWithoutBody),
+                "check not described among the method records of the steps after ( and , of stripsTheHead_split_0: " + check);
+        assertTrue(check.stream().noneMatch(OwnTestClassTokensTest::hasABody), check.toString());
     }
 
     /**
      * The datapoint made from a method the split leaves whole (named after the method, its target the last assertion of
      * the method) never meets that method: no record of it with its body, which holds the target (rule (e)). Before Step
      * 56 the datapoint was shown the method with its whole body; with rule (b) of Step 56 as built the method was hidden
-     * from every datapoint of the class. The other method left whole is described to it, as to any test of the class.
+     * from every datapoint of the class. The other method left whole is described to it, as to any test of the class
+     * (without its body, which holds an assertion: design item 25).
      *
      * <p>The oracles stage makes that datapoint only when the last statement of the method is an assertion
      * ({@code JavaParserUtils.getLastAssertionInMethodDeclaration}, as the census): from {@code check} ({@code void}, with
@@ -342,12 +346,12 @@ class OwnTestClassTokensTest {
             for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
                 String identifier = callable.get("identifier").asText();
                 String body = code(callable.get("body").asText());
-                assertFalse(identifier.equals("check") && hasABody(callable), "check described with its body" + where);
+                assertFalse(identifier.equals("check") && (hasABody(callable) || callable.get("body").isNull()), "check described" + where);
                 assertFalse(body.contains(target), identifier + " described" + where + ": its body holds the target");
-                stripDescribed |= identifier.equals("strip") && hasABody(callable);
+                stripDescribed |= identifier.equals("strip") && isWithoutBody(callable);
             }
         }
-        assertTrue(stripDescribed, "strip not described with its body at any step of the inference of check");
+        assertTrue(stripDescribed, "strip not described (without its body) at any step of the inference of check");
     }
 
     /** The same, and the method left whole offered to the other test, when the methods are collected one by one. */
@@ -362,9 +366,11 @@ class OwnTestClassTokensTest {
         JsonNode stripsTheHead = datapoint(entries, "CalcTest_SplitTest", "stripsTheHead_split_0");
         List<String> afterFirstArgument = candidatesAfter(stripsTheHead, "assertEquals(1,");
         assertTrue(afterFirstArgument.contains("strip"), "strip not offered after assertEquals(1,: " + afterFirstArgument);
-        // The helper itself, not only the abstract declaration of the base class
-        assertTrue(describedBodies(stripsTheHead).getOrDefault("strip", List.of()).stream().anyMatch(body -> body.contains("values.subList")),
-                "strip not described with its body to stripsTheHead_split_0");
+        // The helper itself, not only the abstract declaration of the base class: its record without body (it holds an
+        // assertion, design item 25), and no record shows its body
+        List<JsonNode> strip = records(stripsTheHead, "strip");
+        assertTrue(strip.stream().anyMatch(OwnTestClassTokensTest::isWithoutBody), "strip not described to stripsTheHead_split_0: " + strip);
+        assertTrue(strip.stream().noneMatch(record -> record.get("body").asText().contains("values.subList")), strip.toString());
         assertDatapointNeverMeetsItsMethod(datapoint(entries, "CalcTest_SplitTest", "check"), "check",
                 "assertTrue(value>index)", "strip");
     }
@@ -410,9 +416,10 @@ class OwnTestClassTokensTest {
 
     /**
      * The datapoint made from a method left whole: its target is the given one; no record of its contextual information
-     * is that method with a body, and no body holds the target; the other method left whole is described with its body
-     * at a step. (When the methods are collected one by one, the abstract declarations that the two methods override in
-     * the base class are listed too: declarations without a body, of another class.)
+     * is that method, with its body or without it (a record without body is a method of the class whose body is hidden,
+     * design item 25), and no body holds the target; the other method left whole, which holds an assertion, is described
+     * without its body at a step. (When the methods are collected one by one, the abstract declarations that the two
+     * methods override in the base class are listed too: declarations without a block, of another class.)
      */
     private static void assertDatapointNeverMeetsItsMethod(JsonNode datapoint, String method, String target, String otherMethod) {
         assertEquals(target, code(datapoint.get("target").asText()));
@@ -422,12 +429,12 @@ class OwnTestClassTokensTest {
             for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
                 String identifier = callable.get("identifier").asText();
                 String body = code(callable.get("body").asText());
-                assertFalse(identifier.equals(method) && hasABody(callable), method + " described with its body" + where);
+                assertFalse(identifier.equals(method) && (hasABody(callable) || callable.get("body").isNull()), method + " described" + where);
                 assertFalse(body.contains(target), identifier + " described" + where + ": its body holds the target");
-                otherDescribed |= identifier.equals(otherMethod) && hasABody(callable);
+                otherDescribed |= identifier.equals(otherMethod) && isWithoutBody(callable);
             }
         }
-        assertTrue(otherDescribed, otherMethod + " not described with its body to the datapoint " + method);
+        assertTrue(otherDescribed, otherMethod + " not described (without its body) to the datapoint " + method);
     }
 
     /**
@@ -436,6 +443,14 @@ class OwnTestClassTokensTest {
      */
     private static boolean hasABody(JsonNode callable) {
         return callable.get("body").asText().strip().endsWith("}");
+    }
+
+    /**
+     * Whether a method record of the contextual information is written without body and without Javadoc (design item
+     * 25: {@code "body": null}, {@code "javadoc": ""}).
+     */
+    private static boolean isWithoutBody(JsonNode callable) {
+        return callable.get("body").isNull() && callable.get("javadoc").asText().isEmpty();
     }
 
     /**
@@ -462,15 +477,17 @@ class OwnTestClassTokensTest {
         return names;
     }
 
-    /** The bodies of the records of the contextual information of a datapoint (methods, constructors), by identifier. */
-    private static Map<String, List<String>> describedBodies(JsonNode datapoint) {
-        Map<String, List<String>> bodies = new LinkedHashMap<>();
+    /** The records of the contextual information of a datapoint (methods, constructors) with the given identifier. */
+    private static List<JsonNode> records(JsonNode datapoint, String identifier) {
+        List<JsonNode> records = new ArrayList<>();
         for (JsonNode step : datapoint.get("tokenSteps")) {
             for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
-                bodies.computeIfAbsent(callable.get("identifier").asText(), identifier -> new ArrayList<>()).add(callable.get("body").asText());
+                if (callable.get("identifier").asText().equals(identifier)) {
+                    records.add(callable);
+                }
             }
         }
-        return bodies;
+        return records;
     }
 
     /**
@@ -756,6 +773,292 @@ class OwnTestClassTokensTest {
             helperDescribed |= text.contains("CalcTest_SplitTest.LIMIT");
         }
         assertTrue(helperDescribed, "the body of the helper method is in the contextual information of a step");
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Design item 25: the bodies of the methods of the own test class that hold an assertion are hidden
+    // ---------------------------------------------------------------------------------------------------------
+
+    /**
+     * A helper of the own test class that holds an assertion ({@code checked}, called in the prefix and in the target;
+     * {@code check}, whose copy is the target of {@code testCheck}): its records in the {@code invokedMethods} of the
+     * token steps have no body and no Javadoc, and the same signature; it is still offered where it was. The helper
+     * without assertion ({@code twice}) is described with its body and its Javadoc, as before.
+     */
+    @Test
+    void aHelperOfTheOwnTestClassThatHoldsAnAssertionIsDescribedWithoutBodyAndStaysACandidate() throws Exception {
+        TokensFixture fixture = calcTestWithHelpersThatAssert();
+        fixture.generate();
+
+        assertEquals(Map.of(), fixture.unexpectedTokens());
+        JsonNode entry = testClassEntries(fixture).get("CalcTest_SplitTest");
+        assertEquals(Set.of("testCheck_split_0", "testChecked_split_0", "testTwice_split_0"), datapointNames(entry));
+        List<String> afterFirstArgument = candidatesAfter(datapoint(Map.of("CalcTest_SplitTest", entry), "CalcTest_SplitTest",
+                "testChecked_split_0"), "assertEquals(2,");
+        assertTrue(afterFirstArgument.containsAll(List.of("checked", "twice")), afterFirstArgument.toString());
+        Map<String, Integer> records = new TreeMap<>();
+        for (JsonNode datapoint : entry.get("datapoints")) {
+            for (JsonNode step : datapoint.get("tokenSteps")) {
+                String where = " after " + step.get("partialSnippet") + " of " + datapoint.get("testPrefix").get("identifier");
+                for (JsonNode contextualInfo : step.get("contextualInfos")) {
+                    for (JsonNode method : contextualInfo.path("invokedMethods")) {
+                        String identifier = method.get("identifier").asText();
+                        switch (identifier) {
+                            case "checked", "check" -> {
+                                assertTrue(method.get("body").isNull(), identifier + " with a body" + where);
+                                assertEquals("", method.get("javadoc").asText(), identifier + where);
+                                assertEquals(identifier.equals("checked") ? "int checked(int x)" : "void check(int y)",
+                                        method.get("signature").asText());
+                            }
+                            case "twice" -> {
+                                assertTrue(method.get("body").asText().contains("return x * 2;"), "twice" + where);
+                                assertTrue(method.get("javadoc").asText().contains("Doubles a value."), "twice" + where);
+                            }
+                            default -> {
+                                continue;
+                            }
+                        }
+                        records.merge(identifier, 1, Integer::sum);
+                    }
+                }
+            }
+        }
+        assertEquals(Set.of("check", "checked", "twice"), records.keySet(), "the records of the helpers: " + records);
+        assertNoStepShowsTheTargetOfItsDatapoint(entry);
+    }
+
+    /**
+     * The record of the own test class in the contextual information (the class of the field {@code self}, and of its
+     * value after {@code self.}): its methods that hold an assertion have no body and no Javadoc, the helper without
+     * assertion has its body; its constructor, which holds an assertion, has no body there nor in the
+     * {@code invokedConstructors} of the step after {@code self.}.
+     */
+    @Test
+    void theRecordOfTheOwnTestClassAndItsConstructorShowNoBodyThatHoldsAnAssertion() throws Exception {
+        TokensFixture fixture = calcTestWithHelpersThatAssert();
+        fixture.generate();
+
+        JsonNode entry = testClassEntries(fixture).get("CalcTest_SplitTest");
+        int classRecords = 0;
+        int constructorRecords = 0;
+        for (JsonNode datapoint : entry.get("datapoints")) {
+            for (JsonNode step : datapoint.get("tokenSteps")) {
+                String where = " after " + step.get("partialSnippet") + " of " + datapoint.get("testPrefix").get("identifier");
+                for (JsonNode record : step.get("contextualInfos").findParents("methods")) {
+                    if (!CALC_TEST_FORMS.contains(record.get("identifier").asText())) {
+                        continue;
+                    }
+                    classRecords++;
+                    Map<String, JsonNode> methods = new TreeMap<>();
+                    record.get("methods").forEach(method -> methods.put(method.get("identifier").asText(), method));
+                    assertEquals(Set.of("check", "checked", "twice"), methods.keySet(), where);
+                    for (String hidden : List.of("check", "checked")) {
+                        assertTrue(methods.get(hidden).get("body").isNull(), hidden + " with a body in the class record" + where);
+                        assertEquals("", methods.get(hidden).get("javadoc").asText(), hidden + where);
+                    }
+                    assertTrue(methods.get("twice").get("body").asText().contains("return x * 2;"), "twice" + where);
+                    assertEquals(1, record.get("constructors").size(), where);
+                    assertConstructorWithoutBody(record.get("constructors").get(0), "the class record" + where);
+                }
+                for (JsonNode contextualInfo : step.get("contextualInfos")) {
+                    for (JsonNode constructor : contextualInfo.path("invokedConstructors")) {
+                        if (constructor.get("identifier").asText().equals("CalcTest_SplitTest")) {
+                            constructorRecords++;
+                            assertConstructorWithoutBody(constructor, "invokedConstructors" + where);
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(classRecords > 0, "no record of the own test class");
+        assertTrue(constructorRecords > 0, "no record of the constructor of the own test class in invokedConstructors");
+    }
+
+    /** The record of the constructor of the test class, named as the split class: no body, no Javadoc. */
+    private static void assertConstructorWithoutBody(JsonNode constructor, String where) {
+        assertEquals("public CalcTest_SplitTest()", constructor.get("signature").asText(), where);
+        assertTrue(constructor.get("body").isNull(), "the constructor with a body in " + where);
+        assertEquals("", constructor.get("javadoc").asText(), where);
+    }
+
+    /** The same at inference: every token step the inference of {@code testTwice_split_0} sends. */
+    @Test
+    void theMethodsAndTheConstructorOfTheOwnTestClassThatHoldAnAssertionAreDescribedWithoutBodyAtInference() throws Exception {
+        TokensFixture fixture = calcTestWithHelpersThatAssert();
+        fixture.generate();
+
+        List<JsonNode> files = inferenceSteps(fixture, "CalcTest_SplitTest", "testTwice_split_0");
+
+        assertFalse(files.isEmpty());
+        Set<String> seen = new TreeSet<>();
+        for (JsonNode file : files) {
+            JsonNode step = file.get(0).get("datapoints").get(0).get("tokenSteps").get(0);
+            String where = " after " + step.get("partialSnippet") + " at inference";
+            for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
+                String identifier = callable.get("identifier").asText();
+                if (identifier.equals("checked") || identifier.equals("check") || identifier.equals("CalcTest_SplitTest")) {
+                    assertTrue(callable.get("body").isNull(), identifier + " with a body" + where);
+                    assertEquals("", callable.get("javadoc").asText(), identifier + where);
+                    seen.add(identifier);
+                } else if (identifier.equals("twice")) {
+                    assertTrue(callable.get("body").asText().contains("return x * 2;"), "twice" + where);
+                    seen.add(identifier);
+                }
+            }
+        }
+        assertEquals(Set.of("CalcTest_SplitTest", "check", "checked", "twice"), seen);
+    }
+
+    /**
+     * A type nested in the own test class is the test class (items 15 and 25): its test methods ({@code inner}, annotated;
+     * {@code run}, which overrides with {@code @Override} only and holds an assertion, rule (b) of
+     * {@code TestClassScope.isTestMethodOfTestClass}) are neither offered after a value of the type nor described; its
+     * helper {@code value} is offered and described with its body. Before, the record of the nested class described
+     * every method with its body, and {@code run} was offered where a call can be a statement. Its default constructor,
+     * without a declaration, is written without body (item 25 fails closed there).
+     */
+    @Test
+    void theTestMethodsOfATypeNestedInTheOwnTestClassAreNeverOfferedNorDescribed() throws Exception {
+        TokensFixture fixture = calcTestWithANestedClass();
+        fixture.generate();
+
+        assertEquals(Map.of(), fixture.unexpectedTokens());
+        JsonNode entry = testClassEntries(fixture).get("CalcTest_SplitTest");
+        Map<String, JsonNode> entries = Map.of("CalcTest_SplitTest", entry);
+        List<String> afterValue = candidatesAfter(datapoint(entries, "CalcTest_SplitTest", "testBox_split_0"), "assertEquals(1,box.");
+        assertTrue(afterValue.contains("value") && !afterValue.contains("inner") && !afterValue.contains("run"), afterValue.toString());
+        List<String> inLambda = candidatesAfter(datapoint(entries, "CalcTest_SplitTest", "testBox_split_1"), "assertDoesNotThrow(()->box.");
+        assertTrue(inLambda.contains("value") && !inLambda.contains("inner") && !inLambda.contains("run"), inLambda.toString());
+        boolean valueDescribed = false;
+        int boxRecords = 0;
+        for (JsonNode datapoint : entry.get("datapoints")) {
+            for (JsonNode step : datapoint.get("tokenSteps")) {
+                String where = " after " + step.get("partialSnippet") + " of " + datapoint.get("testPrefix").get("identifier");
+                for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
+                    String identifier = callable.get("identifier").asText();
+                    assertFalse(identifier.equals("inner") || identifier.equals("run"), identifier + " described" + where);
+                    valueDescribed |= identifier.equals("value") && callable.get("body").asText().contains("return 1;");
+                }
+                for (JsonNode record : step.get("contextualInfos").findParents("methods")) {
+                    if (record.get("identifier").asText().equals("Box")) {
+                        boxRecords++;
+                        List<String> methods = new ArrayList<>();
+                        record.get("methods").forEach(method -> methods.add(method.get("identifier").asText()));
+                        assertEquals(List.of("value"), methods, "the record of Box" + where);
+                    }
+                }
+            }
+        }
+        assertTrue(valueDescribed, "value not described with its body");
+        assertTrue(boxRecords > 0, "no record of the nested class");
+        // The default constructor of the nested class has no declaration whose body can be judged: written without
+        // body (fail closed); the one of the focal class as before (an empty body)
+        Map<String, List<JsonNode>> constructors = new TreeMap<>();
+        for (JsonNode step : datapoint(entries, "CalcTest_SplitTest", "testBox_split_2").get("tokenSteps")) {
+            for (JsonNode contextualInfo : step.get("contextualInfos")) {
+                contextualInfo.path("invokedConstructors").forEach(constructor ->
+                        constructors.computeIfAbsent(constructor.get("signature").asText(), signature -> new ArrayList<>()).add(constructor));
+            }
+        }
+        assertEquals(Set.of("Box()", "Calc()"), constructors.keySet());
+        constructors.get("Box()").forEach(constructor -> assertTrue(constructor.get("body").isNull(), constructor.toString()));
+        constructors.get("Calc()").forEach(constructor -> assertEquals("", constructor.get("body").asText(), constructor.toString()));
+        assertNoStepShowsTheTargetOfItsDatapoint(entry);
+    }
+
+    /**
+     * Two test classes of one run, {@code ATest} and {@code BTest}: the static helper {@code ATest.check}, which holds an
+     * assertion, is called by a test of each (by a value of the original class {@code ATest} in both, by the name of the
+     * class in {@code BTest}). In the datapoints of {@code ATest} its records have no body; in those of {@code BTest}
+     * (another class) they have their body, as before; whatever the order in which the two classes are processed. The
+     * records are kept on the declarations while the parsed files are shared, and the declarations reached through a
+     * value of {@code ATest} are the same in both classes: a record kept for one class and served to the other fails here
+     * in one of the two orders.
+     */
+    @Test
+    void aHelperOfATestClassIsDescribedWithoutBodyToItsOwnTestsOnlyWhateverTheOrderOfTheClasses() throws Exception {
+        TokensFixture fixture = twoTestClassesThatCallOneHelper();
+        fixture.generateOracles();
+
+        for (List<String> order : List.of(List.of("ATest_SplitTest", "BTest_SplitTest"), List.of("BTest_SplitTest", "ATest_SplitTest"))) {
+            writeOraclesInOrder(fixture, order);
+            fixture.generateTokens();
+
+            Map<String, JsonNode> entries = testClassEntries(fixture);
+            assertEquals(Set.of("ATest_SplitTest", "BTest_SplitTest"), entries.keySet());
+            for (String testClass : order) {
+                boolean own = testClass.equals("ATest_SplitTest");
+                int records = 0;
+                for (JsonNode datapoint : entries.get(testClass).get("datapoints")) {
+                    for (JsonNode step : datapoint.get("tokenSteps")) {
+                        String where = " after " + step.get("partialSnippet") + " of " + testClass + " in the order " + order;
+                        for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
+                            if (!callable.get("identifier").asText().equals("check")) {
+                                continue;
+                            }
+                            records++;
+                            if (own) {
+                                assertTrue(callable.get("body").isNull(), "check with a body" + where);
+                                assertEquals("", callable.get("javadoc").asText(), "check" + where);
+                            } else {
+                                assertTrue(callable.get("body").asText().contains("assertTrue(x > 0);"), "check without its body" + where);
+                                assertTrue(callable.get("javadoc").asText().contains("Checks a value."), "check" + where);
+                            }
+                        }
+                    }
+                }
+                assertTrue(records > 0, "no record of check in the datapoints of " + testClass + " in the order " + order);
+                assertNoStepShowsTheTargetOfItsDatapoint(entries.get(testClass));
+            }
+        }
+    }
+
+    /**
+     * No string of the contextual information of a token step (records of classes, methods, constructors, fields)
+     * holds the target of its datapoint (blanks and the final semicolon removed).
+     */
+    private static void assertNoStepShowsTheTargetOfItsDatapoint(JsonNode entry) {
+        for (JsonNode datapoint : entry.get("datapoints")) {
+            String target = code(datapoint.get("target").asText());
+            for (JsonNode step : datapoint.get("tokenSteps")) {
+                for (String text : strings(step.get("contextualInfos"))) {
+                    assertFalse(code(text).contains(target), datapoint.get("testPrefix").get("identifier") + ": the target "
+                            + target + " is shown after " + step.get("partialSnippet") + " in " + text);
+                }
+            }
+        }
+    }
+
+    /** Every string of a JSON tree. */
+    private static List<String> strings(JsonNode tree) {
+        List<String> strings = new ArrayList<>();
+        if (tree.isTextual()) {
+            strings.add(tree.asText());
+        }
+        tree.elements().forEachRemaining(child -> strings.addAll(strings(child)));
+        return strings;
+    }
+
+    /**
+     * Writes the test class entries of the oracles dataset of a fixture into one file, in the given order of their test
+     * classes (the tokens stage processes them in the order of the file).
+     */
+    private static void writeOraclesInOrder(TokensFixture fixture, List<String> order) throws IOException {
+        Path folder = fixture.outputPath().resolve("raw-oracles-dataset-training/fixture");
+        Map<String, JsonNode> entries = new LinkedHashMap<>();
+        List<Path> files;
+        try (Stream<Path> listing = Files.list(folder)) {
+            files = listing.sorted().toList();
+        }
+        for (Path file : files) {
+            for (JsonNode entry : MAPPER.readTree(file.toFile())) {
+                entries.put(entry.get("testClass").get("identifier").asText(), entry);
+            }
+            Files.delete(file);
+        }
+        assertEquals(new TreeSet<>(order), new TreeSet<>(entries.keySet()));
+        List<JsonNode> ordered = order.stream().map(entries::get).toList();
+        MAPPER.writeValue(folder.resolve("oracles-datapoints-fixture-0.json").toFile(), ordered);
     }
 
     // ---------------------------------------------------------------------------------------------------------
@@ -1094,6 +1397,183 @@ class OwnTestClassTokensTest {
                     public void testThree() {
                         Calc calc = new Calc();
                         assertEquals(3, calc.three());
+                    }
+                }
+                """);
+        return fixture;
+    }
+
+    /**
+     * A test class with a field of its own type ({@code self}: the record of the class is written at every step after
+     * {@code (} and {@code ,}), a constructor that holds an assertion, a helper that holds an assertion and returns a
+     * value ({@code checked}, called inside expressions: the normalization does not copy it), a helper without assertion
+     * ({@code twice}), and a void helper with an assertion ({@code check}, called as a statement: the normalization
+     * copies its assertion, the target of {@code testCheck}).
+     */
+    private TokensFixture calcTestWithHelpersThatAssert() throws IOException {
+        TokensFixture fixture = new TokensFixture(tempDir.resolve("bodies"));
+        writeCalc(fixture);
+        fixture.write("src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest {
+                    private final CalcTest self = this;
+
+                    /** Creates the test, checked. */
+                    public CalcTest() {
+                        assertNotNull(Calc.class);
+                    }
+
+                    /** Checks a value and returns it. */
+                    int checked(int x) {
+                        assertTrue(x > 0);
+                        return x;
+                    }
+
+                    /** Doubles a value. */
+                    int twice(int x) {
+                        return x * 2;
+                    }
+
+                    /** Checks a sum. */
+                    void check(int y) {
+                        assertEquals(4, y);
+                    }
+
+                    @Test
+                    public void testChecked() {
+                        Calc calc = new Calc();
+                        int one = checked(calc.two() - 1);
+                        assertEquals(2, checked(calc.two()));
+                    }
+
+                    @Test
+                    public void testTwice() {
+                        Calc calc = new Calc();
+                        assertEquals(4, self.twice(calc.two()));
+                    }
+
+                    @Test
+                    public void testCheck() {
+                        Calc calc = new Calc();
+                        int y = calc.two() + calc.two();
+                        check(y);
+                    }
+                }
+                """);
+        return fixture;
+    }
+
+    /**
+     * A test class with a nested class (the type of a field) that has a test method ({@code inner}), a method that
+     * overrides with {@code @Override} only and holds an assertion ({@code run}), a helper ({@code value}) and no
+     * constructor; a test calls the helper on the field, as an argument and in a lambda (where a void method can be
+     * called), and on a new instance.
+     */
+    private TokensFixture calcTestWithANestedClass() throws IOException {
+        TokensFixture fixture = new TokensFixture(tempDir.resolve("nested"));
+        writeCalc(fixture);
+        fixture.write("src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest {
+                    private final Box box = new Box();
+
+                    static class Box implements Runnable {
+                        @Test
+                        void inner() {
+                            assertEquals(1, 1);
+                        }
+
+                        @Override
+                        public void run() {
+                            assertEquals(1, value());
+                        }
+
+                        int value() {
+                            return 1;
+                        }
+                    }
+
+                    @Test
+                    public void testBox() {
+                        Calc calc = new Calc();
+                        assertEquals(1, box.value());
+                        assertDoesNotThrow(() -> box.value());
+                        assertEquals(3, new Box().value() + calc.two());
+                    }
+                }
+                """);
+        return fixture;
+    }
+
+    /**
+     * Two test classes of one package, {@code ATest} and {@code BTest} (with their source classes {@code A} and
+     * {@code B}): a static helper of {@code ATest} holds an assertion; a test of {@code ATest} calls it through a value
+     * of the original class (a qualified name is not renamed by the split) and without receiver, a test of
+     * {@code BTest} through the name of the class and through a value of the class.
+     */
+    private TokensFixture twoTestClassesThatCallOneHelper() throws IOException {
+        TokensFixture fixture = new TokensFixture(tempDir.resolve("two-classes"));
+        fixture.write("src/main/java/com/acme/A.java", """
+                package com.acme;
+
+                public class A {
+                    public int two() {
+                        return 2;
+                    }
+                }
+                """);
+        fixture.write("src/main/java/com/acme/B.java", """
+                package com.acme;
+
+                public class B {
+                    public int three() {
+                        return 3;
+                    }
+                }
+                """);
+        fixture.write("src/test/java/com/acme/ATest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class ATest {
+                    /** Checks a value. */
+                    static int check(int x) {
+                        assertTrue(x > 0);
+                        return x;
+                    }
+
+                    @Test
+                    public void testA() {
+                        A a = new A();
+                        com.acme.ATest original = new com.acme.ATest();
+                        assertEquals(2, original.check(a.two()));
+                        assertEquals(2, check(a.two()));
+                    }
+                }
+                """);
+        fixture.write("src/test/java/com/acme/BTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class BTest {
+                    @Test
+                    public void testB() {
+                        B b = new B();
+                        ATest other = new ATest();
+                        assertEquals(3, ATest.check(b.three()));
+                        assertEquals(3, other.check(b.three()));
                     }
                 }
                 """);

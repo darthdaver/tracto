@@ -9,6 +9,8 @@ import com.github.javaparser.ast.body.ConstructorDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
+import com.github.javaparser.ast.expr.MethodCallExpr;
+import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver;
@@ -21,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -433,5 +436,58 @@ class TestClassScopeTest {
                 "the default package for a test class of a package");
         assertFalse(TestClassScope.isOfTestClass(method("package tests; class OtherTest { void helper() {} }", "helper"), splitClass),
                 "another class");
+    }
+
+    /**
+     * The same decision given the names of the forms of the test class, as the tokens stage gives them (computed once
+     * for the datapoints of a test class).
+     */
+    @Test
+    void aCallableIsOfTheTestClassGivenTheFormsOfItsName() {
+        Set<String> forms = OwnTestClass.forms("FooTest_SplitTest");
+        CompilationUnit cu = StaticJavaParser.parse("""
+                package tests;
+                class FooTest_SplitTestPrefix {
+                    void helper() {}
+                    static class Inner {
+                        void inner() {}
+                    }
+                }
+                """);
+        for (CallableDeclaration<?> callable : cu.findAll(CallableDeclaration.class)) {
+            assertTrue(TestClassScope.isOfTestClass(callable, forms, "tests"), callable.getNameAsString());
+            assertFalse(TestClassScope.isOfTestClass(callable, forms, "elsewhere"), callable.getNameAsString() + " in another package");
+            assertFalse(TestClassScope.isOfTestClass(callable, OwnTestClass.forms("OtherTest_SplitTest"), "tests"),
+                    callable.getNameAsString() + " of another test class");
+        }
+    }
+
+    /**
+     * The declaration of a resolved method or constructor in a parsed file, from which the records of the contextual
+     * information are built: the node of a method of the sources; none for a method read by reflection or for the
+     * default constructor of a class.
+     */
+    @Test
+    void theDeclarationOfAResolvedCallableIsItsNodeInAParsedFile() throws IOException {
+        write("tests/FooTest.java", """
+                package tests;
+                public class FooTest {
+                    int helper() {
+                        return "a".length();
+                    }
+
+                    Object make() {
+                        return new FooTest();
+                    }
+                }
+                """);
+        TypeDeclaration<?> testClass = parse("tests/FooTest.java");
+        MethodDeclaration helper = testClass.getMethodsByName("helper").get(0);
+
+        assertSame(helper, TestClassScope.declarationOf(helper.resolve()).orElseThrow());
+        assertTrue(TestClassScope.declarationOf(helper.findFirst(MethodCallExpr.class).orElseThrow().resolve()).isEmpty(),
+                "a method read by reflection");
+        assertTrue(TestClassScope.declarationOf(testClass.findFirst(ObjectCreationExpr.class).orElseThrow().resolve()).isEmpty(),
+                "a default constructor");
     }
 }

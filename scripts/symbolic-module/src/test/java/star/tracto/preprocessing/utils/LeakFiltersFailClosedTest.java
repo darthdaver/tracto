@@ -3,6 +3,7 @@ package star.tracto.preprocessing.utils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.javaparser.ast.body.MethodDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedMethodLikeDeclaration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -34,7 +35,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * other class whose check throws is kept, as before. No input makes that check throw for a method of the own test class
  * (its declaration always has its node), so the check is made to throw by a static mock of {@link TestClassScope}, as
  * {@code StackOverflowRecoveryTest} does; this test is in the package of the utilities because that class is package
- * private.
+ * private. Design item 25 fails closed the same way: a record of a method of the own test class built without its
+ * declaration (made unavailable by the same kind of mock) is written without body.
  */
 class LeakFiltersFailClosedTest {
 
@@ -199,6 +201,57 @@ class LeakFiltersFailClosedTest {
         // collector of the declared methods only), so its absence there comes from the throw
         List<String> afterSelf = candidatesAfter(tokensDatapoint("testHelper_split_0"), "assertEquals(1,calc.value()*self.");
         assertTrue(afterSelf.contains("provider"), "provider not offered after self.: " + afterSelf);
+    }
+
+    /**
+     * Design item 25, a record built without the declaration of the called method: the declaration is made unavailable
+     * by a static mock of {@link TestClassScope} ({@code declarationOf}, from which the records of the contextual
+     * information are built), so the record is built from the resolved method, whose text holds the source of the
+     * method. Whether its body holds an assertion cannot be judged: a method of the own test class ({@code helper}) is
+     * written without body and without Javadoc (fail closed); a method of another class ({@code value}, of the focal
+     * class) is written as before, with the body read from that text. The two are still offered.
+     */
+    @Test
+    void aMethodOfTheOwnTestClassWithoutItsDeclarationIsWrittenWithoutBody() throws IOException {
+        writeCalcTestWithAHelper();
+        OraclesDataset.generate(repo, Optional.empty(), FixtureRepo.COMMITTED_CONFIG_PATH, output, PROJECT, classpath());
+
+        AtomicInteger unavailable = new AtomicInteger();
+        try (MockedStatic<TestClassScope> ignored = Mockito.mockStatic(TestClassScope.class, invocation -> {
+            if (invocation.getMethod().getName().equals("declarationOf") && invocation.getArgument(0) instanceof ResolvedMethodLikeDeclaration callable
+                    && (callable.getName().equals("helper") || callable.getName().equals("value"))) {
+                unavailable.incrementAndGet();
+                return Optional.empty();
+            }
+            return invocation.callRealMethod();
+        })) {
+            TokensDataset.generate(repo, output, "training", PROJECT, classpath());
+        }
+
+        assertTrue(unavailable.get() > 0, "the declarations of helper and value were never read");
+        JsonNode datapoint = tokensDatapoint("testHelper_split_0");
+        int helperRecords = 0;
+        int valueRecords = 0;
+        for (JsonNode step : datapoint.get("tokenSteps")) {
+            String where = " after " + step.get("partialSnippet");
+            for (JsonNode contextualInfo : step.get("contextualInfos")) {
+                for (JsonNode method : contextualInfo.path("invokedMethods")) {
+                    String identifier = method.get("identifier").asText();
+                    if (identifier.equals("helper")) {
+                        helperRecords++;
+                        assertTrue(method.get("body").isNull(), "helper with a body" + where + ": " + method.get("body"));
+                        assertEquals("", method.get("javadoc").asText(), "helper" + where);
+                    } else if (identifier.equals("value")) {
+                        valueRecords++;
+                        assertTrue(method.get("body").asText().contains("return 1;"), "value without its body" + where + ": " + method.get("body"));
+                    }
+                }
+            }
+        }
+        assertTrue(helperRecords > 0, "no record of helper");
+        assertTrue(valueRecords > 0, "no record of value");
+        assertTrue(candidatesAfter(datapoint, "assertEquals(1,calc.").contains("value"));
+        assertTrue(candidatesAfter(datapoint, "assertEquals(1,calc.value()*").contains("helper"));
     }
 
     // ---------------------------------------------------------------------------------------------------------

@@ -48,6 +48,7 @@ import java.nio.file.Paths;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -2344,6 +2345,15 @@ public class TestUtils {
     private static final DataKey<Clazz> CONTEXT_TEST_CLASS_RECORD = new DataKey<>() { };
     /** The record of a called method or constructor, kept on its declaration while the parsed files are shared. */
     private static final DataKey<Callable> CALLED_CALLABLE_RECORD = new DataKey<>() { };
+    /**
+     * The record of a called method or constructor of a test class (or of a type nested in it) written to the datapoints
+     * of that test class: without body and Javadoc when its body is hidden (design item 25), kept on its declaration as
+     * {@link #CALLED_CALLABLE_RECORD}: the same declaration is described with its body to the datapoints of another test
+     * class ({@link #calledCallableRecord}).
+     */
+    private static final DataKey<Callable> CALLED_CALLABLE_RECORD_OF_ITS_TEST_CLASS = new DataKey<>() { };
+    /** Whether the body of a method or constructor of a test class is hidden, kept on its declaration ({@link #keptBodyIsHidden}). */
+    private static final DataKey<Boolean> BODY_IS_HIDDEN = new DataKey<>() { };
 
     /**
      * Process class for test orales contextual info in the form of {@link TypeDeclaration} and generate the corresponding
@@ -2353,23 +2363,27 @@ public class TestUtils {
      * @return the {@link TestClazz} object generated from the type declaration
      */
     public static Clazz processTypeDeclarationForContextualInfo(TypeDeclaration typeDeclaration) {
-        return contextualInfoClass(typeDeclaration, method -> true, Optional.of(CONTEXT_CLASS_RECORD));
+        return contextualInfoClass(typeDeclaration, method -> true, false, Optional.of(CONTEXT_CLASS_RECORD));
     }
 
     /**
-     * The record of a form of the test class of a datapoint (its original class, its normalized, split or prefix class)
-     * for the contextual information of the datapoint's own token steps (Step 56): as
+     * The record of a form of the test class of a datapoint (its original class, its normalized, split or prefix class),
+     * or of a type nested in one, for the contextual information of the datapoint's own token steps (Step 56): as
      * {@link #processTypeDeclarationForContextualInfo}, without the test methods
      * ({@link TestClassScope#isTestMethodOfTestClass}), whose bodies hold the targets of the split tests (the split
      * class), the statements before them (the prefix class) or the original tests, and without the method the datapoint
      * is made from (rule (e): a method the split leaves whole, described to the other datapoints of the class). The
-     * record kept on the declaration is the one of the class alone (rules (a) to (d)), right for every datapoint whose
-     * method is not among the methods it holds; the record of a datapoint whose method it holds is built for that
-     * datapoint and never kept, so that neither is served to the other.
+     * methods and constructors that hold an assertion are written without their bodies and their Javadoc (design item
+     * 25: {@link TestClassScope#bodyIsHidden}). The record kept on the declaration is the one of the class alone (rules
+     * (a) to (d)), right for every datapoint whose method is not among the methods it holds; the record of a datapoint
+     * whose method it holds is built for that datapoint and never kept, so that neither is served to the other. The
+     * record kept for the datapoints of the test class ({@link #CONTEXT_TEST_CLASS_RECORD}) is never served to the
+     * datapoints of another class, which get the record with every method and every body
+     * ({@link #CONTEXT_CLASS_RECORD}).
      *
-     * @param typeDeclaration the declaration of a form of the test class
+     * @param typeDeclaration the declaration of a form of the test class, or of a type nested in one
      * @param datapointMethod the method of the datapoint (rule (e)), or empty
-     * @return the record of the class without its test methods
+     * @return the record of the class without its test methods, the bodies that hold an assertion hidden
      */
     static Clazz processTestClassForContextualInfo(TypeDeclaration<?> typeDeclaration, Optional<TestClassScope.DatapointMethod> datapointMethod) {
         boolean holdsTheDatapointMethod = datapointMethod.isPresent() && typeDeclaration.getMethods().stream()
@@ -2377,20 +2391,22 @@ public class TestUtils {
         if (holdsTheDatapointMethod) {
             // Without the method of the datapoint: right for this datapoint only, never kept
             return contextualInfoClass(typeDeclaration, method -> !TestClassScope.isTestMethodOfTestClass(method, datapointMethod),
-                    Optional.empty());
+                    true, Optional.empty());
         }
         // The record of the class alone, kept on the declaration: (e) hides nothing more of it for this datapoint
         return contextualInfoClass(typeDeclaration, method -> !TestClassScope.isTestMethodOfTestClass(method, Optional.empty()),
-                Optional.of(CONTEXT_TEST_CLASS_RECORD));
+                true, Optional.of(CONTEXT_TEST_CLASS_RECORD));
     }
 
     /**
      * The record of a class for the contextual information, with the methods that pass the given filter, kept on its
-     * declaration under the given key while the parsed files are shared (not kept without a key). A record built from
-     * the file of a prefix class names the class as its split class does ({@link #prefixClassRenaming(Node)}).
+     * declaration under the given key while the parsed files are shared (not kept without a key). For a record written
+     * to the datapoints of the test class ({@code ofTheOwnTestClass}), a method or constructor whose body is hidden is
+     * written without its body and its Javadoc (design item 25). A record built from the file of a prefix class names
+     * the class as its split class does ({@link #prefixClassRenaming(Node)}).
      */
     private static Clazz contextualInfoClass(TypeDeclaration<?> typeDeclaration, Predicate<MethodDeclaration> described,
-                                             Optional<DataKey<Clazz>> recordKey) {
+                                             boolean ofTheOwnTestClass, Optional<DataKey<Clazz>> recordKey) {
         // While the parsed files are shared (the tokens stage: the trees are not modified), the record of a
         // declaration is built once and kept on its node: every token step gets the same record
         boolean shared = JavaParserUtils.parsedFilesShared() && recordKey.isPresent();
@@ -2416,17 +2432,26 @@ public class TestUtils {
         List<ConstructorDeclaration> constructors = typeDeclaration.getConstructors();
         // TODO: Manage invoked methods recursion in the improved version of the dataset. In the current
         //       version the invoked methods are set to null.
-        focalClazzBuilder.setConstructors(constructors.stream().map(m -> processCallable(typeDeclaration, m, null, true)).collect(Collectors.toList()));
+        focalClazzBuilder.setConstructors(constructors.stream().map(m -> contextualInfoCallable(typeDeclaration, m, ofTheOwnTestClass)).collect(Collectors.toList()));
         List<MethodDeclaration> methods = typeDeclaration.getMethods();
         focalClazzBuilder.setMethods(methods.stream()
                 .filter(described)
-                .map(m -> processCallable(typeDeclaration, m, null, true)).collect(Collectors.toList()));
+                .map(m -> contextualInfoCallable(typeDeclaration, m, ofTheOwnTestClass)).collect(Collectors.toList()));
         Clazz built = focalClazzBuilder.build();
         Clazz clazz = prefixClassRenaming(typeDeclaration).map(names -> renamed(built, names)).orElse(built);
         if (shared) {
             typeDeclaration.setData(recordKey.get(), clazz);
         }
         return clazz;
+    }
+
+    /**
+     * The record of a method or constructor of a class record of the contextual information; for a record written to the
+     * datapoints of the test class, without its body and its Javadoc when its body is hidden (design item 25).
+     */
+    private static Callable contextualInfoCallable(TypeDeclaration<?> typeDeclaration, CallableDeclaration<?> callable, boolean ofTheOwnTestClass) {
+        Callable record = processCallable(typeDeclaration, callable, null, true);
+        return ofTheOwnTestClass && keptBodyIsHidden(callable) ? withoutBody(record) : record;
     }
 
     /**
@@ -2976,6 +3001,56 @@ public class TestUtils {
     }
 
     /**
+     * The record of a called method or constructor built from its declaration, kept on the declaration while the parsed
+     * files are shared (every token step gets the same record). For the datapoints of the test class that declares it
+     * (a form of the class, or a type nested in it), the record is without its body and its Javadoc when its body is
+     * hidden ({@link TestClassScope#bodyIsHidden}, design item 25); that record is kept apart
+     * ({@link #CALLED_CALLABLE_RECORD_OF_ITS_TEST_CLASS}): the same declaration is described with its body to the datapoints
+     * of another test class, and neither record is ever served for the other, whichever is built first.
+     *
+     * @param declaration    the declaration of the method or constructor
+     * @param ofItsTestClass whether the record is written to the datapoints of the test class that declares it
+     * @param build          builds the record with its body
+     * @return the record
+     */
+    private static Callable calledCallableRecord(CallableDeclaration<?> declaration, boolean ofItsTestClass, Supplier<Callable> build) {
+        DataKey<Callable> key = ofItsTestClass ? CALLED_CALLABLE_RECORD_OF_ITS_TEST_CLASS : CALLED_CALLABLE_RECORD;
+        boolean shared = JavaParserUtils.parsedFilesShared();
+        if (shared && declaration.containsData(key)) {
+            return declaration.getData(key);
+        }
+        Callable record;
+        if (ofItsTestClass) {
+            Callable withBody = calledCallableRecord(declaration, false, build);
+            record = keptBodyIsHidden(declaration) ? withoutBody(withBody) : withBody;
+        } else {
+            record = build.get();
+        }
+        if (shared) {
+            declaration.setData(key, record);
+        }
+        return record;
+    }
+
+    /**
+     * Whether the body of a method or constructor of the own test class of a datapoint is hidden
+     * ({@link TestClassScope#bodyIsHidden}, design item 25), decided once for a declaration and kept on it while the
+     * parsed files are shared (the tokens stage: the trees are not modified). The decision depends on the declaration
+     * only (its annotations, its class, the assertions it holds), not on the datapoint.
+     */
+    private static boolean keptBodyIsHidden(CallableDeclaration<?> declaration) {
+        boolean shared = JavaParserUtils.parsedFilesShared();
+        if (shared && declaration.containsData(BODY_IS_HIDDEN)) {
+            return declaration.getData(BODY_IS_HIDDEN);
+        }
+        boolean hidden = TestClassScope.bodyIsHidden(declaration);
+        if (shared) {
+            declaration.setData(BODY_IS_HIDDEN, hidden);
+        }
+        return hidden;
+    }
+
+    /**
      * The record of a method or constructor without its body and its Javadoc (design item 25), written as the records of
      * the library methods already are ({@link #processMethodCallExpr}: {@code "body": null}, {@code "javadoc": ""}); every
      * other component is the one of the given record. Used for the methods of the test class of a datapoint whose body
@@ -2991,45 +3066,43 @@ public class TestUtils {
 
     /**
      * Process the method usage and generate the corresponding {@link Callable} object without information related
-     * to type declaration, return type and invoked methods.
+     * to type declaration, return type and invoked methods. A method of the own test class of the datapoint is written
+     * without its body and its Javadoc when its body is hidden ({@link #calledCallableRecord}, design item 25), and
+     * always when it has no declaration whose body can be judged (fail closed).
      *
      * @param methodUsage the method usage to process
+     * @param ofTheOwnTestClass whether the method is declared in the test class of the datapoint (a form of it, or a type
+     *                          nested in it), as the tokens stage decides it
      * @return the {@link Callable} object generated from the method declaration
      */
-    public static Callable processCallable(MethodUsage methodUsage) {
+    public static Callable processCallable(MethodUsage methodUsage, boolean ofTheOwnTestClass) {
         // Instantiate a method builder to build a MethodTracto object from the method declaration
         CallableBuilder callableBuilder = new CallableBuilder();
-        Optional<Node> declarationNode = methodUsage.getDeclaration().toAst();
+        Optional<CallableDeclaration<?>> declarationNode = TestClassScope.declarationOf(methodUsage.getDeclaration());
         if (declarationNode.isPresent() && declarationNode.get() instanceof MethodDeclaration) {
             MethodDeclaration callableDeclaration = (MethodDeclaration) declarationNode.get();
             // Built once for a declaration while the parsed files are shared (see processTypeDeclarationForContextualInfo)
-            boolean shared = JavaParserUtils.parsedFilesShared();
-            if (shared && callableDeclaration.containsData(CALLED_CALLABLE_RECORD)) {
-                return callableDeclaration.getData(CALLED_CALLABLE_RECORD);
-            }
-            // Set the attributes of the method
-            callableBuilder.setIdentifier(callableDeclaration.getNameAsString());
-            callableBuilder.setAnnotations(JavaParserUtils.getAnnotationsAsStrings(callableDeclaration.getAnnotations()));
-            callableBuilder.setModifiers(JavaParserUtils.getModifiersAsStrings(callableDeclaration.getModifiers()));
-            callableBuilder.setSignature(JavaParserUtils.getCallableSignature(callableDeclaration));
-            callableBuilder.setThrownExceptions(JavaParserUtils.getExceptionsAsString(callableDeclaration.getThrownExceptions()));
-            callableBuilder.setJavadoc(JavaParserUtils.getCallableJavadoc(callableDeclaration));
-            // Removed any occurrence of `Assert.` in the body of the method (not useful for the oracle generation)
-            callableBuilder.setBody(withoutAssertionClasses(JavaParserUtils.getCallableSourceCode(callableDeclaration)));
-            // TODO: Manage invoked methods recursion in the improved version of the dataset
-            callableBuilder.setInvokedMethods(new ArrayList<>()); // avoid recursion in the first version of the dataset
-            if (callableDeclaration instanceof MethodDeclaration) {
-                callableBuilder.setReturnType(null);
-            }
-            // Process the parameters of the method
-            callableBuilder.setParameters(new ArrayList<>());
-            // Build the method and return it (named as the split class does, if declared in a prefix class, Step 56)
-            Callable built = callableBuilder.build();
-            Callable callable = prefixClassRenaming(callableDeclaration).map(names -> renamed(built, names)).orElse(built);
-            if (shared) {
-                callableDeclaration.setData(CALLED_CALLABLE_RECORD, callable);
-            }
-            return callable;
+            return calledCallableRecord(callableDeclaration, ofTheOwnTestClass, () -> {
+                // Set the attributes of the method
+                callableBuilder.setIdentifier(callableDeclaration.getNameAsString());
+                callableBuilder.setAnnotations(JavaParserUtils.getAnnotationsAsStrings(callableDeclaration.getAnnotations()));
+                callableBuilder.setModifiers(JavaParserUtils.getModifiersAsStrings(callableDeclaration.getModifiers()));
+                callableBuilder.setSignature(JavaParserUtils.getCallableSignature(callableDeclaration));
+                callableBuilder.setThrownExceptions(JavaParserUtils.getExceptionsAsString(callableDeclaration.getThrownExceptions()));
+                callableBuilder.setJavadoc(JavaParserUtils.getCallableJavadoc(callableDeclaration));
+                // Removed any occurrence of `Assert.` in the body of the method (not useful for the oracle generation)
+                callableBuilder.setBody(withoutAssertionClasses(JavaParserUtils.getCallableSourceCode(callableDeclaration)));
+                // TODO: Manage invoked methods recursion in the improved version of the dataset
+                callableBuilder.setInvokedMethods(new ArrayList<>()); // avoid recursion in the first version of the dataset
+                if (callableDeclaration instanceof MethodDeclaration) {
+                    callableBuilder.setReturnType(null);
+                }
+                // Process the parameters of the method
+                callableBuilder.setParameters(new ArrayList<>());
+                // Build the method and return it (named as the split class does, if declared in a prefix class, Step 56)
+                Callable built = callableBuilder.build();
+                return prefixClassRenaming(callableDeclaration).map(names -> renamed(built, names)).orElse(built);
+            });
         } else {
             // Set the attributes of the method
             callableBuilder.setIdentifier(methodUsage.getName());
@@ -3047,49 +3120,51 @@ public class TestUtils {
             callableBuilder.setParameters(new ArrayList<>());
             // Build the method and return it (named as the split class does, if of a prefix class, Step 56)
             Callable built = callableBuilder.build();
-            return prefixClassRenaming(methodUsage.declaringType()).map(names -> renamed(built, names)).orElse(built);
+            Callable callable = prefixClassRenaming(methodUsage.declaringType()).map(names -> renamed(built, names)).orElse(built);
+            // No declaration whose body can be judged: a method of the own test class is written without body (fail
+            // closed, design item 25)
+            return ofTheOwnTestClass ? withoutBody(callable) : callable;
         }
     }
 
     /**
      * Process the resolved constructor declaration and generate the corresponding {@link Callable} object without
-     * information related to type declaration, return type and invoked methods.
+     * information related to type declaration, return type and invoked methods. A constructor of the own test class of
+     * the datapoint is written without its body and its Javadoc when its body is hidden ({@link #calledCallableRecord},
+     * design item 25), and always when it has no declaration whose body can be judged (a default constructor: fail
+     * closed).
      *
      * @param resolvedConstructorDeclaration the resolved constructor declaration to process
+     * @param ofTheOwnTestClass whether the constructor is declared in the test class of the datapoint (a form of it, or a
+     *                          type nested in it), as the tokens stage decides it
      * @return the {@link Callable} object generated from the resolved constructor declaration
      */
-    public static Callable processCallable(ResolvedConstructorDeclaration resolvedConstructorDeclaration) {
+    public static Callable processCallable(ResolvedConstructorDeclaration resolvedConstructorDeclaration, boolean ofTheOwnTestClass) {
         // Instantiate a method builder to build a MethodTracto object from the method declaration
         CallableBuilder callableBuilder = new CallableBuilder();
-        Optional<Node> declarationNode = resolvedConstructorDeclaration.toAst();
+        Optional<CallableDeclaration<?>> declarationNode = TestClassScope.declarationOf(resolvedConstructorDeclaration);
         if (declarationNode.isPresent() && declarationNode.get() instanceof ConstructorDeclaration) {
             ConstructorDeclaration callableDeclaration = (ConstructorDeclaration) declarationNode.get();
             // Built once for a declaration while the parsed files are shared (see processTypeDeclarationForContextualInfo)
-            boolean shared = JavaParserUtils.parsedFilesShared();
-            if (shared && callableDeclaration.containsData(CALLED_CALLABLE_RECORD)) {
-                return callableDeclaration.getData(CALLED_CALLABLE_RECORD);
-            }
-            // Set the attributes of the method
-            callableBuilder.setIdentifier(callableDeclaration.getNameAsString());
-            callableBuilder.setAnnotations(JavaParserUtils.getAnnotationsAsStrings(callableDeclaration.getAnnotations()));
-            callableBuilder.setModifiers(JavaParserUtils.getModifiersAsStrings(callableDeclaration.getModifiers()));
-            callableBuilder.setSignature(JavaParserUtils.getCallableSignature(callableDeclaration));
-            callableBuilder.setThrownExceptions(JavaParserUtils.getExceptionsAsString(callableDeclaration.getThrownExceptions()));
-            callableBuilder.setJavadoc(JavaParserUtils.getCallableJavadoc(callableDeclaration));
-            // Removed any occurrence of `Assert.` in the body of the method (not useful for the oracle generation)
-            callableBuilder.setBody(withoutAssertionClasses(JavaParserUtils.getCallableSourceCode(callableDeclaration)));
-            // TODO: Manage invoked methods recursion in the improved version of the dataset
-            callableBuilder.setInvokedMethods(new ArrayList<>()); // avoid recursion in the first version of the dataset
-            callableBuilder.setReturnType(null);
-            // Process the parameters of the method
-            callableBuilder.setParameters(new ArrayList<>());
-            // Build the constructor and return it (named as the split class does, if declared in a prefix class, Step 56)
-            Callable built = callableBuilder.build();
-            Callable callable = prefixClassRenaming(callableDeclaration).map(names -> renamed(built, names)).orElse(built);
-            if (shared) {
-                callableDeclaration.setData(CALLED_CALLABLE_RECORD, callable);
-            }
-            return callable;
+            return calledCallableRecord(callableDeclaration, ofTheOwnTestClass, () -> {
+                // Set the attributes of the method
+                callableBuilder.setIdentifier(callableDeclaration.getNameAsString());
+                callableBuilder.setAnnotations(JavaParserUtils.getAnnotationsAsStrings(callableDeclaration.getAnnotations()));
+                callableBuilder.setModifiers(JavaParserUtils.getModifiersAsStrings(callableDeclaration.getModifiers()));
+                callableBuilder.setSignature(JavaParserUtils.getCallableSignature(callableDeclaration));
+                callableBuilder.setThrownExceptions(JavaParserUtils.getExceptionsAsString(callableDeclaration.getThrownExceptions()));
+                callableBuilder.setJavadoc(JavaParserUtils.getCallableJavadoc(callableDeclaration));
+                // Removed any occurrence of `Assert.` in the body of the method (not useful for the oracle generation)
+                callableBuilder.setBody(withoutAssertionClasses(JavaParserUtils.getCallableSourceCode(callableDeclaration)));
+                // TODO: Manage invoked methods recursion in the improved version of the dataset
+                callableBuilder.setInvokedMethods(new ArrayList<>()); // avoid recursion in the first version of the dataset
+                callableBuilder.setReturnType(null);
+                // Process the parameters of the method
+                callableBuilder.setParameters(new ArrayList<>());
+                // Build the constructor and return it (named as the split class does, if declared in a prefix class, Step 56)
+                Callable built = callableBuilder.build();
+                return prefixClassRenaming(callableDeclaration).map(names -> renamed(built, names)).orElse(built);
+            });
         } else {
             // Set the attributes of the method
             callableBuilder.setIdentifier(resolvedConstructorDeclaration.getName());
@@ -3109,7 +3184,10 @@ public class TestUtils {
             // Build the constructor and return it (named as the split class does, if of a prefix class: its default
             // constructor, Step 56)
             Callable built = callableBuilder.build();
-            return prefixClassRenaming(resolvedConstructorDeclaration.declaringType()).map(names -> renamed(built, names)).orElse(built);
+            Callable callable = prefixClassRenaming(resolvedConstructorDeclaration.declaringType()).map(names -> renamed(built, names)).orElse(built);
+            // No declaration whose body can be judged: a constructor of the own test class is written without body (fail
+            // closed, design item 25)
+            return ofTheOwnTestClass ? withoutBody(callable) : callable;
         }
 
     }
