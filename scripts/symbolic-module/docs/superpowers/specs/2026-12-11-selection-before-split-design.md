@@ -516,11 +516,76 @@ stack overflows per project; cap the trace a caught stack overflow writes to the
 `CandidateLists.java` for "no own test method record, no prefix class name, no form of the own class among the
 candidates" (it needs no second dataset).
 
-**Open, for the author (they change which datapoints exist):** whether the rows of test cases left whole are
-excluded in the census (27 of 74,816 rows on the corpus; not complete when the target uses a parameter of the
-method); what to do with the assertions that the normalization inlines from a helper method that stays described
-(338 of 8,855 datapoints on the corpus have the text of their target in a method body of their context; first
-raised on 2026-12-14, in the design of part 2).
+**Open at that point, for the author (they change which datapoints exist):** whether the rows of test cases left
+whole are excluded in the census; what to do with the assertions that the normalization inlines from a helper method
+that stays described. Both decided on 2026-12-15: next section.
+
+## Amendments of 2026-12-15 (afternoon): a risk of leak skips the oracle
+
+The author's rule, given on 2026-12-15 after the report of part 1: "whenever there is a risk of leakage of
+information I would suggest to skip the test and annotate this in the statistics [...] and to annotate why the test
+has been skipped (to avoid loss of information). The same for the oracles that require its own class within the
+oracle". The oracles that name their own test class already follow it (item 13). Three more cases do now. Nothing
+is removed from the census: an oracle that is skipped keeps its row, with the reason.
+
+22. **A test case the split leaves whole is not generated.** Its row (index -1) is excluded with
+    `"excluded": "test-case-left-whole"`. Such a method (annotated with `@Override` only, with parameters or a
+    returned value, ending with an assertion) is a hook that the tests of a base class call, not a test: its
+    datapoint could not offer the parameters of the method. 27 of 74,816 census rows on the corpus (26 in one
+    validation project, where they were not eligible; 1 selected in a fine-tuning project). The method itself stays
+    offered and described to the tests of its class, as a helper (item 15).
+23. **The origin of an oracle; an oracle copied from a helper method is not generated.** The normalization replaces
+    a call to an auxiliary method of the test class with a copy of its body, so the assertions of the helper become
+    oracles of the test. The helper stays in the class, and a datapoint describes it (the auxiliary methods of the
+    class record, the methods of the context): its body shows the oracle, as it is written or as it was before the
+    normalization rewrote it. So:
+    - *The origin is recorded.* When the normalization copies the body of an auxiliary method into a test case,
+      every statement of the copy is marked with the signature of that method (for a helper called by a helper, the
+      innermost one, whose body holds the statement). The mark is kept in memory only: the normalized class is
+      written exactly as before.
+    - *The census has it.* A row has the field `"inlinedFrom"`: the signature of the helper method its assertion was
+      copied from (for example `"check(Invocation)"`), or `null` for an assertion written in the test case.
+    - *The oracle is skipped.* A row with an origin is excluded with `"excluded": "inlined-from-helper-method"`.
+    - *It fails closed.* The origins of a class are computed on the normalized class in memory, with the functions
+      the census uses, and the census reads the normalized file: when the two do not agree on a test case (its
+      name, the number of its rows), the rows of that test case get `"inlinedFrom": "<unknown>"` and are excluded
+      with `"excluded": "origin-unknown"`.
+    On the corpus (measured before the change with an instrumented copy of the module): 21,597 of 74,816 rows come
+    from a helper method (28.9%; 18 of 40 projects; druid 24.4%, firebase-admin-java 64.0%). Of the 6,530 oracles
+    selected before the change, 775 do: 728 in the fine-tuning projects, where other oracles of the same groups take
+    their place (54 of 1,221 groups have no other oracle), and 47 of the 1,298 of the experiment and validation
+    projects, all in firebase-admin-java, which are lost. A comparison of texts cannot find these oracles: only
+    3,434 of the 21,597 have the text of a statement of the helper, even with every variable name ignored, because
+    the normalization rewrites the copy (`Assert.assertEquals(…)` in the helper, `assertEquals(…)` in the test).
+
+24. **An oracle whose text is in a method of its test class that the datasets show is not generated.** Some oracles
+    are written in the test case and are also, with the same text, in another method of the class: a test whose
+    `@Test` is commented out or that is disabled without a test annotation (the module takes it for a helper or a
+    set-up method and describes it), a helper with the same check, a hook left whole. A row is excluded with
+    `"excluded": "shown-by-method-of-test-class"` when the text of its assertion is contained in the text of the
+    body of such a method: a method declared in the normalized test class, or in a type nested in it, that is not
+    one of its test methods for the tokens stage (item 15: `TestClassScope.isTestMethodOfTestClass` without a
+    datapoint). The two texts are printed the same way, without comments and without white space, and the assertion
+    without its final semicolon (so `assertEquals(a, b)` is found in `Assert.assertEquals(a, b);`). On the full runs
+    of the 38 projects, 357 of 10,210 datapoints show the text of their target in a method body: 282 come from a
+    helper (item 23), 61 are of this kind, and 14 have it in a method of another class (JUnit's own
+    `assertEquals(int, int)`, a utility class, a base class: texts like `assertEquals(expected, actual)`). These 14
+    are not skipped: only the tokens stage knows the bodies a datapoint shows, and the texts are generic. The scan
+    of the final datasets (part 4) lists them.
+
+One reason per row. When several apply, the first of this order is written: `test-case-left-whole`,
+`names-own-test-class`, `inlined-from-helper-method`, `origin-unknown`, `shown-by-method-of-test-class`. The field
+`inlinedFrom` is filled whatever the reason. An excluded row is not eligible, has no key and no rank, and is never selected, in a fine-tuning project
+and in an experiment or validation project alike; the statistics count the excluded rows by reason
+(`assertionsExcluded`, as before).
+
+With the selection switched off nothing changes: the marks are not printed, every output of a full run is the same
+byte for byte.
+
+The other way to remove this leak, not taken: keep the oracle and hide, for its datapoint only, the helper it comes
+from. It would keep these oracles (12,826 of the 57,609 eligible rows of the corpus), but the class record is shared
+by the datapoints of a class, so the code that builds the prompt would have to hide the helper too. The author's rule
+is to skip; the origin recorded in the census is what the other way would need, should it be wanted later.
 
 ## Decisions and who made them
 
@@ -547,6 +612,14 @@ raised on 2026-12-14, in the design of part 2).
   reason); it is decided by name, not by resolving the name; the original test class is no longer a candidate for
   its own split tests; the split no longer renames inside string literals and comments, and renames whole
   identifiers; the context names the class as the split class does.
+- The author (2026-12-15): whenever there is a risk of leak, the test is skipped and the reason is recorded; the
+  same for the oracles that name their own test class.
+- My calls on 2026-12-15, for the author to check: the rule applies to every oracle copied from a helper method
+  (29% of the oracles of the corpus), not only to those whose text is found in the helper; the origin is recorded by
+  the normalization, not guessed from the texts; one reason per row, in a fixed order; a disagreement between the
+  normalization and the census excludes the rows of the test case.
+  Also skipped: an oracle whose exact text is in a method of its test class that the datasets show (item 24). Not
+  skipped: an oracle whose text is only in a method of another class (14 of 10,210 datapoints; generic texts).
 - From the author's earlier decisions (2026-11-30, 2026-12-03/04), as I read them, for the author to check: no limit
   for the experiment and validation projects at generation time; every oracle of their new tests is generated and
   the choice is made at evaluation time. (On 2026-12-11 I had first proposed the ranks 1–10 among their targets; the

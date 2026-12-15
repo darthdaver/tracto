@@ -1157,6 +1157,212 @@ which no datapoint of the corpus holds); both come out as other differences.
   compared).
 - [ ] **Step 5:** the document; commit (each file added by name).
 
+## Third follow-up round: a risk of leak skips the oracle (2026-12-15)
+
+The author's rule of 2026-12-15 (spec, "Amendments of 2026-12-15 (afternoon)", items 22–24): an oracle with a risk
+of leak is skipped, and the reason is recorded. Task 20 is the module, Task 21 the check tool (it needs the field
+and the reasons of Task 20), Task 22 runs the checks on the corpus. Jar before this round: `tmp/gen/ab/sel4.jar`
+(code of 519a04d8); 741 Java tests; Python `test_selection_check.py` 66.
+
+Values fixed by the spec for this round: the census field `inlinedFrom`; the value `<unknown>`; the reasons
+`test-case-left-whole`, `names-own-test-class`, `inlined-from-helper-method`, `origin-unknown`,
+`shown-by-method-of-test-class`, and their order (the first that applies is written).
+
+### Task 20: The census records the origin of an oracle and excludes the three cases
+
+**Files:**
+- Create: `src/main/java/star/tracto/preprocessing/utils/OracleOrigins.java`,
+  `src/test/java/star/tracto/preprocessing/utils/OracleOriginsTest.java`
+- Modify: `TestUtils.java` (`inlineAuxiliaryMethod`, `normalizeTest`), `CensusRow.java`, `OracleCensus.java`,
+  `OracleSelection.java`, `OracleRanking.java` (only if it builds rows),
+  `src/main/java/star/tracto/preprocessing/OraclesDataset.java`, `docs/oracles-dataset-config.md` (the census row,
+  the reasons, the statistics)
+- Test: `OracleCensusTest.java`, `OracleSelectionTest.java` or where the statistics of the selection are tested,
+  `OraclesDatasetSelectionTest.java`, and every test that builds a `CensusRow` or calls `OracleCensus.list` /
+  `OracleSelection.of`
+
+**Why:** spec items 22, 23, 24. Measured on the corpus before this task: 21,597 of 74,816 census rows are copies of
+a statement of an auxiliary method (the helper stays described, with the oracle in its body); 27 rows are test
+cases left whole; 61 of 10,210 full-run datapoints have their text in another method of the class that is shown.
+
+**Interfaces.**
+- `OracleOrigins` (final, private constructor; make public only what `OraclesDataset` needs):
+  - `static final String UNKNOWN = "<unknown>"`.
+  - `static void mark(Node copy, String signature)`: sets a JavaParser data key (a `DataKey<String>` private to
+    the class) to `signature` on every `Statement` inside `copy` (at any depth) that has no mark yet. A statement
+    already marked keeps its mark (the innermost helper).
+  - `static Optional<String> of(Statement statement)`: the mark of the statement itself.
+  - `record TestCase(String name, List<String> origins)`: one test case of a normalized class; `origins` has one
+    element per row the census builds for it, in the order of the rows (`null` element: written in the test
+    case); an empty list for a test case without row; `origins == null` when the splitter refuses the test case.
+  - `static List<TestCase> ofClass(TypeDeclaration<?> normalizedClass, OraclesDatasetConfig config)`: for the test
+    cases of `TestUtils.distributeMethods(normalizedClass.getMethods()).getValue0()`, in that order, with the
+    functions the census uses on each (`TestCaseSplitter.treatmentOf`; `TestCaseSplitter.splitPoints` for a split
+    test case; `JavaParserUtils.getLastAssertionInMethodDeclaration` on a clone for a test case left whole; no row
+    for an ignored one). The origin of a row is the mark of its statement. It never changes the class (the
+    splitter and the clone keep the data of the nodes: check it in a test).
+- `TestUtils.inlineAuxiliaryMethod`: once the copied statements are normalized and before they are added to the
+  current block, `OracleOrigins.mark(inlinedBlock, signature)` (`signature` is the one the method already has:
+  `auxiliaryMethod.getSignature().asString()`, for example `check(Invocation)`).
+- `TestUtils`: `normalizeTest(...)` keeps its signature and its result (22 callers). A new
+  `public static NormalizedTest normalizeTestClass(<the same parameters>)` does the work and returns
+  `record NormalizedTest(Path path, List<TestStats> testStats, List<OracleOrigins.TestCase> origins)`;
+  `normalizeTest` calls it and returns the pair. The origins are computed on the class in memory once the
+  normalized test cases are its members, BEFORE `refactorCompilationUnitModified` prints it; the normalized file is
+  written exactly as before (no mark, no comment, no other byte).
+- `CensusRow`: a new component `@JsonProperty("inlinedFrom") String inlinedFrom` right after `excluded` (the line
+  reads `…,"excluded":"inlined-from-helper-method","inlinedFrom":"check(Invocation)","key":null,…`); `null` is
+  written as `"inlinedFrom":null`.
+- `OracleCensus.list` and `OracleSelection.of` take one more argument, `Map<Path, List<OracleOrigins.TestCase>>`
+  (by normalized file, the first element of a pair). No overload without it is kept: a caller cannot forget the
+  origins. `OraclesDataset` passes the origins of every class it normalized.
+- `OracleCensus`, for the test case at ordinal `k` of a class, after its rows are built: the origins of the class
+  must exist, have an element `k` with the name of the test case and a non-null `origins` of the size of the rows;
+  then row `i` gets `inlinedFrom = origins.get(i)`. Otherwise every row of that test case gets
+  `inlinedFrom = OracleOrigins.UNKNOWN` (the other test cases of the class are judged on their own).
+- `excluded` of a row, the first that applies:
+  1. `test-case-left-whole`: the row of a test case left whole (`index == CensusRow.WHOLE_TEST_CASE`);
+  2. `names-own-test-class`: as today (`OwnTestClass`);
+  3. `inlined-from-helper-method`: `inlinedFrom` is a signature;
+  4. `origin-unknown`: `inlinedFrom` is `<unknown>`;
+  5. `shown-by-method-of-test-class`: the text of the assertion is contained in the text of the body of a shown
+     method of the class. Shown methods: every `MethodDeclaration` with a body that is a member of the primary
+     type of the normalized file or of a type declared inside it (at any depth of member types), for which
+     `TestClassScope.isTestMethodOfTestClass(method, Optional.empty())` is false. Text of a body: a clone of the
+     method without any comment, `toString()`, all white space removed. Text of the assertion: the statement the
+     row prints (after `AssignedAssertions.split`, before the renaming of the test class), without comments,
+     `toString()`, all white space removed, and without its final `;`.
+  `eligible = <today's rule> && excluded == null`. The statistics `assertionsExcluded` keep their definition and
+  now count the five reasons.
+- The reason strings are constants in one place (next to `OwnTestClass.REASON` or in `CensusRow`); `OwnTestClass.REASON`
+  keeps its value.
+
+- [ ] **Step 1: the failing tests** (JUnit 5, the fixtures of the existing tests: `ConfigBuilder`, `FixtureRepo`,
+  the way `OracleCensusTest` writes a class and normalizes it).
+  - `OracleOriginsTest`:
+    - `aStatementCopiedFromAHelperCarriesItsSignature`: `private void check(int x) { assertEquals(1, x); assertTrue(x > 0); }`
+      and `@Test public void t() { int a = 1; assertEquals(1, a); check(a); }`: `normalizeTestClass(...).origins()`
+      is one test case `t` with `[null, "check(int)", "check(int)"]`.
+    - `aHelperCalledByAHelperGivesTheInnermostOne`: `outer(int x) { inner(x); assertTrue(x > 0); }`,
+      `inner(int y) { assertEquals(1, y); }`, a test that calls `outer(a)`: `["inner(int)", "outer(int)"]`.
+    - `anAssertionTheNormalizationBuildsInsideAHelperIsMarked`: a helper whose body is a
+      `try { call(); fail(); } catch (IllegalStateException e) { assertEquals("m", e.getMessage()); }` that the
+      normalization turns into an `assertThrows` and the assertion of the catch clause (use the shape the existing
+      normalization tests use for a converted try): every row of the test comes from the helper.
+    - `aHelperWithAnEarlyReturnIsMarked`: a helper with `if (x < 0) { return; } assertEquals(1, x);` (inlined as a
+      labeled block): the row has the signature.
+    - `theOriginsFollowTheTestCasesOfTheCensus`: a class with an ignored test case, a test case left whole with a
+      last assertion (`@Override public void onValue(int value) { assertEquals(3, value); }`), two test cases of
+      one name (`@Test void t()` and `@ParameterizedTest void t(int a)`) and a test case without assertion: the
+      list has the names in the order of `distributeMethods`, an empty list for the ignored one and for the one
+      without assertion, one `null` for the one left whole, and each `t` its own list.
+    - `computingTheOriginsDoesNotChangeTheClass`: the text of the class (`toString()`) is the same before and
+      after `ofClass`, and the normalized file has no `inlined`, no `<` mark of any kind: its text equals the text
+      of the same class normalized by `normalizeTest` (one writes, the other is compared).
+    - `aMarkSurvivesACopyOfTheMethod`: a marked statement, `method.clone()`, the same statement of the clone has
+      the mark (the splitter works on clones).
+  - `OracleCensusTest` (update the two tests that today expect these rows to be eligible, add the others):
+    - `aTestCaseLeftWholeIsExcluded` (from `aTestCaseLeftWholeHasOneRowForItsLastAssertion`): the row is there,
+      `excluded` is `test-case-left-whole`, not eligible, `inlinedFrom` null.
+    - `aRowCopiedFromAHelperHasItsOriginAndIsExcluded` (from `theAssertionsOfAnInlinedHelperAreRowsOfTheTest`):
+      the rows are all there; those of the helper have `inlinedFrom` `check(int)`, `excluded`
+      `inlined-from-helper-method`, not eligible; a row written in the test has `inlinedFrom` null, `excluded`
+      null, eligible.
+    - `theFirstReasonThatAppliesIsWritten`: a test case left whole whose assertion names its test class:
+      `test-case-left-whole`; a row copied from a helper that names its test class: `names-own-test-class`, with
+      `inlinedFrom` filled.
+    - `originsThatDoNotAgreeExcludeTheRowsOfTheTestCase`, four cases on a class with two test cases: no entry for
+      the class in the map; the entry of the first test case has another name; another number of origins; a null
+      list. In each, the rows of the test case concerned have `inlinedFrom` `<unknown>` and `excluded`
+      `origin-unknown`; with a wrong entry for the first test case only, the rows of the second are judged
+      normally.
+    - `aRowWhoseTextIsInAShownMethodIsExcluded`: a class with `void testOld() { int[] r = make(); assertEquals(4, r.length); }`
+      (no annotation: its `@Test` is commented out) and `@Test public void testNew() { int[] r = make(); assertEquals(4, r.length); assertEquals(5, r.length + 1); }`:
+      row 0 of `testNew` is `shown-by-method-of-test-class`, row 1 is eligible.
+    - `theShownTextIsComparedWithoutQualifierCommentsAndSpaces`: the shown method writes
+      `Assert.assertEquals( 4, /* n */ r.length );` and the test `assertEquals(4, r.length);`: excluded.
+    - `aTextInATestMethodOrInACommentDoesNotExclude`: the same assertion only in another method annotated with
+      `@Test`, and only inside a comment of a helper: both rows eligible.
+    - `aTextInAHookLeftWholeExcludes`: `@Override public void onValue(int value) { assertEquals(3, value); }` and a
+      test with `int value = 3; assertEquals(3, value);`: the row of the test is `shown-by-method-of-test-class`
+      (and the row of the hook `test-case-left-whole`).
+    - `theFileHasTheOriginOfEveryRow` (in `theFileHasOneLinePerRowAndReadsBack` or next to it): the line of a row
+      has `"excluded":…,"inlinedFrom":…,"key":…` in this order, `"inlinedFrom":null` for none.
+  - The statistics of the selection: `assertionsExcluded` has the number of each reason (a fixture with a row of
+    three of the reasons); with a "new tests" file only the excluded rows of the new tests are counted (as today).
+  - `OraclesDatasetSelectionTest`: on a fixture with a helper called by a selected test, with the selection: no
+    datapoint is written for a row copied from the helper, another row of the test is selected and written, the
+    census file has `inlinedFrom` on every line; without the selection the datasets of the fixture are the same as
+    before this task (the existing tests of the full run must pass unchanged: do not edit their expected values).
+- [ ] **Step 2: run them, they fail** (compilation errors count for the new API; say which fail for which reason).
+- [ ] **Step 3: implement** (the interfaces above).
+- [ ] **Step 4: the whole suite**: `mvn -q test`: never fewer than 741 tests, 0 failures. Any EXISTING test whose
+  expected value you had to change, other than the two named above and the rows they describe: list it in the
+  report with the reason (a row that is now excluded is a reason; a changed normalized file or dataset is not: stop
+  and report).
+- [ ] **Step 5: commit** (`[SYMBOLIC MODULE] The census records the helper method an oracle is copied from, and
+  excludes the oracles with a risk of leak (a test case left whole, a copy of a helper, a text shown by a method of
+  the class)`).
+
+**Review focus of this task.** (1) Every path between the copy and the print keeps the mark: a helper called
+inside a try that is flattened, inside the lambda block of an assertion whose statements are moved out, a helper
+with early returns, a helper called by a helper, a recursive call. A statement that the normalization builds anew
+after `mark` would lose it: there must be none, or it must be marked. (2) No byte of a normalized file, of a split
+file or of a dataset of a full run changes. (3) The census and the origins agree by construction on the order of
+the test cases; two test cases of one name. (4) A caller cannot get a census without origins by accident.
+
+### Task 21: The check of the selection knows the origin and the five reasons
+
+**Files:**
+- Modify: `tools/gen/selection_check.py`, `tools/gen/test_selection_check.py`
+
+**Why:** the line `excluded` of the tool recomputes the reason of every row and fails on "another value"; it knows
+only `names-own-test-class`.
+
+**Interfaces.**
+- Every row must have the key `inlinedFrom` (a census of before Task 20 is refused with one clear line, exit 1).
+- The reason the tool expects for a row, from the row alone, the first that applies: `index == -1` →
+  `test-case-left-whole`; the target names the test class (the tool's own rule, unchanged) →
+  `names-own-test-class`; `inlinedFrom` is a string other than `<unknown>` → `inlined-from-helper-method`;
+  `inlinedFrom == "<unknown>"` → `origin-unknown`; otherwise `None` OR `shown-by-method-of-test-class` (the tool
+  cannot recompute that rule: it has no Java parser; both values are accepted there, and counted).
+- The line: `PASS <id> <label> excluded: <n> rows, <k> excluded (<reason>: <count>, … in the order of the reasons
+  above, only those present), 0 with another value, 0 excluded rows eligible, ranked or selected`; `FAIL` as today
+  with the first rows; an `origin-unknown` row makes the line `FAIL` (the normalization and the census disagreed:
+  it must be looked at), named in the line.
+- Nothing else changes meaning: the line `new tests` leaves out the datapoints of excluded rows as today, whatever
+  the reason.
+
+- [ ] **Step 1: the failing tests** in `test_selection_check.py`: one row of each reason passes and is counted in
+  the line; a row left whole without the reason fails; a row with `inlinedFrom` and `excluded: null` fails; a row
+  with `excluded: "inlined-from-helper-method"` and `inlinedFrom: null` fails; a row that names its class and is
+  inlined must have `names-own-test-class`; an `origin-unknown` row fails the line; a census without the key
+  `inlinedFrom` is refused; a `shown-by-method-of-test-class` row with `index >= 0`, no origin, not naming its
+  class passes; the same reason on a row left whole fails.
+- [ ] **Step 2: run, they fail. Step 3: implement. Step 4:**
+  `/Users/usi/repositories/tracto/.venv/bin/python -m pytest -q tools/gen/test_selection_check.py tools/gen/test_candidates_check.py tools/gen/test_new_tests.py`
+  (never fewer than 66 + 128 + 4). **Step 5: commit** (`[SYMBOLIC MODULE] Tools: the check of the selection knows
+  the origin of a row and the five reasons of an excluded row`).
+
+### Task 22: The checks on the corpus again, and their record (controller)
+
+- [ ] **Step 1:** `mvn -q clean package`; the jar to `tmp/gen/ab/sel5.jar`; its sha256 in the ledger.
+- [ ] **Step 2: full runs unchanged.** The 38 projects without the selection (`sel5-off`): every output file equal
+  byte for byte to `sel4-off` (but the folder of the run inside a statistics message).
+- [ ] **Step 3: the selection.** The 38 projects, firebase-admin-java and druid with the selection (`sel5-on`,
+  reference `sel5-off`): `selection_check.py` passes on every project that has an eligible row.
+- [ ] **Step 4: the census against the census of `sel4-on` and against the instrumented copy** (scratch scripts,
+  kept in `tmp/gen/ab`): the same rows (file, test, ordinal, index, target, group, variant); `inlinedFrom` equal,
+  row by row, to the ORIGIN lines of `tmp/gen/ab/probe-origin` (21,597 rows; 0 `<unknown>`); `excluded` as the
+  rule gives; in a project where no row is newly excluded: key, rank and selection of every row unchanged and the
+  datasets equal byte for byte to `sel4-on`.
+- [ ] **Step 5: no selected datapoint shows its target.** The scan of the tokens datasets of `sel5-on`: 0
+  datapoints with the text of their target in a method of their own test class; the others are of the kind "a
+  method of another class", listed.
+- [ ] **Step 6:** the regression corpus (`corpus.py check --jar tmp/gen/ab/sel5.jar`): identical.
+- [ ] **Step 7:** the numbers document (what changed in the selection: rows excluded by reason, groups, selected
+  oracles, the 47 of firebase-admin-java), the ledger; commit.
+
 ## Notes for the executor
 
 - The identifiers of the first pass: a datapoint is `(file of the test class, test prefix identifier)`; the test
