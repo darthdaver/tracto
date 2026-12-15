@@ -449,10 +449,26 @@ from it; item 16 is the author's decision of the same day on the label.
     group) and agreed on 2026-12-14 to replace it: the generated classes are named `<Name>_NormalizedTest`,
     `<Name>_SplitTest` and `<Name>_SplitTestPrefix`. The split class still ends with `Test` (Maven runs it), the
     prefix class does not. Before the oracles stage generates anything for a project it lists the Java files of
-    the repository that already have such a name (statistics `generatedNamesAlreadyPresent`, and a warning): on a
+    the repository that already have such a name (statistics `generatedNamesAlreadyPresent`: their paths from the
+    root of the repository, written as the other keys of the file write a path, sorted; and a warning): on a
     fresh copy of a clone the list is empty; a file in it is a class of the project that the module would take for
-    a generated one. The rename changes names and nothing else: checked by replacing the names in the output of
-    the jar before and comparing with the new output.
+    a generated one, and that it removes from the copy before the analysis, as it removes what an earlier run left
+    (the runner must report a project whose list is not empty). In the file listings of the large run (472
+    projects, 710,395 Java files) no file has such a name; 23 end with `SplitTest.java` or `NormalizedTest.java`
+    without the underscore, which is why the underscore is part of the suffix. What the rename changes was checked
+    by replacing the names in the output of the jar before and comparing with the new output (38 projects without
+    and with the selection, firebase-admin-java, druid, the regression corpus). The census, the oracles datasets,
+    the statistics and the generated files change in their names and in nothing else; so does the content of the
+    tokens datasets. Two things move with the names and are not content. (a) Three lists of the contextual
+    information of a token step (`invokedMethods`, `fields`, `enumConstants`) come in the order of a hash of names
+    that hold the name of the generated class: with a shorter name their records can come in another order (the
+    same records; the candidates of a step never move; no other list moves). (b) A generated file of a source
+    with Windows line endings is sometimes written with Unix line endings: JavaParser detects the line ending of a
+    text while it reads it in blocks, and a line break cut by the end of a block is counted wrongly; which file is
+    hit depends on the length of the text, so on the length of the name (two files of one project changed in this
+    check). This was already so before the rename (part 3 of the new run is the place to fix it). No byte of a
+    dataset changed with the line endings of a generated file: the bodies of the methods have Unix line endings in
+    every dataset.
 
 The constraint "with the selection switched off the module behaves exactly as today" now reads, against the jar of
 2026-12-13 (`sel2.jar`): the oracles dataset has the same bytes except in a class whose text has the name of the

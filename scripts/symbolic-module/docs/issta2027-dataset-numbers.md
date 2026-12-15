@@ -343,7 +343,7 @@ T, recorded as one more measure (`seenInHistory`). **(to fill)**
   `assertTrue`, `fail` (`JUnitAssertionType`).
 - Out of scope: AssertJ and Truth chains (`assertThat(x).isEqualTo(y)`); a project that uses mostly AssertJ has few
   oracles and fails eligibility 1. To state as a limit of the approach.
-- The symbolic module splits each test method into one test prefix per assertion (`XSTARSplitTest`, `m_split_N`).
+- The symbolic module splits each test method into one test prefix per assertion (`X_SplitTest`, `m_split_N`).
 
 ## 8. Generation of the datasets
 
@@ -583,10 +583,158 @@ Tests: 675 Java tests green (655 before); Python tests of the tools: 42 + 52 + 4
 
 Time on the 33 projects: oracles stage 500 s with the selection (648 s without), tokens stage 1,013 s (1,864 s).
 
-**Still to fix (decided with the author on 2026-12-14): an oracle that names its own test class.** The split renames
-the test class inside the oracle (`RedBlackTreeTest.X` becomes `RedBlackTreeTestSTARSplitTest.X`), and a generated
-class is never offered as a candidate, so the token steps of such an oracle cannot reach its target. In the first
-pass: 252 of 270,529 oracles (0.09%), in 25 of 391 projects. The fix is to offer the class of the test itself.
+**Open at that point: an oracle that names its own test class.** The split renames the test class inside the oracle
+(`RedBlackTreeTest.X` becomes `RedBlackTreeTestSTARSplitTest.X`), and a generated class is never offered as a
+candidate, so the token steps of such an oracle cannot reach its target. In the first pass: 252 of 270,529 oracles
+(0.09%), in 25 of 391 projects. The first idea, to offer the class of the test itself, was dropped on the same day:
+next subsection.
+
+### Selection before the split: the test's own class, the review, the new names (2026-12-14/15)
+
+**What the author decided on 2026-12-14.** An oracle that names its own test class is not generated, and it is
+reported. Offering the class as a candidate, under its generated or its original name, would show the model the
+tests themselves: after the name of a class the tokens stage describes that class, with the body of every method.
+Of the 252 oracles of the first pass, 175 name the class in code (fine-tuning 135, experiment 29, validation 11; 20
+projects, 110 of them in yegor256/takes) and 77 only inside a string literal. The label `STAR` of the generated
+classes is replaced: they are named `<Name>_NormalizedTest`, `<Name>_SplitTest` and `<Name>_SplitTestPrefix`.
+
+**What changed in the module** (design `docs/superpowers/specs/2026-12-11-selection-before-split-design.md`, items
+13 to 21; the tokens stage in `docs/fixes/step-56-own-test-class.md`):
+
+| Item | Rule |
+|---|---|
+| 13 | A census row whose target names its own test class, outside literals and comments, is excluded: it stays in the census with `"excluded": "names-own-test-class"`, is not eligible and is never selected; the statistics count these rows (`assertionsExcluded`) |
+| 14 | The split renames names, not text: not inside string literals and comments, and also where the old renaming missed the name (a type argument, the declaration of a generic class) |
+| 15 | In the tokens stage a split test never meets its own test class: no form of the class is offered as a class name, its test methods are neither offered nor described, and no text of a datapoint names the prefix class |
+| 16 | The new names of the generated classes; a file of the project that already has such a name is listed in the statistics (`generatedNamesAlreadyPresent`) |
+| 17, 21 | The test prefix of a datapoint and the position of its target are found by name and signature (before: by name) |
+| 18 | The stub the split writes for an overriding test case is a test method by its body, also when no copy of the test case is in the class |
+| 19 | The two filters of item 15 leave the class or the method out when their own check fails |
+| 20 | A class dropped at normalization is listed in the statistics of the oracles stage (`classesNotNormalized`), not only in the log |
+
+Items 17 to 21 come from a review of all the rounds after the first one (one critical finding, one important, some
+minor), fixed in one round and reviewed again.
+
+**The checks.** 38 projects: the 33 of the subsections above and five that hold the cases (takes, drools,
+jsonata4java, flagsmith, maven-jxr); the regression corpus of the tokens stage; firebase-admin-java and
+apache/druid. Always with the constant identity hash, and each jar against the one before it:
+
+| Jar | Code | Result |
+|---|---|---|
+| `sel3.jar` (14 Dec) | items 13 to 15 | not accepted. One oracle got worse and hundreds of datapoints lost helper methods that their tests call: a method annotated only with `@Override` was taken for a test method. The rule was made precise (item 15), and the comparison tool was given rules for the planned differences in place of lists judged by hand |
+| `sel3b.jar` (14/15 Dec) | the precise rule | accepted: first table below |
+| `sel3c.jar` (15 Dec) | items 17 to 21 | accepted: second table below |
+| `sel4.jar` (15 Dec) | item 16, the names | accepted: third table below |
+
+`sel3b.jar` against the jar of 2026-12-13 (`sel2.jar`):
+
+| Check | Result |
+|---|---|
+| Without the selection, tokens datasets (`candidates_check.py`, the rules of Steps 55 and 56) | 10,099 datapoints compared: 9,956 changed only as allowed (the own test class and its test methods gone, the prefix class named as the split class); 143 differ only in the form of the name of their test class, in six classes (item 14); 0 other difference; 0 own test methods still offered |
+| Seven generic test classes are new | the old renaming did not rename `class XTest<T …>` and the split then failed: stargate 1 class, dsf 4, drools 2. They add 111 datapoints, all in dsf (its census: 1,713 rows before, 1,824 now) |
+| Without the selection, oracles datasets | every entry equal, or different only in the form of the name (the same six classes); 0 other difference |
+| With the selection, against a full run of the same jar | 35 of 38 projects pass every check, the other three have no eligible row. 10,256 census rows, 111 excluded (takes 110, vavr 1); 5,959 eligible rows, 0 with another key, rank or selection; 3,434 selected oracles: oracle datapoints 3,434 of 3,434 equal; tokens datapoints 3,398 equal, 0 different, 36 in neither run; class records 466 of 466 equal; the 1,124 oracle datapoints of new tests all generated, none of another test |
+| The same again | constant hash: 38 of 38 identical. Default hash: 36 of 38; the other two hold the two classes whose resolution depends on the identity hash (part 3 of the new run removes the cause) |
+| Regression corpus (1,302 oracles) | the status of every oracle unchanged; 1,288 datapoints changed as allowed, 14 with the same content in another order; new expected results accepted |
+| firebase-admin-java; apache/druid | 13,081 rows, 174 selected, 174 datapoints; 51,479 rows, 3 excluded, 2,922 selected, 2,919 datapoints |
+
+`sel3c.jar` against `sel3b.jar`:
+
+| Check | Result |
+|---|---|
+| Without the selection | oracles datasets: 38 of 38 byte-identical. Tokens datasets: 10,210 datapoints compared, 10,198 identical, 12 changed, each looked at step by step |
+| 7 of the 12 (vavr; item 18) | the stubs of overriding test cases that have no copy in the class are no longer offered nor described (8, 2 and 3 method names in three classes) |
+| 5 of the 12 (jansi `AnsiTest`, weld `ActivateScopesTest`; items 17 and 21) | classes with two or three test cases of one name. Seven of their datapoints were built with the fallback "target position not found"; five change: the parameters of the test case are now offered and described. In weld 7 target tokens of 3 datapoints were not among the candidates; now none is missing |
+| With the selection | every total of the table above unchanged; the census identical on 38 of 38 |
+| The same again | constant hash: 38 of 38 identical; default hash: 38 of 38 in this run |
+| Regression corpus | identical to the expected results |
+| firebase-admin-java; apache/druid | the same numbers (druid: oracles stage 491 s, tokens stage 4,988 s) |
+
+`sel4.jar` against `sel3c.jar`. The outputs of the jar before are read with the three old names replaced by the new
+ones. Every file is then compared byte for byte, and a tokens dataset whose bytes differ is compared datapoint by
+datapoint:
+
+| Check | Result |
+|---|---|
+| Census, oracles datasets, normalized and split files, statistics | equal in every run: the 38 projects without the selection, the 38 with it, firebase-admin-java, druid (druid alone: 2,131 normalized files, 1,622 split files). Two notes: one statistics file of each run holds the folder of the run inside a message; two generated files of one project have other line endings (below) |
+| Tokens datasets without the selection | 10,210 datapoints: 3,845 identical, 6,365 with the same content and some records in another order, 0 other difference; 1,919 class records equal |
+| Tokens datasets with the selection | 3,398 datapoints: 1,226 identical, 2,172 in another order, 0 other difference; 466 class records equal. Every total of the check of the selection is unchanged |
+| firebase-admin-java | 13,081 rows, 174 selected, 174 datapoints: 18 identical, 156 in another order, 0 other difference |
+| apache/druid | 51,479 rows, 3 excluded, 2,922 selected, 2,919 oracle datapoints, 2,871 tokens datapoints: 496 identical, 2,375 in another order, 0 other difference; 811 class records equal (oracles stage 477 s, tokens stage 4,964 s) |
+| Regression corpus (1,302 oracles) | the status of every oracle unchanged; 657 datapoints unchanged, 29 changed only in the names, 616 in another order; new expected results accepted |
+| `generatedNamesAlreadyPresent` | empty in the 78 runs of the oracles stage. No file of a project has a new suffix, neither in the repository copies of the 38 projects nor in the generated files of the large run |
+
+What "another order" is, exactly. A last check compares the two datapoints of a pair field by field. Outside the
+contextual information of a token step everything must be equal and in the same order, the candidates of the step
+included. Inside it, a list that holds the same elements in another order is counted with its place, and its
+elements are then compared in pairs. Only three lists are ever in another order, all three directly in an object of
+the contextual information:
+
+| List | Without the selection (10,210) | With the selection (3,398) | firebase (174) | druid (2,871) |
+|---|---|---|---|---|
+| `invokedMethods` | 6,349 datapoints | 2,168 | 156 | 2,369 |
+| `fields` | 830 | 331 | 19 | 214 |
+| `enumConstants` | 74 | 23 | 0 | 0 |
+
+`currentClasses`, `returnClasses`, `invokedConstructors`, the lists inside a record and the candidates of a step
+never move. The three lists are written in the order of a hash of names, and some of these names hold the name of
+the generated class: a shorter name gives another order. So the rename changes names and nothing else in the
+content; 62% of the datapoints of the 38 projects (83% in druid) have these lists in another order. Whether to
+write the three lists in a fixed order (sorted) is open (the author's decision).
+
+The line endings of two generated files. One project (id 3269075) has Windows line endings in 10 of its 15 test
+files. Without the selection its split file `OutlinePaneTest_SplitTestPrefix.java` had Windows line endings before
+and has Unix line endings now; with the selection the same happens to `PaginatedPaneTest_SplitTest.java`. Once the
+carriage returns are removed the files are equal. The cause is in JavaParser: it detects the line ending of a text
+while it reads it in blocks, and a line break cut by the end of a block is counted wrongly; the text is then
+"mixed" and is printed with the line ending of the system. The module prints a class, renames it and parses the
+text again, so a name three characters shorter moves which file is hit. This was already so with the jars before
+(of the 42 generated files of this project 16 had Unix line endings before, 17 now). No byte of a dataset changed:
+the bodies of the methods have Unix line endings in every dataset. A Javadoc text of a source with Windows line
+endings keeps its carriage returns in the datasets (405 texts in this project): open, with the corrections of
+JavaParser (part 3).
+
+Selected oracles without a tokens datapoint (not new, now counted with their cause). The selection is made before
+the tokens stage runs, and the tokens stage cannot build the steps of every oracle:
+
+| | Selected | Oracle datapoints | Tokens datapoints | Not a JUnit assertion call | No candidate for a token, or another error |
+|---|---|---|---|---|---|
+| The 38 projects | 3,434 | 3,434 | 3,398 | 20 | 16 |
+| firebase-admin-java | 174 | 174 | 174 | 0 | 0 |
+| apache/druid | 2,922 | 2,919 | 2,871 | 25 | 23 |
+
+So 87 of 6,530 selected oracles (1.3%) give no training example: 3 fail in the oracles stage (a stack overflow in
+druid, which the corrections of part 3 remove) and 84 in the tokens stage. Of the 84, 45 are statements whose text
+does not start with the name of a JUnit assertion (a matcher of the project such as
+`DruidExceptionMatcher.assertThat(…)`, or `final IllegalStateException e = assertThrows(…)`): the census could
+exclude them, and another oracle of the same group would then be selected. For the other 39 the tokens stage finds
+no candidate for a token of the oracle (for example in `fail(expectedHits, results…)` or
+`assertAll(() -> assertEquals(…`) or fails on it (4), which only a run of the tokens stage can tell. Open (the
+author's decision).
+
+Tests: 741 Java tests green (675 before). Python tests of the tools, all green on the final code: the three tools
+of the checks 128 + 66 + 4, the runner 121, the walk 21 + 34 + 18 + 27, the resolver 30, the others 1 + 10 + 13 + 24.
+
+**Known limits, kept and stated.**
+
+- A test case the split leaves whole (a method annotated only with `@Override` that ends with an assertion) gives
+  one datapoint: 27 of the 74,816 census rows of the 38 projects, firebase-admin-java and druid. The position of
+  its target is never found, so the parameters of the method are not offered; such a datapoint is not complete when
+  its target uses one. Whether to exclude these rows is open (the author's decision).
+- The exclusion of item 13 is by name: an assertion that names another class with the name of its test class is
+  excluded too.
+- When a method of a test class cannot be resolved, the tokens stage lists the methods of the class one by one, and
+  that path can list one method record more than the datapoint of a selected run has (69 datapoints in 4 classes of
+  2 projects take the path; no target is involved).
+- The statistics of the tokens stage are kept per test name and target: two test cases of one name share an entry.
+  A class the tokens stage drops is in the log only. Both go with the new layout of the output (part 2).
+- The records of the contextual information and some method candidates come in the order of a hash of names, the
+  same on every run. It is not content (the candidates are shuffled when the prompt is built). A change of a name
+  alone moves the records of three lists (the table of the rename above).
+- 84 of 6,530 selected oracles give an oracle datapoint and no tokens datapoint (the table above).
+- A generated file of a source with Windows line endings can be written with Unix line endings (above).
+- 338 of the 8,855 datapoints of the 33 projects have the text of their target in a method body of their context:
+  assertions that the normalization inlines from a helper method that stays described. Open.
 
 ### Third-party content in the datasets
 
