@@ -47,6 +47,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -2283,7 +2284,7 @@ public class TestUtils {
      * @return the {@link TestClazz} object generated from the type declaration
      */
     public static Clazz processTypeDeclarationForContextualInfo(TypeDeclaration typeDeclaration) {
-        return contextualInfoClass(typeDeclaration, true, CONTEXT_CLASS_RECORD);
+        return contextualInfoClass(typeDeclaration, method -> true, Optional.of(CONTEXT_CLASS_RECORD));
     }
 
     /**
@@ -2291,26 +2292,35 @@ public class TestUtils {
      * for the contextual information of the datapoint's own token steps (Step 56): as
      * {@link #processTypeDeclarationForContextualInfo}, without the test methods
      * ({@link TestClassScope#isTestMethodOfTestClass}), whose bodies hold the targets of the split tests (the split
-     * class), the statements before them (the prefix class) or the original tests.
+     * class), the statements before them (the prefix class) or the original tests, and without the method the datapoint
+     * is made from (rule (e): a method the split leaves whole, described to the other datapoints of the class). The
+     * record kept on the declaration is the one of the class alone (rules (a) to (d)), right for every datapoint whose
+     * method is not among the methods it holds; the record of a datapoint whose method it holds is built for that
+     * datapoint and never kept, so that neither is served to the other.
      *
      * @param typeDeclaration the declaration of a form of the test class
+     * @param datapointMethod the method of the datapoint (rule (e)), or empty
      * @return the record of the class without its test methods
      */
-    public static Clazz processTestClassForContextualInfo(TypeDeclaration typeDeclaration) {
-        return contextualInfoClass(typeDeclaration, false, CONTEXT_TEST_CLASS_RECORD);
+    static Clazz processTestClassForContextualInfo(TypeDeclaration<?> typeDeclaration, Optional<TestClassScope.DatapointMethod> datapointMethod) {
+        boolean holdsTheDatapointMethod = datapointMethod.isPresent() && typeDeclaration.getMethods().stream()
+                .anyMatch(method -> datapointMethod.get().isDeclaredBy(method) && !TestClassScope.isTestMethodOfTestClass(method, Optional.empty()));
+        return contextualInfoClass(typeDeclaration, method -> !TestClassScope.isTestMethodOfTestClass(method, datapointMethod),
+                holdsTheDatapointMethod ? Optional.empty() : Optional.of(CONTEXT_TEST_CLASS_RECORD));
     }
 
     /**
-     * The record of a class for the contextual information, with or without its test methods, kept on its declaration
-     * under the given key while the parsed files are shared. A record built from the file of a prefix class names the
-     * class as its split class does ({@link #prefixClassRenaming(Node)}).
+     * The record of a class for the contextual information, with the methods that pass the given filter, kept on its
+     * declaration under the given key while the parsed files are shared (not kept without a key). A record built from
+     * the file of a prefix class names the class as its split class does ({@link #prefixClassRenaming(Node)}).
      */
-    private static Clazz contextualInfoClass(TypeDeclaration typeDeclaration, boolean testMethods, DataKey<Clazz> recordKey) {
+    private static Clazz contextualInfoClass(TypeDeclaration<?> typeDeclaration, Predicate<MethodDeclaration> described,
+                                             Optional<DataKey<Clazz>> recordKey) {
         // While the parsed files are shared (the tokens stage: the trees are not modified), the record of a
         // declaration is built once and kept on its node: every token step gets the same record
-        boolean shared = JavaParserUtils.parsedFilesShared();
-        if (shared && typeDeclaration.containsData(recordKey)) {
-            return (Clazz) typeDeclaration.getData(recordKey);
+        boolean shared = JavaParserUtils.parsedFilesShared() && recordKey.isPresent();
+        if (shared && typeDeclaration.containsData(recordKey.get())) {
+            return typeDeclaration.getData(recordKey.get());
         }
         ClazzBuilder focalClazzBuilder = new ClazzBuilder();
         // Set test class identifier (name)
@@ -2334,12 +2344,12 @@ public class TestUtils {
         focalClazzBuilder.setConstructors(constructors.stream().map(m -> processCallable(typeDeclaration, m, null, true)).collect(Collectors.toList()));
         List<MethodDeclaration> methods = typeDeclaration.getMethods();
         focalClazzBuilder.setMethods(methods.stream()
-                .filter(m -> testMethods || !TestClassScope.isTestMethodOfTestClass(m))
+                .filter(described)
                 .map(m -> processCallable(typeDeclaration, m, null, true)).collect(Collectors.toList()));
         Clazz built = focalClazzBuilder.build();
         Clazz clazz = prefixClassRenaming(typeDeclaration).map(names -> renamed(built, names)).orElse(built);
         if (shared) {
-            typeDeclaration.setData(recordKey, clazz);
+            typeDeclaration.setData(recordKey.get(), clazz);
         }
         return clazz;
     }

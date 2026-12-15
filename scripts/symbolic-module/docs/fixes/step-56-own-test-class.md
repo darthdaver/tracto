@@ -20,6 +20,13 @@
 - tests: `OwnTestClassTokensTest` (new, end-to-end, in `star.tracto.preprocessing` next to `TokensFixture`, which is
   package-private there); `ClassCandidatesOrderTokensTest` and `ClassNamesTokensTest` (expectations corrected, below)
 - tools: `tools/gen/candidates_check.py`, `tools/gen/CandidateLists.java`, `tools/gen/test_candidates_check.py`
+- fix round 2 (Task 18, 2026-12-15): `TestClassScope.java` (rule (b) narrowed, rule (e) added: `DatapointMethod`,
+  `isTestMethodOfTestClass(method, datapointMethod)`, `methodsOneByOne(testClass, datapointMethod)`); `TokensUtils.java`
+  (the method of the datapoint, `datapointMethod`, set when a datapoint starts in `generateTokenSteps` and in
+  `generateInference`, cleared by `setOwnTestClass`, given to the three places that apply the rule); `TestUtils.java`
+  (`processTestClassForContextualInfo` takes the method of the datapoint; a record that leaves it out is not kept on the
+  node); tests: `OwnTestClassTokensTest` (5 tests), `TestClassScopeTest` (2 tests; the calls of `methodsOneByOne` take
+  the new argument)
 
 ## Problem
 
@@ -45,6 +52,24 @@ Found by the checks of 2026-12-14 (spec, "Amendments of 2026-12-14"):
   (the bodies of the helper methods, the declaration of a local variable, a constructor). First pass, takes:
   `…STARSplitTestPrefix.CONTENT_LENGTH` 948 times in the contextual information of one project.
 
+Found by the first pass of Task 17 on `sel3.jar` (2026-12-15), after fix round 1: a method the split leaves whole
+(`@Override` only, not `void` or with parameters: `TestCaseSplitter.Treatment.LEFT_WHOLE`) is a **helper** that the tests
+of the class call (`removeCommon(List<String>)` of ffmpeg-cli-wrapper `FFmpegHlsOutputBuilderTest`, the `assertThat(…)`
+of the vavr test classes, `setCoordinate(int, double)` of geoapi `ToleranceModifiersTest`). Rule (b) of fix round 1
+counted it as a test method of the class (the oracles stage counts it as a test case), so `sel3.jar` hid it from every
+datapoint of the class: the oracle `assertEquals(removeCommon(command).size(), 0)` of the regression corpus lost the
+step `removeCommon` (it was complete), and the descriptions of these helpers left the contextual information of the
+other datapoints (vavr, geoapi, dsf). Before Step 56 the opposite defect existed: the oracles stage also makes one
+datapoint from such a method, named after it, whose target is its last assertion, and that datapoint was shown the
+method with its whole body, target included (`ToleranceModifiersTestSTARSplitTest#setCoordinate`, measured on
+`sel2-off`).
+
+The oracles stage makes that datapoint only when the last statement of the method (in pre-order) is an assertion
+(`JavaParserUtils.getLastAssertionInMethodDeclaration`, the census the same in `OracleCensus.rowOfWhole`): never from a
+method that returns a value, whose last statement is its `return` (`removeCommon`, the vavr `assertThat`), so in practice
+from a `void` method with parameters (`setCoordinate`). Found while writing the tests of fix round 2: the brief of
+Task 18 expected a datapoint `strip` from the fixture method `strip(List<String>)`, which ends with `return`.
+
 ## Fix
 
 The forms of the test class of a datapoint are `OwnTestClass.forms` of the identifier of its test class record: the
@@ -64,13 +89,23 @@ dataset and at inference (`setOwnTestClass` is called by both entry points of th
    (a) it has a test annotation (`TestClassScope.isTestMethod`, Step 46); (b) the oracles stage counts it as a test
    case (`TestUtils.isTestCase`, the condition `distributeMethods` uses: a test annotation and a body, or `@Override`, a
    body and a name that holds `test` or an assertion: a test case that overrides one of the superclass without its own
-   test annotation, which the split keeps as its only mark); (c) in the split or the prefix class, a split name
+   test annotation, which the split keeps as its only mark) **and the split does not leave it whole**
+   (`TestCaseSplitter.treatmentOf(method) != Treatment.LEFT_WHOLE`: a method left whole is a helper of the class, fix
+   round 2); (c) in the split or the prefix class, a split name
    (`<case>_split_<n>`: the prefix copy of an overriding test case can hold no assertion yet and have no `test` in its
    name); (d) in the split or the prefix class, the stub the split leaves with the name of an overriding test case
    (`@Override`, body `System.out.println("Method Overriding!")`): a method annotated with `@Override` whose name has
    split test cases in the class (with a selection, a test case without a selected split point keeps its stub but has
    no copies: that stub is still listed and described when its name holds no `test`; its body is the `println`, and
-   that test case has no datapoint). For any other class the test methods stay those of (a), as before.
+   that test case has no datapoint); (e) it is the method the datapoint is made from: it has the name and the parameter
+   types of the test prefix of the datapoint (fix round 2, `TestClassScope.DatapointMethod`: the signature as JavaParser
+   gives it, without type arguments, every form of the class in it written with the original name, so that the
+   declaration in the original class matches the one of the prefix class). (a) to (d) depend on the class only, (e) on
+   the datapoint: for a split test (e) adds nothing ((a) or (c) already holds), for the datapoint of a method left whole
+   it hides that method from that datapoint only, which is still offered and described to the other datapoints of the
+   class. The method of the datapoint is set where the stage starts a datapoint, in the dataset and at inference (after
+   `resetDatapointState`, from the method of the prefix class the stage takes as the test prefix), and cleared when a
+   test class starts (`setOwnTestClass`). For any other class the test methods stay those of (a), as before.
    - **Lists of members.** Every list of methods of the stage takes the filter `Test` (`TokensUtils.hasAnnotation`),
      which for a method declared in a form of the own test class is (a) to (d): the methods callable without a
      receiver (the root: `updateHashMapOfTestClassMethodIdentifiers`, also through `TestClassScope.methodsOneByOne`
@@ -84,11 +119,18 @@ dataset and at inference (`setOwnTestClass` is called by both entry points of th
      `contextClassRecord`, which gives the record of a form (by qualified name: package of the test class and a form)
      without its test methods. That record is kept on the declaration under its own key (`CONTEXT_TEST_CLASS_RECORD`):
      the original test class is described with all its methods to the split tests of another test class, from the
-     other key, as before.
+     other key, as before. With (e) the record of a form depends on the datapoint (fix round 2): the record kept under
+     `CONTEXT_TEST_CLASS_RECORD` is the one of the class alone ((a) to (d)), and a datapoint whose method is a method of
+     that declaration that (a) to (d) do not hide (the datapoint of a method left whole) gets a record without it, built
+     for it and never kept; any other datapoint reads and keeps the record of the class alone, which is the same for it.
+     The other records kept on the nodes do not depend on the datapoint: `CONTEXT_CLASS_RECORD` (a class that is not a
+     form, with all its methods) and `CALLED_CALLABLE_RECORD` (a method or constructor record: the method alone, whether
+     it is written is decided by the lists, which apply (e)).
 
    Before fix round 1 the definition was (a) only: the copies and the stubs of an overriding test case were written
    into the contextual information with their bodies (a later prefix holds the earlier targets), in every datapoint
    of the class, at the steps after `(` and `,`, and kept in the class record (found by the review of the step).
+   Before fix round 2, (b) held for a method left whole and (e) did not exist (see the end of "Problem").
 3. **No string names the prefix class, but `prefixFilePath`.** A record built from a node of the file of a prefix
    class (`prefixClassRenaming`: the file name of the compilation unit ends with the suffix of the prefix class) names
    it as the split class: every identifier of the code of each string of the record equal to the name of the prefix
@@ -146,6 +188,54 @@ without a declaration has no test: the methods the solver adds to a member enum 
 so their records are never written. Fix round 1, the same way: (b), (c), (d), the filter of the lists, the filter of
 the class record, the filter of `methodsOneByOne`: each removed alone makes a test of round 1 fail.
 
+Fix round 2 (Task 18), on a fixture of its own: an abstract `BaseTest` declares `List<String> strip(List<String>)` and
+`void check(int, double)`; `CalcTest extends BaseTest` overrides both with `@Override` only, each with an assertion
+(`strip`: `assertEquals("a", values.get(0));` then `return values.subList(1, values.size());`; `check`:
+`assertTrue(value > index);`), and its test `stripsTheHead` calls `check(1, 2.0);` and ends with
+`assertEquals(1, strip(values).size());`. The datapoints are `stripsTheHead_split_0` and `check` (none from `strip`, which
+ends with its `return`, see "Problem"):
+
+- `aMethodTheSplitLeavesWholeIsOfferedAndDescribedToTheOtherTestsOfItsClass`: in `stripsTheHead_split_0`, `strip` is
+  offered after `assertEquals(1,`, every token of the target is offered, `strip` is described with its body
+  (`values.subList`) and `check` is described: the helpers of the class are the method records of the steps after `(`
+  and `,` (a `void` method is described there, never offered where a value is needed);
+- `theDatapointOfAMethodLeftWholeNeverMeetsThatMethod`: the datapoints are those two; in `check` (target
+  `assertTrue(value > index);`) no record is `check` with a body, no body holds the target, and `strip` is described with
+  its body;
+- `theDatapointOfAMethodLeftWholeNeverMeetsThatMethodAtInference`: the same at every token step the inference of `check`
+  sends;
+- `theDatapointOfAMethodLeftWholeNeverMeetsThatMethodWhenTheMethodsAreCollectedOneByOne`: the same, and `strip` offered and
+  described with its body to `stripsTheHead_split_0`, with a helper whose signature cannot be resolved
+  (`methodsOneByOne`; there the abstract declarations of `BaseTest` are listed too, as before: declarations without a
+  body, of another class);
+- `theRecordOfTheClassHidesAMethodLeftWholeFromItsOwnDatapointOnly`: with a field `CalcTest self = this;` (the record of
+  the class at every step after `(` and `,` of every datapoint): the record of the class holds `strip` and `check` in
+  `stripsTheHead_split_0` and only `strip` in `check`.
+
+`TestClassScopeTest`: `aMethodTheSplitLeavesWholeIsLeftOutOfTheMethodsOfTheClassForItsOwnDatapointOnly` (`methodsOneByOne`
+on a prefix class: the methods left whole are listed, the stub and the split copy of an overriding test case are not;
+with the method of the datapoint `check`, `check` is not; with a split copy as the method of the datapoint, nothing
+changes) and `theMethodOfADatapointIsFoundInEveryFormOfTheTestClass` (a parameter of the class itself, named as the prefix
+class in the prefix class, matches the original class; an overload does not).
+
+Against the code of fix round 1 all five end-to-end tests fail (`strip` not offered after `assertEquals(1,`; `strip` not
+described with its body to `check`, to the inference of `check` and, when the methods are collected one by one, to
+`stripsTheHead_split_0`, where only the abstract declaration of `BaseTest` was listed; the record of the class without
+`strip` and `check`). With rule (b) alone the first passes and the other four fail (`check` described with its body to
+its own datapoint; the record of the class with `check` in `check`): the defect of before Step 56. Each part checked by a
+mutation, one at a time: (e) removed from `isTestMethodOfTestClass`; the record of a datapoint whose method it holds kept
+on the node (the record built for `check` served to `stripsTheHead_split_0`); the record filter without (e); the method
+of the datapoint not set at inference; not given to `methodsOneByOne` by `TokensUtils`; not given to `addMethods`; the
+forms not written with the original name in the signature; (b) as in fix round 1: each makes at least one test fail.
+Clearing the method of the datapoint when a test class starts has no test: every datapoint sets it before the stage
+reads it.
+
+Not changed: the parameters of the test prefix are not offered, so the datapoint of a method left whole with parameters
+is never complete (found by these tests: `value` and `index` missing after `assertTrue(` and `assertTrue(value>` in
+`check`, before and after this round); and, read in the code, not tested: the stage takes the test prefix of a datapoint
+by its name only (`generateTokenSteps`, `generateInference`), so of two overloads left whole the second datapoint is
+processed with the first method as its test prefix, and (e) hides that one.
+
 `ClassCandidatesOrderTokensTest` (Step 55) reads the oracles of `NamesTest`, whose own test class it expected among the
 candidates: `PACKAGE_CLASSES` no longer holds `NamesTest` and the class names of a step must not hold it
 (`theClassNamesOfAStepAreInAlphabeticalOrder`, `theSameAtInference`); after `com.acme.` the candidates hold `Apple` and
@@ -198,6 +288,12 @@ are expected, and `--list-other` lists them by class file and test:
 - a datapoint of a test class with a test case that overrides one of the superclass with `@Override` only: the copies
   and the stub of that test case leave the method records of every step after `(` and `,`, the class records, and the
   candidates where a `void` call is allowed.
+
+Against `sel3.jar` (fix round 1), fix round 2 changes only the datapoints of a test class with a method left whole:
+the method is offered again (`nextPossibleProjectTokens`, at the steps where a call of it is allowed) and described
+again (method records, class records) to every datapoint of the class but the one made from it; that datapoint is
+shown the other methods left whole of the class. Against the jar before Step 56, the
+datapoint of a method left whole loses that method (its body held the target).
 
 And, without a selection only, a datapoint whose target names its own original test class (after a dot,
 `com.acme.CalcTest.LIMIT`): the class is not matched, so the steps after it differ (with a selection the census

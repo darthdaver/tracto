@@ -24,6 +24,8 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The members visible within a test class (Step 22): its fields and methods, whatever their access modifier, and the
@@ -80,15 +82,17 @@ final class TestClassScope {
      * that cannot be resolved does not hide the others.
      *
      * @param testClass the test class
+     * @param datapointMethod the method of the datapoint processed (rule (e) of {@link #isTestMethodOfTestClass}), or
+     *                        empty
      * @return the methods callable within the test class
      */
-    static List<Method> methodsOneByOne(TypeDeclaration<?> testClass) {
+    static List<Method> methodsOneByOne(TypeDeclaration<?> testClass, Optional<DatapointMethod> datapointMethod) {
         List<Method> methods = new ArrayList<>();
-        addMethods(methods, testClass, true, true);
+        addMethods(methods, testClass, true, true, datapointMethod);
         String testPackage = packageOf(testClass);
         Ancestors ancestors = ancestors(testClass);
         for (TypeDeclaration<?> ancestor : ancestors.declared()) {
-            addMethods(methods, ancestor, false, packageOf(ancestor).equals(testPackage));
+            addMethods(methods, ancestor, false, packageOf(ancestor).equals(testPackage), Optional.empty());
         }
         // An ancestor without a declaration (a class of a library on the classpath) gives its methods and the inherited
         // ones (its ancestors are not visited)
@@ -120,38 +124,97 @@ final class TestClassScope {
     }
 
     /**
+     * The method a datapoint is made from (rule (e) of {@link #isTestMethodOfTestClass}): the name and the parameter types
+     * of its test prefix. For a split test the rule adds nothing (its copies have a split name, rule (c)); the datapoint
+     * of a method the split leaves whole ({@link TestCaseSplitter.Treatment#LEFT_WHOLE}) is made from that method, which
+     * the other tests of the class call as a helper.
+     *
+     * @param name the name of the method
+     * @param signature the name and the parameter types, as JavaParser gives the signature of a method (without type
+     *                  arguments, a varargs parameter as an array), every form of the test class in it written with the
+     *                  original name of the class, so that the declaration of the method in any form of the class has the
+     *                  same signature (a parameter of the class itself names the prefix class in the prefix class, the
+     *                  original class in the original class)
+     */
+    record DatapointMethod(String name, String signature) {
+
+        /** The method of the datapoint whose test prefix is the given method (declared in a form of the test class). */
+        static DatapointMethod of(MethodDeclaration testPrefix) {
+            return new DatapointMethod(testPrefix.getNameAsString(), signatureInAnyForm(testPrefix));
+        }
+
+        /** Whether a method declared in a form of the test class is the method of the datapoint. */
+        boolean isDeclaredBy(MethodDeclaration method) {
+            return method.getNameAsString().equals(name) && signatureInAnyForm(method).equals(signature);
+        }
+
+        private static final Pattern IDENTIFIER = Pattern.compile("\\p{javaJavaIdentifierStart}\\p{javaJavaIdentifierPart}*");
+
+        /** The signature of a method, the forms of the class that declares it written with its original name. */
+        private static String signatureInAnyForm(MethodDeclaration method) {
+            String signature = method.getSignature().asString();
+            Optional<String> declaringClass = declaringType(method).map(TypeDeclaration::getNameAsString);
+            if (declaringClass.isEmpty()) {
+                return signature;
+            }
+            Set<String> forms = OwnTestClass.forms(declaringClass.get());
+            String original = OwnTestClass.original(declaringClass.get());
+            return IDENTIFIER.matcher(signature).replaceAll(identifier -> Matcher.quoteReplacement(
+                    forms.contains(identifier.group()) ? original : identifier.group()));
+        }
+    }
+
+    /**
      * Whether a method declared in a form of the test class of a datapoint (its original class, its normalized, split or
-     * prefix class) is one of its test methods, which the tokens stage never offers nor describes to the split tests of
-     * the class (Step 56). Before, only {@link #isTestMethod}: the copies of a test case that overrides a test case of
-     * the superclass with {@code @Override} only (no test annotation, the only mark the split keeps) were offered and
+     * prefix class) is one of its test methods, which the tokens stage never offers nor describes to the datapoint
+     * (Step 56). Before, only {@link #isTestMethod}: the copies of a test case that overrides a test case of the
+     * superclass with {@code @Override} only (no test annotation, the only mark the split keeps) were offered and
      * described with their bodies, and a later prefix holds the earlier targets. Any of:
      * <ol>
      *   <li>a test annotation ({@link #isTestMethod});</li>
      *   <li>a test case for the oracles stage ({@link TestUtils#isTestCase}: also {@code @Override} with a body and a
-     *       name that holds {@code test} or an assertion);</li>
+     *       name that holds {@code test} or an assertion) that the split does not leave whole
+     *       ({@link TestCaseSplitter#treatmentOf} is not {@link TestCaseSplitter.Treatment#LEFT_WHOLE}). A method left
+     *       whole ({@code @Override} only, not {@code void} or with parameters) is a helper that the tests of the class
+     *       call: before (Step 56 as first built), it was hidden from every datapoint of the class, and an oracle that
+     *       calls it could not be written token by token;</li>
      *   <li>in the split or the prefix class, a split name ({@link TestCaseSplitter#isSplitName}): the prefix copy of an
      *       overriding test case may hold no assertion yet and have no {@code test} in its name;</li>
      *   <li>in the split or the prefix class, the stub the split leaves with the name of an overriding test case
      *       ({@code @Override}, body {@code System.out.println("Method Overriding!")}, {@code TestUtils.splitTest}): a
-     *       method annotated with {@code @Override} whose name has split test cases in the class.</li>
+     *       method annotated with {@code @Override} whose name has split test cases in the class;</li>
+     *   <li>the method the datapoint is made from ({@link DatapointMethod}): the datapoint of a method left whole never
+     *       meets that method, whose body holds its target (before Step 56 it was shown with its whole body).</li>
      * </ol>
+     * Rules (a) to (d) depend on the class only, rule (e) on the datapoint.
      *
      * @param method a method declared in a form of the test class
+     * @param datapointMethod the method of the datapoint, or empty for the test methods of the class alone (rules (a) to
+     *                        (d))
      * @return whether it is a test method of the test class
      */
-    static boolean isTestMethodOfTestClass(MethodDeclaration method) {
-        if (isTestMethod(method) || TestUtils.isTestCase(method)) {
+    static boolean isTestMethodOfTestClass(MethodDeclaration method, Optional<DatapointMethod> datapointMethod) {
+        if (datapointMethod.isPresent() && datapointMethod.get().isDeclaredBy(method)) {
             return true;
         }
-        Optional<TypeDeclaration<?>> type = method.getParentNode()
-                .filter(TypeDeclaration.class::isInstance)
-                .map(parent -> (TypeDeclaration<?>) parent);
+        if (isTestMethod(method)
+                || (TestUtils.isTestCase(method) && TestCaseSplitter.treatmentOf(method) != TestCaseSplitter.Treatment.LEFT_WHOLE)) {
+            return true;
+        }
+        Optional<TypeDeclaration<?>> type = declaringType(method);
         if (type.isEmpty() || !isSplitOrPrefixClassName(type.get().getNameAsString())) {
             return false;
         }
         String name = method.getNameAsString();
         return TestCaseSplitter.isSplitName(name) || (TestCaseSplitter.isOverride(method)
                 && type.get().getMethods().stream().anyMatch(other -> TestCaseSplitter.isSplitNameOf(other.getNameAsString(), name)));
+    }
+
+    /** The type that declares a method, if it is a member of a type declaration. */
+    private static Optional<TypeDeclaration<?>> declaringType(MethodDeclaration method) {
+        return method.getParentNode()
+                .filter(TypeDeclaration.class::isInstance)
+                .map(parent -> (TypeDeclaration<?>) parent);
     }
 
     /** Whether a class name is the name of a split class or of a prefix class. */
@@ -162,12 +225,13 @@ final class TestClassScope {
 
     /**
      * Adds the methods of a type visible within the test class (all of them if the type is the test class itself), but
-     * the test methods ({@link #isTestMethodOfTestClass} for the methods of the test class, {@link #isTestMethod} for
-     * those of an ancestor).
+     * the test methods ({@link #isTestMethodOfTestClass} for the methods of the test class, with the method of the
+     * datapoint, {@link #isTestMethod} for those of an ancestor).
      */
-    private static void addMethods(List<Method> methods, TypeDeclaration<?> type, boolean testClass, boolean samePackage) {
+    private static void addMethods(List<Method> methods, TypeDeclaration<?> type, boolean testClass, boolean samePackage,
+                                   Optional<DatapointMethod> datapointMethod) {
         for (MethodDeclaration method : type.getMethods()) {
-            if (testClass ? isTestMethodOfTestClass(method) : isTestMethod(method)) {
+            if (testClass ? isTestMethodOfTestClass(method, datapointMethod) : isTestMethod(method)) {
                 continue;
             }
             if (!testClass && !isInherited(method, type, samePackage)) {

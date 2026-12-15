@@ -74,6 +74,12 @@ public class TokensUtils {
      */
     private static Set<String> ownTestClassNames = Set.of();
     private static Set<String> ownTestClassQualifiedNames = Set.of();
+    /*
+     * The method the datapoint processed is made from (Step 56, rule (e) of TestClassScope#isTestMethodOfTestClass): the
+     * name and the parameter types of its test prefix. Set when a datapoint starts (setDatapointMethod), cleared when a
+     * test class starts (setOwnTestClass).
+     */
+    private static Optional<TestClassScope.DatapointMethod> datapointMethod = Optional.empty();
     /* The message recorded when the position of the target is not found in its test prefix. */
     static final String TARGET_POSITION_NOT_FOUND = "Target position not found in the test prefix: the local variables in scope are limited to the top level of the test prefix";
 
@@ -377,6 +383,7 @@ public class TokensUtils {
                         rootTokenIdentifiersCollector = new TokenIdentifiersCollector();
                         rootTokenReferencesCollector = new TokenReferencesCollector();
                         resetDatapointState();
+                        setDatapointMethod(testPrefix);
                         // Get the target assertion from the test prefix
                         String targetAssertion = datapoint.target();
 
@@ -781,6 +788,7 @@ public class TokensUtils {
                         rootTokenIdentifiersCollector = new TokenIdentifiersCollector();
                         rootTokenReferencesCollector = new TokenReferencesCollector();
                         resetDatapointState();
+                        setDatapointMethod(testPrefix);
                         // Get the target assertion from the test prefix
                         String targetAssertion = datapointId + "::" + "inference";
                         logger.info("Processing test class " + (testPrefixClass.getFullyQualifiedName().isPresent() ? testPrefixClass.getFullyQualifiedName().get() : testPrefixClass.getNameAsString()));
@@ -1061,6 +1069,19 @@ public class TokensUtils {
         }
         ownTestClassNames = names;
         ownTestClassQualifiedNames = qualifiedNames;
+        datapointMethod = Optional.empty();
+    }
+
+    /**
+     * Sets the method the datapoint that starts is made from (Step 56, rule (e) of
+     * {@link TestClassScope#isTestMethodOfTestClass}): its test prefix. The datapoint of a method the split leaves whole
+     * is made from that method, which the other datapoints of the class are offered and shown as a helper: it is left
+     * out of the lists of methods and of the records of the class of that datapoint only.
+     *
+     * @param testPrefix the test prefix of the datapoint, a method of the prefix class
+     */
+    private static void setDatapointMethod(MethodDeclaration testPrefix) {
+        datapointMethod = Optional.of(TestClassScope.DatapointMethod.of(testPrefix));
     }
 
     /** Whether a class name is the name of a form of the test class of the datapoints processed (Step 56). */
@@ -1070,12 +1091,13 @@ public class TokensUtils {
 
     /**
      * The record of a class written into the contextual information of a token step: the record of a form of the test
-     * class of the datapoint without its test methods (Step 56), the record of any other class with all its methods.
+     * class of the datapoint without its test methods and without the method of the datapoint (Step 56), the record of
+     * any other class with all its methods.
      */
     private static Clazz contextClassRecord(TypeDeclaration<?> typeDeclaration) {
         Optional<String> qualifiedName = typeDeclaration.getFullyQualifiedName();
         if (qualifiedName.isPresent() && ownTestClassQualifiedNames.contains(qualifiedName.get())) {
-            return TestUtils.processTestClassForContextualInfo(typeDeclaration);
+            return TestUtils.processTestClassForContextualInfo(typeDeclaration, datapointMethod);
         }
         return TestUtils.processTypeDeclarationForContextualInfo(typeDeclaration);
     }
@@ -3611,11 +3633,13 @@ public class TokensUtils {
 
     /**
      * Whether a method is declared in a form of the test class of the datapoints processed and is one of its test
-     * methods ({@link TestClassScope#isTestMethodOfTestClass}, Step 56): a test case overriding one of the superclass
-     * with {@code @Override} only, its split copies and its stub are left out with the annotated test methods. Every list
-     * of methods of the stage (the methods callable without a receiver, after {@code this.}, after a class name, after a
-     * value, after {@code X::}) takes this filter, and the method records of the contextual information come only from
-     * these lists. The methods of another class are judged by their annotations only, as before.
+     * methods ({@link TestClassScope#isTestMethodOfTestClass} with the method of the datapoint, Step 56): a test case
+     * overriding one of the superclass with {@code @Override} only, its split copies and its stub are left out with the
+     * annotated test methods, and so is the method the datapoint is made from (a method the split leaves whole, which the
+     * other datapoints of the class are offered as a helper). Every list of methods of the stage (the methods callable
+     * without a receiver, after {@code this.}, after a class name, after a value, after {@code X::}) takes this filter,
+     * and the method records of the contextual information come only from these lists. The methods of another class are
+     * judged by their annotations only, as before.
      */
     private static boolean isTestMethodOfOwnTestClass(MethodDeclaration method) {
         Optional<TypeDeclaration<?>> type = method.getParentNode()
@@ -3623,7 +3647,7 @@ public class TokensUtils {
                 .map(parent -> (TypeDeclaration<?>) parent);
         return type.isPresent() && ownTestClassNames.contains(type.get().getNameAsString())
                 && type.get().getFullyQualifiedName().filter(ownTestClassQualifiedNames::contains).isPresent()
-                && TestClassScope.isTestMethodOfTestClass(method);
+                && TestClassScope.isTestMethodOfTestClass(method, datapointMethod);
     }
 
     private static void collectResolvedMethodDeclaration(
@@ -3963,7 +3987,7 @@ public class TokensUtils {
         } catch (Exception e) {
             unsolvableTokens.add(testClass.getNameAsString());
             logger.warn("Unable to resolve the methods of the test class " + testClass.getNameAsString() + " as a whole, collecting them one by one: " + e.getMessage());
-            for (TestClassScope.Method method : TestClassScope.methodsOneByOne(testClass)) {
+            for (TestClassScope.Method method : TestClassScope.methodsOneByOne(testClass, datapointMethod)) {
                 List<MethodUsage> usages = methodIdentifiers.computeIfAbsent(method.name(), name -> new ArrayList<>());
                 method.usage().filter(usage -> usages.stream().noneMatch(usage::equals)).ifPresent(usages::add);
             }

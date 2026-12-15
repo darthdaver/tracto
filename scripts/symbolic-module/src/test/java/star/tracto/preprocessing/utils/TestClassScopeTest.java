@@ -2,6 +2,7 @@ package star.tracto.preprocessing.utils;
 
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParserConfiguration;
+import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
@@ -15,6 +16,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -77,7 +79,7 @@ class TestClassScopeTest {
         TypeDeclaration<?> testClass = parse("tests/FooTest.java");
 
         assertEquals(List.of("publicField", "protectedField"), names(TestClassScope.inheritedFields(testClass)));
-        List<String> methods = methodNames(TestClassScope.methodsOneByOne(testClass));
+        List<String> methods = methodNames(TestClassScope.methodsOneByOne(testClass, Optional.empty()));
         assertTrue(methods.containsAll(List.of("unresolved", "protectedMethod")), methods.toString());
         assertFalse(methods.contains("packageMethod"), methods.toString());
         assertFalse(methods.contains("privateMethod"), methods.toString());
@@ -128,7 +130,7 @@ class TestClassScopeTest {
 
         assertEquals(List.of(), TestClassScope.inheritedFields(testClass));
         // The test methods are excluded; the private methods of the test class itself are callable within it
-        List<TestClassScope.Method> methods = TestClassScope.methodsOneByOne(testClass);
+        List<TestClassScope.Method> methods = TestClassScope.methodsOneByOne(testClass, Optional.empty());
         assertTrue(methodNames(methods).contains("helper"), methods.toString());
         assertFalse(methodNames(methods).contains("testSomething"), methods.toString());
     }
@@ -143,7 +145,7 @@ class TestClassScopeTest {
                 }
                 """);
 
-        List<TestClassScope.Method> methods = TestClassScope.methodsOneByOne(parse("tests/FooTest.java"));
+        List<TestClassScope.Method> methods = TestClassScope.methodsOneByOne(parse("tests/FooTest.java"), Optional.empty());
 
         TestClassScope.Method provider = methods.stream().filter(m -> m.name().equals("provider")).findFirst().orElseThrow();
         TestClassScope.Method twice = methods.stream().filter(m -> m.name().equals("twice")).findFirst().orElseThrow();
@@ -152,5 +154,81 @@ class TestClassScopeTest {
         // The methods of Object come from the JDK (here by reflection, without a declaration)
         assertTrue(methodNames(methods).contains("toString"), methods.toString());
         assertFalse(methodNames(methods).contains("registerNatives"), methods.toString());
+    }
+    /**
+     * Step 56, rules (b) and (e) of {@code isTestMethodOfTestClass}, when the methods are collected one by one: a method
+     * the split leaves whole ({@code @Override} only, not {@code void} or with parameters) is a helper of the class, left
+     * out only for the datapoint made from it; a test case overriding one of the superclass and a split name are left out
+     * for every datapoint.
+     */
+    @Test
+    void aMethodTheSplitLeavesWholeIsLeftOutOfTheMethodsOfTheClassForItsOwnDatapointOnly() throws IOException {
+        write("tests/FooTestSTARSplitTestPrefix.java", """
+                package tests;
+                public class FooTestSTARSplitTestPrefix extends missing.MissingBase {
+                    @Override
+                    protected java.util.List<String> strip(java.util.List<String> values) {
+                        assertEquals("a", values.get(0));
+                        return values.subList(1, values.size());
+                    }
+                    @Override
+                    protected void check(int index, double value) {
+                        assertTrue(value > index);
+                    }
+                    @Override
+                    public void testAdd() {
+                        System.out.println("Method Overriding!");
+                    }
+                    @Override
+                    public void testAdd_split_0() {
+                    }
+                }
+                """);
+        TypeDeclaration<?> testClass = parse("tests/FooTestSTARSplitTestPrefix.java");
+        MethodDeclaration check = testClass.getMethodsByName("check").get(0);
+        MethodDeclaration split = testClass.getMethodsByName("testAdd_split_0").get(0);
+
+        // The methods declared in the class among the methods collected (the others come from Object)
+        List<String> declared = List.of("strip", "check", "testAdd", "testAdd_split_0");
+        assertEquals(List.of("strip", "check"), methodNames(TestClassScope.methodsOneByOne(testClass, Optional.empty()))
+                .stream().filter(declared::contains).toList());
+        assertEquals(List.of("strip"), methodNames(TestClassScope.methodsOneByOne(testClass,
+                Optional.of(TestClassScope.DatapointMethod.of(check)))).stream().filter(declared::contains).toList());
+        assertEquals(List.of("strip", "check"), methodNames(TestClassScope.methodsOneByOne(testClass,
+                Optional.of(TestClassScope.DatapointMethod.of(split)))).stream().filter(declared::contains).toList());
+    }
+
+    /**
+     * The method of a datapoint (rule (e)) is the method with the name and the parameter types of its test prefix in
+     * every form of the test class: a parameter of the class itself is written with the name of the prefix class in the
+     * prefix class and with the original name in the original class. An overload is another method.
+     */
+    @Test
+    void theMethodOfADatapointIsFoundInEveryFormOfTheTestClass() throws IOException {
+        write("tests/FooTestSTARSplitTestPrefix.java", """
+                package tests;
+                public class FooTestSTARSplitTestPrefix {
+                    protected void check(FooTestSTARSplitTestPrefix other, java.util.List<String> values) {
+                    }
+                }
+                """);
+        write("tests/FooTest.java", """
+                package tests;
+                public class FooTest {
+                    protected void check(FooTest other, java.util.List<String> values) {
+                    }
+                    protected void check(FooTest other) {
+                    }
+                    protected void check(Object other, java.util.List<String> values) {
+                    }
+                }
+                """);
+        TestClassScope.DatapointMethod datapointMethod = TestClassScope.DatapointMethod.of(
+                parse("tests/FooTestSTARSplitTestPrefix.java").getMethodsByName("check").get(0));
+        List<MethodDeclaration> original = parse("tests/FooTest.java").getMethodsByName("check");
+
+        assertTrue(datapointMethod.isDeclaredBy(original.get(0)), "the same method in the original class");
+        assertFalse(datapointMethod.isDeclaredBy(original.get(1)), "an overload with other parameters");
+        assertFalse(datapointMethod.isDeclaredBy(original.get(2)), "an overload with another parameter type");
     }
 }

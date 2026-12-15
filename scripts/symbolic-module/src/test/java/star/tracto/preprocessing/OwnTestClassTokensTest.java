@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
@@ -238,6 +239,188 @@ class OwnTestClassTokensTest {
         assertTrue(helperOffered, "the helper method of the test class is offered");
         // The records of the class from the prefix class file and from the original class file were written (checked above)
         assertEquals(Set.of("CalcTest", "CalcTestSTARSplitTest"), ownRecords);
+    }
+
+    /**
+     * A method the split leaves whole ({@code @Override} only, not {@code void} or with parameters) is a helper that the
+     * tests of its class call: it is offered and described to them. Before (Step 56 as built), rule (b) counted it as a
+     * test method of the class and hid it from every datapoint of the class: the oracle could not be written token by
+     * token ({@code strip} missing after {@code assertEquals(1,}).
+     */
+    @Test
+    void aMethodTheSplitLeavesWholeIsOfferedAndDescribedToTheOtherTestsOfItsClass() throws Exception {
+        TokensFixture fixture = calcTestWithMethodsLeftWhole("");
+        fixture.generate();
+
+        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
+        JsonNode datapoint = datapoint(Map.of("CalcTestSTARSplitTest", entry), "CalcTestSTARSplitTest", "stripsTheHead_split_0");
+        assertEquals("assertEquals(1,strip(values).size())", code(datapoint.get("target").asText()));
+        List<String> afterFirstArgument = candidatesAfter(datapoint, "assertEquals(1,");
+        assertTrue(afterFirstArgument.contains("strip"), "strip not offered after assertEquals(1,: " + afterFirstArgument);
+        // Every token of the target is offered at its step (the datapoint `check` is not: the parameters of a test prefix
+        // are not offered, a limit of the stage that this test does not concern)
+        assertNull(fixture.unexpectedTokens().get("stripsTheHead_split_0"));
+        // Described with its body; the other method left whole (void, so never offered where a value is needed) is
+        // described where the helpers of the class are: the method records of the steps after `(` and `,`, which describe
+        // the methods callable without a receiver
+        Map<String, List<String>> bodies = describedBodies(datapoint);
+        assertTrue(bodies.getOrDefault("strip", List.of()).stream().anyMatch(body -> body.contains("values.subList")),
+                "strip not described with its body to stripsTheHead_split_0: " + bodies.keySet());
+        assertTrue(bodies.containsKey("check"), "check not described to stripsTheHead_split_0: " + bodies.keySet());
+    }
+
+    /**
+     * The datapoint made from a method the split leaves whole (named after the method, its target the last assertion of
+     * the method) never meets that method: no record of it with its body, which holds the target (rule (e)). Before Step
+     * 56 the datapoint was shown the method with its whole body; with rule (b) of Step 56 as built the method was hidden
+     * from every datapoint of the class. The other method left whole is described to it, as to any test of the class.
+     *
+     * <p>The oracles stage makes that datapoint only when the last statement of the method is an assertion
+     * ({@code JavaParserUtils.getLastAssertionInMethodDeclaration}, as the census): from {@code check} ({@code void}, with
+     * parameters), not from {@code strip}, which ends with its {@code return}, as every method that returns a value.</p>
+     */
+    @Test
+    void theDatapointOfAMethodLeftWholeNeverMeetsThatMethod() throws Exception {
+        TokensFixture fixture = calcTestWithMethodsLeftWhole("");
+        fixture.generate();
+
+        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
+        assertEquals(Set.of("check", "stripsTheHead_split_0"), datapointNames(entry));
+        assertDatapointNeverMeetsItsMethod(datapoint(Map.of("CalcTestSTARSplitTest", entry), "CalcTestSTARSplitTest", "check"),
+                "check", "assertTrue(value>index)", "strip");
+    }
+
+    /** The same at inference: every token step the inference of the datapoint {@code check} sends. */
+    @Test
+    void theDatapointOfAMethodLeftWholeNeverMeetsThatMethodAtInference() throws Exception {
+        TokensFixture fixture = calcTestWithMethodsLeftWhole("");
+        fixture.generate();
+
+        List<JsonNode> steps = inferenceSteps(fixture, "CalcTestSTARSplitTest", "check");
+
+        assertFalse(steps.isEmpty());
+        String target = "assertTrue(value>index)";
+        boolean stripDescribed = false;
+        for (JsonNode file : steps) {
+            JsonNode datapoint = file.get(0).get("datapoints").get(0);
+            assertEquals("check", datapoint.get("testPrefix").get("identifier").asText());
+            JsonNode step = datapoint.get("tokenSteps").get(0);
+            String where = " after " + step.get("partialSnippet") + " of the inference of check";
+            for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
+                String identifier = callable.get("identifier").asText();
+                String body = code(callable.get("body").asText());
+                assertFalse(identifier.equals("check") && hasABody(callable), "check described with its body" + where);
+                assertFalse(body.contains(target), identifier + " described" + where + ": its body holds the target");
+                stripDescribed |= identifier.equals("strip") && hasABody(callable);
+            }
+        }
+        assertTrue(stripDescribed, "strip not described with its body at any step of the inference of check");
+    }
+
+    /** The same, and the method left whole offered to the other test, when the methods are collected one by one. */
+    @Test
+    void theDatapointOfAMethodLeftWholeNeverMeetsThatMethodWhenTheMethodsAreCollectedOneByOne() throws Exception {
+        TokensFixture fixture = calcTestWithMethodsLeftWhole(UNRESOLVABLE_HELPER);
+        fixture.generate();
+
+        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
+        Map<String, JsonNode> entries = Map.of("CalcTestSTARSplitTest", entry);
+        assertEquals(Set.of("check", "stripsTheHead_split_0"), datapointNames(entry));
+        JsonNode stripsTheHead = datapoint(entries, "CalcTestSTARSplitTest", "stripsTheHead_split_0");
+        List<String> afterFirstArgument = candidatesAfter(stripsTheHead, "assertEquals(1,");
+        assertTrue(afterFirstArgument.contains("strip"), "strip not offered after assertEquals(1,: " + afterFirstArgument);
+        // The helper itself, not only the abstract declaration of the base class
+        assertTrue(describedBodies(stripsTheHead).getOrDefault("strip", List.of()).stream().anyMatch(body -> body.contains("values.subList")),
+                "strip not described with its body to stripsTheHead_split_0");
+        assertDatapointNeverMeetsItsMethod(datapoint(entries, "CalcTestSTARSplitTest", "check"), "check",
+                "assertTrue(value>index)", "strip");
+    }
+
+    /**
+     * The same where the record of the class is written (a field of the class: its record at every step after {@code (}
+     * and {@code ,} of every datapoint): the record kept on the declaration of the class serves the other datapoints of
+     * the class, with the methods left whole; the datapoint of a method left whole gets a record without that method,
+     * built for it alone. A record built for one of them and served to another fails here.
+     */
+    @Test
+    void theRecordOfTheClassHidesAMethodLeftWholeFromItsOwnDatapointOnly() throws Exception {
+        TokensFixture fixture = calcTestWithMethodsLeftWhole(FIELD_OF_THE_CLASS);
+        fixture.generate();
+
+        JsonNode entry = testClassEntries(fixture).get("CalcTestSTARSplitTest");
+        Map<String, JsonNode> entries = Map.of("CalcTestSTARSplitTest", entry);
+        assertEquals(Set.of("check", "stripsTheHead_split_0"), datapointNames(entry));
+        Map<String, Set<String>> expected = new TreeMap<>(Map.of("check", Set.of("strip"), "stripsTheHead_split_0", Set.of("strip", "check")));
+        for (Map.Entry<String, Set<String>> datapointMethods : expected.entrySet()) {
+            JsonNode datapoint = datapoint(entries, "CalcTestSTARSplitTest", datapointMethods.getKey());
+            int records = 0;
+            for (JsonNode step : datapoint.get("tokenSteps")) {
+                for (JsonNode record : step.get("contextualInfos").findParents("methods")) {
+                    if (!CALC_TEST_FORMS.contains(record.get("identifier").asText())) {
+                        continue;
+                    }
+                    records++;
+                    Set<String> leftWhole = new TreeSet<>();
+                    record.get("methods").forEach(method -> {
+                        String identifier = method.get("identifier").asText();
+                        if (identifier.equals("strip") || identifier.equals("check")) {
+                            leftWhole.add(identifier);
+                        }
+                    });
+                    assertEquals(datapointMethods.getValue(), leftWhole, "the methods left whole in the record of "
+                            + record.get("identifier") + " after " + step.get("partialSnippet") + " of " + datapointMethods.getKey());
+                }
+            }
+            assertTrue(records > 0, "no record of the class in the contextual information of " + datapointMethods.getKey());
+        }
+    }
+
+    /**
+     * The datapoint made from a method left whole: its target is the given one; no record of its contextual information
+     * is that method with a body, and no body holds the target; the other method left whole is described with its body
+     * at a step. (When the methods are collected one by one, the abstract declarations that the two methods override in
+     * the base class are listed too: declarations without a body, of another class.)
+     */
+    private static void assertDatapointNeverMeetsItsMethod(JsonNode datapoint, String method, String target, String otherMethod) {
+        assertEquals(target, code(datapoint.get("target").asText()));
+        boolean otherDescribed = false;
+        for (JsonNode step : datapoint.get("tokenSteps")) {
+            String where = " after " + step.get("partialSnippet") + " of " + method;
+            for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
+                String identifier = callable.get("identifier").asText();
+                String body = code(callable.get("body").asText());
+                assertFalse(identifier.equals(method) && hasABody(callable), method + " described with its body" + where);
+                assertFalse(body.contains(target), identifier + " described" + where + ": its body holds the target");
+                otherDescribed |= identifier.equals(otherMethod) && hasABody(callable);
+            }
+        }
+        assertTrue(otherDescribed, otherMethod + " not described with its body to the datapoint " + method);
+    }
+
+    /**
+     * Whether a method record of the contextual information has a body: its field {@code body} ends with a block (for a
+     * declaration without a body, an abstract method, the field holds the declaration, ended by {@code ;}).
+     */
+    private static boolean hasABody(JsonNode callable) {
+        return callable.get("body").asText().strip().endsWith("}");
+    }
+
+    /** The identifiers of the test prefixes of the datapoints of a test class entry. */
+    private static Set<String> datapointNames(JsonNode entry) {
+        Set<String> names = new TreeSet<>();
+        entry.get("datapoints").forEach(datapoint -> names.add(datapoint.get("testPrefix").get("identifier").asText()));
+        return names;
+    }
+
+    /** The bodies of the records of the contextual information of a datapoint (methods, constructors), by identifier. */
+    private static Map<String, List<String>> describedBodies(JsonNode datapoint) {
+        Map<String, List<String>> bodies = new LinkedHashMap<>();
+        for (JsonNode step : datapoint.get("tokenSteps")) {
+            for (JsonNode callable : step.get("contextualInfos").findParents("body")) {
+                bodies.computeIfAbsent(callable.get("identifier").asText(), identifier -> new ArrayList<>()).add(callable.get("body").asText());
+            }
+        }
+        return bodies;
     }
 
     @Test
@@ -537,6 +720,73 @@ class OwnTestClassTokensTest {
                 """ : ""));
         return fixture;
     }
+
+    /**
+     * A test class that overrides the two abstract methods of its base test class with {@code @Override} only, each with
+     * an assertion: {@code strip} returns a value, {@code check} has parameters, so the split leaves both whole (the
+     * oracles stage makes one datapoint from {@code check}, named after it, for its last assertion, and none from
+     * {@code strip}, whose last statement is its {@code return}); and a test that calls both.
+     * And the given member ({@link #FIELD_OF_THE_CLASS}, {@link #UNRESOLVABLE_HELPER}), or none.
+     */
+    private TokensFixture calcTestWithMethodsLeftWhole(String member) throws IOException {
+        TokensFixture fixture = new TokensFixture(tempDir.resolve("left-whole"));
+        writeCalc(fixture);
+        fixture.write("src/test/java/com/acme/BaseTest.java", """
+                package com.acme;
+
+                import java.util.List;
+
+                public abstract class BaseTest {
+                    protected abstract List<String> strip(List<String> values);
+
+                    protected abstract void check(int index, double value);
+                }
+                """);
+        fixture.write("src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import java.util.ArrayList;
+                import java.util.List;
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest extends BaseTest {
+                %s
+                    @Override
+                    protected List<String> strip(List<String> values) {
+                        assertEquals("a", values.get(0));
+                        return values.subList(1, values.size());
+                    }
+
+                    @Override
+                    protected void check(int index, double value) {
+                        assertTrue(value > index);
+                    }
+
+                    @Test
+                    void stripsTheHead() {
+                        List<String> values = new ArrayList<>(List.of("a", "b"));
+                        check(1, 2.0);
+                        assertEquals(1, strip(values).size());
+                    }
+                }
+                """.formatted(member));
+        return fixture;
+    }
+
+    /** A field of the class itself: the record of the class is written at every step after {@code (} and {@code ,}. */
+    private static final String FIELD_OF_THE_CLASS = """
+                private final CalcTest self = this;
+            """;
+    /**
+     * A helper whose signature has types that cannot be resolved: the test class cannot be resolved as a whole, its
+     * methods are collected one by one ({@code TestClassScope.methodsOneByOne}).
+     */
+    private static final String UNRESOLVABLE_HELPER = """
+                static missing.Arguments provider(missing.Info info) {
+                    return null;
+                }
+            """;
 
     /**
      * A test class whose helper method and the constructor of whose member type name a constant of the class through the
