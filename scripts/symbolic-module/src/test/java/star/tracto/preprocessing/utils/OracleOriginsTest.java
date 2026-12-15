@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import star.tracto.data.enums.TryCatchFinallyStrategyType;
 import star.tracto.data.records.OraclesDatasetConfig;
+import star.tracto.data.records.SelectionConfig;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -39,6 +40,10 @@ class OracleOriginsTest {
 
             """;
 
+    private static final SelectionConfig SELECTION = new SelectionConfig(20261211L, 10, "kinds-v1");
+    /** The configuration of the tests: the origins are computed only with a selection. */
+    private static final OraclesDatasetConfig SELECTING = new ConfigBuilder().selection(SELECTION).build();
+
     @TempDir
     Path tempDir;
 
@@ -49,9 +54,9 @@ class OracleOriginsTest {
         repo = new FixtureRepo(tempDir);
     }
 
-    /** Writes the class {@code CalcTest} with the given members and normalizes it. */
+    /** Writes the class {@code CalcTest} with the given members and normalizes it, with a selection. */
     private TestUtils.NormalizedTest normalized(String members) throws IOException {
-        return normalized(FixtureRepo.CONFIG, members);
+        return normalized(SELECTING, members);
     }
 
     private TestUtils.NormalizedTest normalized(OraclesDatasetConfig config, String members) throws IOException {
@@ -192,7 +197,8 @@ class OracleOriginsTest {
 
     @Test
     void aHelperCalledInsideAKeptTryIsMarked() throws IOException {
-        OraclesDatasetConfig keepTryCatch = new ConfigBuilder().tryCatchFinally(TryCatchFinallyStrategyType.KEEP_TRY_CATCH).build();
+        OraclesDatasetConfig keepTryCatch = new ConfigBuilder().tryCatchFinally(TryCatchFinallyStrategyType.KEEP_TRY_CATCH)
+                .selection(SELECTION).build();
 
         TestUtils.NormalizedTest normalized = normalized(keepTryCatch, HELPER_CALLED_IN_A_TRY);
 
@@ -269,6 +275,144 @@ class OracleOriginsTest {
     }
 
     @Test
+    void anAssertionOfALambdaPassedToAHelperIsNotCopiedFromIt() throws IOException {
+        TestUtils.NormalizedTest normalized = normalized("""
+                private void run(Runnable r) {
+                    r.run();
+                }
+
+                @Test
+                public void t() {
+                    run(() -> {
+                        int x = 1;
+                        assertEquals(1, x);
+                    });
+                }
+                """);
+
+        // The argument is bound to a variable before the copy of the body: the lambda is the test's own text
+        String body = bodyOf(normalized.path(), "t");
+        assertTrue(body.contains("Runnable r = () -> {"), body);
+        assertEquals(List.of(testCase("t", (String) null)), normalized.origins());
+    }
+
+    @Test
+    void aHelperThatRunsItsParameterAndAssertsGivesItsSignatureToItsOwnAssertionOnly() throws IOException {
+        TestUtils.NormalizedTest normalized = normalized("""
+                private boolean done = true;
+
+                private void run(Runnable r) {
+                    r.run();
+                    assertTrue(done);
+                }
+
+                @Test
+                public void t() {
+                    run(() -> {
+                        int x = 1;
+                        assertEquals(1, x);
+                    });
+                }
+                """);
+
+        assertEquals(List.of(testCase("t", null, "run(Runnable)")), normalized.origins());
+        // The census: the row of the lambda is judged on its own, the row of the helper is excluded
+        repo.refreshParser();
+        Pair<Path, Path> pair = Pair.with(normalized.path(), repo.root.resolve("src/test/java/pkg/CalcTest.java"));
+        List<CensusRow> rows = OracleCensus.list(SELECTING, repo.root, List.of(pair),
+                Map.of(normalized.path(), normalized.origins()), Optional.empty()).rows();
+        assertEquals(List.of("assertEquals(1, x);", "assertTrue(done);"), rows.stream().map(CensusRow::target).toList());
+        assertNull(rows.get(0).inlinedFrom());
+        assertNull(rows.get(0).excluded());
+        assertTrue(rows.get(0).eligible());
+        assertEquals("run(Runnable)", rows.get(1).inlinedFrom());
+        assertEquals(CensusRow.INLINED_FROM_HELPER_METHOD, rows.get(1).excluded());
+    }
+
+    /**
+     * A helper called within the lambda passed to another helper is not inlined: the binding of the argument is not
+     * normalized (as before the origins), so the call stays and its assertions are not rows of the test.
+     */
+    @Test
+    void aHelperCalledInALambdaPassedToAHelperStaysACall() throws IOException {
+        TestUtils.NormalizedTest normalized = normalized("""
+                private void check(int y) {
+                    assertEquals(1, y);
+                }
+
+                private void run(Runnable r) {
+                    r.run();
+                }
+
+                @Test
+                public void t() {
+                    run(() -> {
+                        int a = 1;
+                        check(a);
+                        assertTrue(a > 0);
+                    });
+                }
+                """);
+
+        String body = bodyOf(normalized.path(), "t");
+        assertTrue(body.contains("Runnable r = () -> {"), body);
+        assertTrue(body.contains("check(a);"), body);
+        assertEquals(List.of(testCase("t", (String) null)), normalized.origins());
+    }
+
+    /** A lambda written in a helper and passed to another helper is the text of the first helper: its origin. */
+    @Test
+    void aLambdaWrittenInAHelperAndPassedToAnotherIsCopiedFromTheFirst() throws IOException {
+        TestUtils.NormalizedTest normalized = normalized("""
+                private void run(Runnable r) {
+                    r.run();
+                }
+
+                private void outer() {
+                    run(() -> {
+                        assertTrue(true);
+                    });
+                }
+
+                @Test
+                public void t() {
+                    outer();
+                }
+                """);
+
+        String body = bodyOf(normalized.path(), "t");
+        assertTrue(body.contains("Runnable r = () -> {"), body);
+        assertEquals(List.of(testCase("t", "outer()")), normalized.origins());
+    }
+
+    @Test
+    void withoutASelectionNoOriginIsComputed() throws IOException {
+        String members = """
+                private void check(int x) {
+                    assertEquals(1, x);
+                }
+
+                @Test
+                public void t() {
+                    int a = 1;
+                    check(a);
+                    assertTrue(a > 0);
+                }
+                """;
+        TestUtils.NormalizedTest selecting = normalized(members);
+        String withSelection = Files.readString(selecting.path());
+        Files.delete(selecting.path());
+
+        TestUtils.NormalizedTest plain = normalized(FixtureRepo.CONFIG, members);
+
+        assertEquals(List.of(testCase("t", "check(int)", null)), selecting.origins());
+        assertEquals(List.of(), plain.origins());
+        // The normalized file is the same with and without the selection
+        assertEquals(selecting.path(), plain.path());
+        assertEquals(withSelection, Files.readString(plain.path()));
+    }
+
+    @Test
     void theOriginsFollowTheTestCasesOfTheCensus() throws IOException {
         TestUtils.NormalizedTest normalized = normalized("""
                 @Test
@@ -333,16 +477,10 @@ class OracleOriginsTest {
         TestUtils.NormalizedTest normalized = normalized(members);
         String written = Files.readString(normalized.path());
 
-        // The normalized file has no mark of any kind, and normalizeTest writes the same bytes
+        // The normalized file has no mark of any kind
         assertFalse(written.contains("inlined"), written);
         assertFalse(written.contains("<"), written);
         assertFalse(written.contains("check(int)"), written);
-        Path original = repo.root.resolve("src/test/java/pkg/CalcTest.java");
-        Files.delete(normalized.path());
-        repo.refreshParser();
-        Pair<Path, ?> pair = TestUtils.normalizeTest(FixtureRepo.CONFIG, repo.root, original, repo.output, Optional.empty());
-        assertEquals(normalized.path(), pair.getValue0());
-        assertEquals(written, Files.readString(normalized.path()));
 
         // On a class in memory: the text and the marks of the class are the same after the origins are computed
         CompilationUnit cu = StaticJavaParser.parse(written);

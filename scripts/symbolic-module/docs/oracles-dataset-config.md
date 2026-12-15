@@ -315,10 +315,12 @@ that assertion as one row with the index `-1` (excluded, see below).
 `inlinedFrom` is the origin of the assertion: the signature of the helper method of the test class it was copied from
 by the normalization (which replaces a call to an auxiliary method with a copy of its body), for example
 `"check(Invocation)"`; for a helper called by a helper, the innermost one, whose body holds the statement. It is `null`
-for an assertion written in the test case. The normalization marks the statements it copies in memory only (the
-normalized class is written as before) and the census reads the normalized file: when the origins computed on the class
-in memory and the census do not agree on a test case (its name, the number of its rows), every row of that test case
-has `"inlinedFrom": "<unknown>"`.
+for an assertion written in the test case, also inside an argument of the call to a helper (a lambda passed to the
+helper is bound to a variable before the copy of its body: it is the text of the caller, not of the helper). The
+normalization marks the statements it copies in memory only, and only with a selection (the normalized class is
+written as before, with or without it), and the census reads the normalized file: when the origins computed on the
+class in memory and the census do not agree on a test case (its name, the number of its rows), every row of that test
+case has `"inlinedFrom": "<unknown>"`.
 
 An assertion with a risk of leak is excluded: it keeps its row, with the reason in `excluded` (otherwise `null`), it is
 not eligible and has no key and no rank, so it is never selected and no datapoint is built for it (in a fine-tuning

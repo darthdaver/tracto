@@ -6,7 +6,6 @@ import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.stmt.Statement;
 import star.tracto.data.records.OraclesDatasetConfig;
-import star.tracto.utils.javaParser.JavaParserUtils;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -15,11 +14,13 @@ import java.util.Optional;
 
 /**
  * The origin of an oracle: the helper method of the test class its statement was copied from by the normalization
- * ({@link TestUtils#normalizeTestClass}, which replaces a call to an auxiliary method with a copy of its body). The
- * normalization marks every statement of a copy with the signature of the helper ({@link #mark}); the mark is a data
- * of the node, kept by a copy of the node and by a move to another block, lost when the class is printed and parsed
- * again. So the origins of the rows of a class are computed on the normalized class in memory, before it is printed
- * ({@link #ofClass}), with the functions the census uses on the normalized file ({@link OracleCensus}), which checks
+ * ({@link TestUtils#normalizeTestClass}, which replaces a call to an auxiliary method with a copy of its body). With a
+ * selection in the configuration (and only then), the normalization marks every statement of the copy of the body
+ * with the signature of the helper ({@link #mark}), not the statements that bind its parameters to the arguments of
+ * the call (an argument, a lambda for example, is the text of the caller). The mark is a data of the node, kept by a
+ * copy of the node and by a move to another block, lost when the class is printed and parsed again. So the origins of
+ * the rows of a class are computed on the normalized class in memory, before it is printed ({@link #ofClass}), from the
+ * statements the census lists ({@link OracleCensus#targetsOf}); the census, which reads the normalized file, checks
  * that the two agree.
  */
 public final class OracleOrigins {
@@ -49,9 +50,11 @@ public final class OracleOrigins {
     /**
      * Marks the statements of a copy of the body of a helper method: every statement inside the node (at any depth, the
      * node itself included) that has no mark yet gets the signature. A statement already marked keeps its mark: it was
-     * copied from a helper called by this one, whose body holds it (the innermost helper).
+     * copied from a helper called by this one, whose body holds it (the innermost helper). The normalization marks each
+     * statement of the copy of the body, not the statements that bind the parameters to the arguments of the call: an
+     * argument is the text of the caller.
      *
-     * @param copy      the statements copied from the helper, once normalized
+     * @param copy      a statement copied from the body of the helper, once normalized
      * @param signature the signature of the helper ({@code check(Invocation)})
      */
     static void mark(Node copy, String signature) {
@@ -69,10 +72,9 @@ public final class OracleOrigins {
 
     /**
      * The origins of the rows of a normalized class, by test case: the test cases of the class
-     * ({@link TestUtils#distributeMethods}), in that order, each with the origins of the rows the census builds for it
-     * ({@link TestCaseSplitter#treatmentOf}: no row for an ignored test case; one row per split point of a split test
-     * case, {@link TestCaseSplitter#splitPoints}; one row for the last assertion of a test case left whole, if it has
-     * one, {@link JavaParserUtils#getLastAssertionInMethodDeclaration}). The origin of a row is the mark of its
+     * ({@link TestUtils#distributeMethods}), in that order, each with the origins of the rows the census builds for it,
+     * read from the same statements ({@link OracleCensus#targetsOf}: none for an ignored test case, the split points of
+     * a split test case, the last assertion of a test case left whole). The origin of a row is the mark of its
      * statement. The class is not changed: the splitter and the last assertion work on copies, which keep the marks.
      *
      * @param normalizedClass the normalized class in memory, its normalized test cases among its members
@@ -83,15 +85,8 @@ public final class OracleOrigins {
         List<TestCase> testCases = new ArrayList<>();
         for (MethodDeclaration testCase : TestUtils.distributeMethods(normalizedClass.getMethods()).getValue0()) {
             String name = testCase.getNameAsString();
-            TestCaseSplitter.Treatment treatment = TestCaseSplitter.treatmentOf(testCase);
-            if (treatment == TestCaseSplitter.Treatment.IGNORED) {
-                testCases.add(new TestCase(name, List.of()));
-                continue;
-            }
             try {
-                List<Statement> statements = treatment == TestCaseSplitter.Treatment.LEFT_WHOLE
-                        ? JavaParserUtils.getLastAssertionInMethodDeclaration(testCase.clone()).map(List::of).orElse(List.of())
-                        : TestCaseSplitter.splitPoints(testCase, config);
+                List<Statement> statements = OracleCensus.targetsOf(testCase, TestCaseSplitter.treatmentOf(testCase), config);
                 List<String> origins = new ArrayList<>(statements.size());
                 for (Statement statement : statements) {
                     origins.add(of(statement).orElse(null));

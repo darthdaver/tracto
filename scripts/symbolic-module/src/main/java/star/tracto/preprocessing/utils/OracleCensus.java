@@ -119,7 +119,7 @@ final class OracleCensus {
                     }
                     try {
                         boolean whole = treatment == TestCaseSplitter.Treatment.LEFT_WHOLE;
-                        List<Statement> targets = whole ? lastAssertionOf(testCase) : TestCaseSplitter.splitPoints(testCase, config);
+                        List<Statement> targets = targetsOf(testCase, treatment, config);
                         List<String> inlinedFrom = inlinedFrom(originsOfClass, ordinal, testCase.getNameAsString(), targets.size(), clazz);
                         List<CensusRow> rowsOfTestCase = new ArrayList<>();
                         for (int index = 0; index < targets.size(); index++) {
@@ -172,13 +172,25 @@ final class OracleCensus {
     }
 
     /**
-     * The target of a test case left whole: its last assertion, found as the datapoint step finds the target of the test
-     * case ({@link JavaParserUtils#getLastAssertionInMethodDeclaration}), on a copy; none if it has no last assertion
-     * (the datapoint step builds no datapoint then). The targets of a test case that is split are its split points
-     * ({@link TestCaseSplitter#splitPoints}), statements of a copy too.
+     * The statements the census builds the rows of a test case from, one per row, in the order of the rows, by the
+     * treatment of the split: none for an ignored test case; the split points of a split test case
+     * ({@link TestCaseSplitter#splitPoints}); for a test case left whole, its last assertion, found as the datapoint step
+     * finds the target of the test case ({@link JavaParserUtils#getLastAssertionInMethodDeclaration}), or none if it has
+     * no last assertion (the datapoint step builds no datapoint then). The statements belong to copies of the test case,
+     * which keep the data of its nodes. The census and the origins of a class ({@link OracleOrigins#ofClass}) both read
+     * the rows of a test case from here, so that they agree by construction.
+     *
+     * @param testCase  a test case of a normalized class
+     * @param treatment its treatment ({@link TestCaseSplitter#treatmentOf})
+     * @param config    the configuration of the dataset
+     * @return the statements of the rows of the test case
      */
-    private static List<Statement> lastAssertionOf(MethodDeclaration testCase) {
-        return JavaParserUtils.getLastAssertionInMethodDeclaration(testCase.clone()).map(List::of).orElse(List.of());
+    static List<Statement> targetsOf(MethodDeclaration testCase, TestCaseSplitter.Treatment treatment, OraclesDatasetConfig config) {
+        return switch (treatment) {
+            case IGNORED -> List.of();
+            case LEFT_WHOLE -> JavaParserUtils.getLastAssertionInMethodDeclaration(testCase.clone()).map(List::of).orElse(List.of());
+            case SPLIT -> TestCaseSplitter.splitPoints(testCase, config);
+        };
     }
 
     /**

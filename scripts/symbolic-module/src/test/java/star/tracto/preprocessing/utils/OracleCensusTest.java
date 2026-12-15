@@ -39,6 +39,10 @@ class OracleCensusTest {
 
             """;
 
+    /** The configuration of the normalization: the origins are computed only with a selection. */
+    private static final OraclesDatasetConfig SELECTING = new ConfigBuilder()
+            .selection(new SelectionConfig(20261211L, 10, "kinds-v1")).build();
+
     @TempDir
     Path tempDir;
 
@@ -55,7 +59,7 @@ class OracleCensusTest {
     private Pair<Path, Path> normalized(String members) throws IOException {
         Path original = repo.writeTestClass("pkg/CalcTest.java", HEADER + "public class CalcTest {\n" + members + "\n}\n");
         repo.refreshParser();
-        TestUtils.NormalizedTest result = TestUtils.normalizeTestClass(FixtureRepo.CONFIG, repo.root, original, repo.output, Optional.empty());
+        TestUtils.NormalizedTest result = TestUtils.normalizeTestClass(SELECTING, repo.root, original, repo.output, Optional.empty());
         origins.put(result.path(), result.origins());
         return Pair.with(result.path(), original);
     }
@@ -333,6 +337,30 @@ class OracleCensusTest {
         assertEquals(CensusRow.TEST_CASE_LEFT_WHOLE, rows.get(0).excluded());
         assertEquals(CensusRow.SHOWN_BY_METHOD_OF_TEST_CLASS, rows.get(1).excluded());
         assertEquals("assertEquals(3, value);", rows.get(1).target());
+    }
+
+    @Test
+    void aTestCaseLeftWholeWithOriginsThatDoNotAgreeKeepsItsReasonAndAnUnknownOrigin() throws IOException {
+        Pair<Path, Path> pair = normalized("""
+                @Override
+                public void onValue(int value) {
+                    assertEquals(3, value);
+                }
+                """);
+        Path file = pair.getValue0();
+        assertEquals(List.of(new OracleOrigins.TestCase("onValue", Arrays.asList((String) null))), origins.get(file));
+
+        for (OracleOrigins.TestCase wrong : List.of(new OracleOrigins.TestCase("other", Arrays.asList((String) null)),
+                new OracleOrigins.TestCase("onValue", List.of()),
+                new OracleOrigins.TestCase("onValue", Arrays.asList(null, null)))) {
+            List<CensusRow> rows = list(FixtureRepo.CONFIG, pair, Map.of(file, List.of(wrong)), Optional.empty()).rows();
+
+            assertEquals(1, rows.size(), wrong.toString());
+            assertEquals(CensusRow.WHOLE_TEST_CASE, rows.get(0).index());
+            assertEquals(CensusRow.TEST_CASE_LEFT_WHOLE, rows.get(0).excluded(), wrong.toString());
+            assertEquals(OracleOrigins.UNKNOWN, rows.get(0).inlinedFrom(), wrong.toString());
+            assertFalse(rows.get(0).eligible());
+        }
     }
 
     @Test

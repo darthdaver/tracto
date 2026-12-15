@@ -247,7 +247,8 @@ class OracleSelectionTest {
                 }
                 """.formatted(simpleName, members));
         repo.refreshParser();
-        TestUtils.NormalizedTest result = TestUtils.normalizeTestClass(FixtureRepo.CONFIG, repo.root, original, repo.output, Optional.empty());
+        TestUtils.NormalizedTest result = TestUtils.normalizeTestClass(new ConfigBuilder().selection(SELECTION).build(), repo.root,
+                original, repo.output, Optional.empty());
         origins.put(result.path(), result.origins());
         repo.refreshParser();
         return Pair.with(result.path(), original);
