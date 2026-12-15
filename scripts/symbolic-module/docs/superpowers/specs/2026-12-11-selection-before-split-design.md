@@ -475,8 +475,18 @@ class, replaced with the name of the split class. Both are checked by rule, not 
 19. **The two filters that keep the own test class away fail closed**: the removal of the own class from the class
     names happens also when the collection before it fails, and a method of the own class whose check fails is left
     out.
-20. **A class a stage drops is in the statistics** (file and message), not only in the log: a class dropped at
-    normalization (oracles stage), a class dropped by the tokens stage.
+20. **A class the oracles stage drops at normalization is in its statistics** (`classesNotNormalized`: file and
+    message, in the order met; an empty list when none), not only in the log. The same list for a class dropped by
+    the tokens stage is NOT written in this part: every key of today's statistics files of the tokens stage is a
+    test class file, and the four tools that read them (the regression corpus tool among them) take every entry as
+    one. It comes with the new layout (part 2), whose `index.json` of the tokens dataset lists a class the stage
+    could not process with `"failed": "<reason>"`. Until then such a class is the log line of the stage, and it is
+    a class of the oracles dataset that the tokens dataset does not have (none in the 38 projects of the corpus).
+21. **The position of the target is found by name and signature**, as the test prefix (item 17): the tokens stage
+    looked for the split test case by name and, with two methods of that name in the split class, fell back to the
+    local variables of the top level of the test prefix (the message "Target position not found" in the
+    statistics). Now the method with the signature of the test prefix of the datapoint is taken; none or several
+    with it: the fallback and its message, as before.
 
 **A limit of goal 4, known and kept (2026-12-15).** When a method of the test class cannot be resolved, the stage
 lists the methods of the class one by one, and that path also lists the method of an ancestor that the test class

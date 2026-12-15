@@ -90,7 +90,9 @@ raw-tokens-dataset-training/<project>/
 - `index.json` is written last: the version of the format (`"format": "tracto-dataset/2"`), the project, and the
   classes **in the order in which the stage wrote them** (the order of today's files): for each its path, its
   number of oracles and of token steps. In the tokens dataset a class of the oracles index that the stage could
-  not process is listed too, with `"failed": "<reason>"` (the reason of the statistics) and no class file. A folder
+  not process is listed too, with `"failed": "<reason>"` and no class file (the reason is the exception and its
+  message, as the log line "Error while generating the tokens of test class" has it today: today's statistics of
+  the tokens stage hold no entry for such a class; part 1 left this list to this layout, its design item 20). A folder
   without `index.json` is not complete.
 - A stage that starts for a project first removes what an earlier run left in its own folder of that project
   (`index.json`, `context.jsonl`, `classes/`): a class file of an earlier run can never mix with a new one.
