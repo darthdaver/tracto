@@ -93,10 +93,11 @@ import java.util.stream.Collectors;
  * otherwise the program exits with a message.
  * <p>
  * Memory: the datapoints are read one at a time, as a stream. What is held: the testClass record of the current test
- * class whole (its {@code testCases} reduced to identifier, signature and one flag each) and its focalClass record
- * whole, as bytes; one method record or class record of the contextual information while it is matched; and the whole
- * value of {@code contextualInfos} of the current step, as bytes and as its canonical string (for the md5s of the
- * order). Never more than one datapoint.
+ * class whole (its {@code testCases}, and the stubs of its {@code auxiliaryMethods} that join them, reduced to
+ * identifier, signature and two flags each: an {@code Override}, {@code void} method without parameters, and the stub)
+ * and its focalClass record whole, as bytes; one method record or class record of the contextual information while it
+ * is matched; and the whole value of {@code contextualInfos} of the current step, as bytes and as its canonical string
+ * (for the md5s of the order). Never more than one datapoint.
  */
 public class CandidateLists {
 

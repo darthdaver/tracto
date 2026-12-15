@@ -278,6 +278,12 @@ class StackOverflowRecoveryTest {
      */
     @Test
     void aClassDroppedAtNormalizationIsListedInTheStatistics() throws IOException {
+        // The order met: the order in which the stage walks the test files (it normalizes them in that order)
+        List<String> walked = JavaFileCollector.collectTestFilePaths(repo).stream()
+                .map(path -> path.toString().replace(repo.toString(), ""))
+                .filter(file -> file.equals(ALPHA_FILE) || file.equals(BETA_FILE))
+                .toList();
+        assertEquals(2, walked.size(), walked.toString());
         try (MockedStatic<TestUtils> ignored = Mockito.mockStatic(TestUtils.class, invocation -> {
             if (invocation.getMethod().getName().equals("normalizeTest") && fileName(invocation, 2).startsWith("AlphaTest")) {
                 throw new IllegalStateException("not normalized: " + invocation.getArgument(2));
@@ -297,6 +303,9 @@ class StackOverflowRecoveryTest {
         assertEquals(Set.of(ALPHA_FILE + " | java.lang.IllegalStateException: not normalized: " + ALPHA_FILE,
                 BETA_FILE + " | java.lang.StackOverflowError"), entries);
         assertEquals(2, classes.size());
+        List<String> order = new ArrayList<>();
+        classes.forEach(entry -> order.add(entry.get("file").asText()));
+        assertEquals(walked, order);
     }
 
     @Test

@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -147,6 +148,54 @@ class LeakFiltersFailClosedTest {
         assertTrue(candidatesAfter(tokensDatapoint("testHelper_split_0"), "assertEquals(1,calc.").contains("value"));
     }
 
+    /**
+     * M2, the collector of the declared methods ({@code collectResolvedMethodDeclaration}, which lists the methods of a
+     * type whose methods cannot be resolved as a whole, one by one): the test-method check of a method of the own test
+     * class throws there, for a method only that collector lists (its signature cannot be resolved), offered after a
+     * value of the class ({@code self.}): the method is left out.
+     */
+    @Test
+    void aMethodOfTheOwnTestClassWhoseTestMethodCheckThrowsInTheCollectorOfTheDeclaredMethodsIsLeftOut() throws IOException {
+        writeClassesWithAMethodOfAnUnresolvableSignature();
+        OraclesDataset.generate(repo, Optional.empty(), FixtureRepo.COMMITTED_CONFIG_PATH, output, PROJECT, classpath());
+
+        AtomicInteger throwsCount = new AtomicInteger();
+        try (MockedStatic<TestClassScope> ignored = Mockito.mockStatic(TestClassScope.class, throwsInTheCollectorOfTheDeclaredMethodsFor(inv ->
+                inv.getMethod().getName().equals("isTestMethodOfTestClass")
+                        && inv.getArgument(0) instanceof MethodDeclaration method && method.getNameAsString().equals("provider"), throwsCount))) {
+            TokensDataset.generate(repo, output, "training", PROJECT, classpath());
+        }
+
+        assertTrue(throwsCount.get() > 0, "the check of provider never threw in collectResolvedMethodDeclaration");
+        List<String> afterSelf = candidatesAfter(tokensDatapoint("testHelper_split_0"), "assertEquals(1,calc.value()*self.");
+        assertFalse(afterSelf.contains("provider"), "provider offered after self.: " + afterSelf);
+        // The other methods of the class are still offered after the value: the stage went on
+        assertTrue(afterSelf.contains("helper"), afterSelf.toString());
+    }
+
+    /**
+     * M2, the collector of the declared methods: the test-method check of a method of another class (the focal class)
+     * throws there, for a method only that collector lists, offered after a value of the class ({@code calc.}): the
+     * method is kept, as before.
+     */
+    @Test
+    void aMethodOfAnotherClassWhoseTestMethodCheckThrowsInTheCollectorOfTheDeclaredMethodsIsKept() throws IOException {
+        writeClassesWithAMethodOfAnUnresolvableSignature();
+        OraclesDataset.generate(repo, Optional.empty(), FixtureRepo.COMMITTED_CONFIG_PATH, output, PROJECT, classpath());
+
+        AtomicInteger throwsCount = new AtomicInteger();
+        try (MockedStatic<TestClassScope> ignored = Mockito.mockStatic(TestClassScope.class, throwsInTheCollectorOfTheDeclaredMethodsFor(inv ->
+                inv.getMethod().getName().equals("isTestMethod")
+                        && inv.getArgument(0) instanceof MethodDeclaration method && method.getNameAsString().equals("make"), throwsCount))) {
+            TokensDataset.generate(repo, output, "training", PROJECT, classpath());
+        }
+
+        assertTrue(throwsCount.get() > 0, "the check of make never threw in collectResolvedMethodDeclaration");
+        List<String> afterCalc = candidatesAfter(tokensDatapoint("testHelper_split_0"), "assertEquals(1,calc.");
+        assertTrue(afterCalc.contains("make"), "make not offered after calc.: " + afterCalc);
+        assertTrue(afterCalc.contains("value"), afterCalc.toString());
+    }
+
     // ---------------------------------------------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------------------------------------------
@@ -167,6 +216,67 @@ class LeakFiltersFailClosedTest {
             }
             return invocation.callRealMethod();
         };
+    }
+
+    /**
+     * Answers by calling the real method, except when the condition holds and the call comes from the collector of the
+     * declared methods ({@code collectResolvedMethodDeclaration}): then it counts the call and throws.
+     */
+    private static Answer<Object> throwsInTheCollectorOfTheDeclaredMethodsFor(Condition condition, AtomicInteger throwsCount) {
+        return invocation -> {
+            if (condition.test(invocation) && Stream.of(new Throwable().getStackTrace()).anyMatch(frame ->
+                    frame.getMethodName().equals("collectResolvedMethodDeclaration"))) {
+                throwsCount.incrementAndGet();
+                throw new IllegalStateException("the check of the test methods failed");
+            }
+            return invocation.callRealMethod();
+        };
+    }
+
+    /**
+     * The focal class and the test class each with a method whose signature names types that cannot be resolved
+     * ({@code make}, {@code provider}): the methods of neither class can be resolved as a whole, and that method is
+     * listed by the collector of the declared methods only. The test class has a field of its own type ({@code self}),
+     * and the target calls a method of the focal class and a helper of the test class through the field.
+     */
+    private void writeClassesWithAMethodOfAnUnresolvableSignature() throws IOException {
+        write("src/main/java/com/acme/Calc.java", """
+                package com.acme;
+
+                public class Calc {
+                    public int value() {
+                        return 1;
+                    }
+
+                    public missing.Arguments make(missing.Info info) {
+                        return null;
+                    }
+                }
+                """);
+        write("src/test/java/com/acme/CalcTest.java", """
+                package com.acme;
+
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.*;
+
+                public class CalcTest {
+                    private final CalcTest self = this;
+
+                    missing.Arguments provider(missing.Info info) {
+                        return null;
+                    }
+
+                    int helper() {
+                        return 1;
+                    }
+
+                    @Test
+                    public void testHelper() {
+                        Calc calc = new Calc();
+                        assertEquals(1, calc.value() * self.helper());
+                    }
+                }
+                """);
     }
 
     /** A test class with a helper that returns a value and a test whose target calls it and a method of the focal class. */
