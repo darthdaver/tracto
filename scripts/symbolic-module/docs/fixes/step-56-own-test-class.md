@@ -314,7 +314,13 @@ still reduced). So that this cannot hide the prefix class, `CandidateLists.java`
 outside the fields `prefixFilePath`, that hold the name of the prefix class as a whole identifier (`prefixClassNamed`):
 in a new datapoint a count above 0 is another difference; and it counts the same in the testClass record (without its
 `testCases`) and in the focalClass record of the line of a class (`testClassPrefixClassNamed`,
-`focalClassPrefixClassNamed`): in the new folder a count above 0 is a problem of structure, whatever the md5s. **A test class that only one
+`focalClassPrefixClassNamed`): in the new folder a count above 0 is a problem of structure, whatever the md5s. The same
+guard for the name of the normalized class of the own test class (fix wave 2, item 6: the md5s of the forms reduce all
+three generated forms, so a new string with `<own>STARNormalizedTest` passed as a name form): `normalizedClassNamed` on
+the line of a datapoint (its strings and candidates outside the fields `filePath` and `prefixFilePath`), another
+difference above 0 in the new folder (`field normalizedClassNamed`, also under rule 4), and
+`testClassNormalizedClassNamed`, `focalClassNormalizedClassNamed` on the line of a class, a problem of structure above 0
+in the new folder. **A test class that only one
 folder has** no longer stops the comparison of its file: it is reported (`only in the new folder: test class <file> (<n>
 datapoints)`), its datapoints count as datapoints of that folder only, the exit status is 1, and every other test class
 of the file is compared, each with the test class of the same file of the other folder; the test classes that both
@@ -358,7 +364,10 @@ plain ones unless a test sets them). Fix round 1: 112 tests; changed: the expect
 a datapoint of the name form is no longer counted as changed as allowed, the parsed lines carry the md5s of the order.
 Fix round 2: 120 tests; changed: the counts lines carry the count of the test classes with datapoints in another order
 (that test expects it there, not in `other`), the class lines written by the tests carry the two counts of the prefix
-class, the rule-4 mark test covers both marks. Fix wave 2, item 2: 123 tests (the stubs of `auxiliaryMethods`).
+class, the rule-4 mark test covers both marks. Fix wave 2, item 2: 123 tests (the stubs of `auxiliaryMethods`); item 6: 128 tests (the name of the normalized class:
+a new string of a datapoint, unit and whole tool; a file path that holds it, not counted; a new testClass record and a
+focalClass record that hold it; the rule-4 mark test covers the three marks; the class lines written by the unit tests
+carry the two counts of the normalized class).
 
 Sanity runs on real data: a tokens dataset of the jar of 2026-12-13 (`tmp/gen/ab/sel2-off/963617`) against itself:
 34 compared, 34 other differences (every datapoint offers its own test class), the prefix class renamed in 17 old
@@ -490,6 +499,12 @@ accessor of a component of a record test class, whose node is the record declara
 makes it throw for the helper of the test class when called from a collector: the helper is not offered (before:
 offered after `assertEquals(`); the same with `TestClassScope.isTestMethod` throwing for a method of the focal class: it
 is still offered after the name of a value of the class (before and after).
+
+**Item 6, the name of the normalized class in `candidates_check.py`** (review M7): see "The comparison tool" (the guard
+of the prefix class extended to `<own>STARNormalizedTest`). Before the change the four tests of a string or a record
+that names the normalized class fail (a name form, exit 0, or no problem of structure) and so does the mark test. On the
+tokens datasets of the full corpus run `sel2-off` (one file per project), no datapoint and no class record holds the
+name of the normalized class of its own test class outside the file paths (see the report of the fix wave).
 
 **Item 7, a sentence wider than the code** (review M9): the javadoc of `TokensUtils.isTestMethodOfOwnTestClass` and
 "Lists of members" above said that every list of methods takes the filter; the methods imported statically do not, and

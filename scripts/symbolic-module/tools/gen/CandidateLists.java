@@ -60,6 +60,10 @@ import java.util.stream.Collectors;
  *   <li>{@code prefixClassNamed}: the number of strings of the datapoint (its candidates included), outside the fields
  *       {@code prefixFilePath}, that hold the name of the prefix class of its test class as a whole identifier, counted
  *       as they are read (before a renaming);</li>
+ *   <li>{@code normalizedClassNamed}: the same for the name of the normalized class of its test class
+ *       ({@code <ownClass>STARNormalizedTest}), outside the fields {@code filePath} and {@code prefixFilePath} (fix
+ *       wave 2: a form reduced to the original name by the md5s of the forms, so it needs the guard of the prefix
+ *       class);</li>
  *   <li>{@code ownTestMethods}: the names of the test methods of the own class of the datapoint (Step 56, rule 2): the
  *       records of {@code testClass.testCases} with an annotation named {@code Override}, {@code returnType.isVoid}
  *       true and no parameter (the stub and the copies of a test case that overrides one of the superclass), and those
@@ -78,10 +82,12 @@ import java.util.stream.Collectors;
  * </ul>
  * After the datapoints of each test class record it prints one line {@code {"class": <file>, "testClass": <md5 of the
  * testClass without its "testCases">, "focalClass": <md5 of the focalClass, "-" if absent>, "formsTestClass": ...,
- * "formsFocalClass": ..., "testClassPrefixClassNamed": ..., "focalClassPrefixClassNamed": ...}}: the md5s of the forms
- * computed as for a datapoint, the top-level {@code identifier} of the testClass left as it is too; the last two count
- * the strings of each record (the testClass without its {@code testCases}), outside the fields
- * {@code prefixFilePath}, that hold the name of the prefix class as a whole identifier. The test methods of a class
+ * "formsFocalClass": ..., "testClassPrefixClassNamed": ..., "focalClassPrefixClassNamed": ...,
+ * "testClassNormalizedClassNamed": ..., "focalClassNormalizedClassNamed": ...}}: the md5s of the forms computed as for a
+ * datapoint, the top-level {@code identifier} of the testClass left as it is too; the next two count the strings of
+ * each record (the testClass without its {@code testCases}), outside the fields {@code prefixFilePath}, that hold the
+ * name of the prefix class as a whole identifier, and the last two those, outside the fields {@code filePath} and
+ * {@code prefixFilePath}, that hold the name of the normalized class. The test methods of a class
  * are read from its {@code testClass}, which must come before its {@code datapoints} in the record, and the signature
  * of the test prefix of a datapoint from its {@code testPrefix}, which must come before its {@code tokenSteps}:
  * otherwise the program exits with a message.
@@ -99,7 +105,8 @@ public class CandidateLists {
     private static final String FILE_PATH = "filePath";
     private static final String PREFIX_SUFFIX = "STARSplitTestPrefix";
     private static final String SPLIT_SUFFIX = "STARSplitTest";
-    private static final List<String> GENERATED_SUFFIXES = List.of(PREFIX_SUFFIX, SPLIT_SUFFIX, "STARNormalizedTest");
+    private static final String NORMALIZED_SUFFIX = "STARNormalizedTest";
+    private static final List<String> GENERATED_SUFFIXES = List.of(PREFIX_SUFFIX, SPLIT_SUFFIX, NORMALIZED_SUFFIX);
     private static final String RENAME_OPTION = "--rename-prefix-class";
     private static final String DROP_OPTION = "--drop-own-test-methods";
     private static final JsonFactory FACTORY = new JsonFactory();
@@ -109,6 +116,7 @@ public class CandidateLists {
         private final String name;
         private final Set<String> forms = new HashSet<>();
         private final Pattern prefixClass;
+        private final Pattern normalizedClass;
         private final String splitClass;
         private final Pattern generatedForms;
 
@@ -117,6 +125,7 @@ public class CandidateLists {
             forms.add(name);
             GENERATED_SUFFIXES.forEach(suffix -> forms.add(name + suffix));
             prefixClass = wholeIdentifier(List.of(name + PREFIX_SUFFIX));
+            normalizedClass = wholeIdentifier(List.of(name + NORMALIZED_SUFFIX));
             splitClass = Matcher.quoteReplacement(name + SPLIT_SUFFIX);
             generatedForms = wholeIdentifier(GENERATED_SUFFIXES.stream().map(suffix -> name + suffix).toList());
         }
@@ -129,6 +138,11 @@ public class CandidateLists {
         /** Whether the text holds the name of the prefix class as a whole identifier. */
         boolean namesPrefixClass(String text) {
             return text.contains(name) && prefixClass.matcher(text).find();
+        }
+
+        /** Whether the text holds the name of the normalized class as a whole identifier. */
+        boolean namesNormalizedClass(String text) {
+            return text.contains(name) && normalizedClass.matcher(text).find();
         }
 
         /** The text with the name of the prefix class, a whole identifier, replaced by the name of the split class. */
@@ -187,8 +201,11 @@ public class CandidateLists {
         }
     }
 
-    /** The md5s of a class record (plain, forms, order) and the number of its strings that name the prefix class. */
-    private record Hashed(String[] md5s, int prefixClassNamed) {}
+    /**
+     * The md5s of a class record (plain, forms, order), the number of its strings that name the prefix class, and the
+     * number of those that name the normalized class.
+     */
+    private record Hashed(String[] md5s, int prefixClassNamed, int normalizedClassNamed) {}
 
     /** The test class of a record: its file, its own test class, its test cases and the md5s of its record. */
     private record TestClass(String file, OwnClass own, List<TestCase> testCases, Hashed hashed) {
@@ -294,6 +311,7 @@ public class CandidateLists {
         private final Set<String> testMethodNames = new LinkedHashSet<>();
         private int renamed = 0;
         private int prefixClassNamed = 0;
+        private int normalizedClassNamed = 0;
         private int testMethodRecords = 0;
         /**
          * While the contextual information of a step is copied: the generator that receives its events as the md5s of
@@ -351,11 +369,16 @@ public class CandidateLists {
 
         /**
          * Writes a string value of the field {@code field} to every target: renamed if asked (but in
-         * {@code prefixFilePath}), counted if it names the prefix class (but in {@code prefixFilePath}), and with the
-         * forms of the own test class replaced for the md5s of the forms and of the order when it is {@code reducible}
-         * and not the value of a field {@code filePath} or {@code prefixFilePath}.
+         * {@code prefixFilePath}), counted if it names the prefix class (but in {@code prefixFilePath}) or the
+         * normalized class (but in {@code filePath} and {@code prefixFilePath}), and with the forms of the own test
+         * class replaced for the md5s of the forms and of the order when it is {@code reducible} and not the value of a
+         * field {@code filePath} or {@code prefixFilePath}.
          */
         private void string(String text, String field, boolean reducible, Md5s[] targets) throws IOException {
+            boolean filePath = FILE_PATH.equals(field) || PREFIX_FILE_PATH.equals(field);
+            if (own != null && !filePath && own.namesNormalizedClass(text)) {
+                normalizedClassNamed++;
+            }
             if (own != null && !PREFIX_FILE_PATH.equals(field)) {
                 if (own.namesPrefixClass(text)) {
                     prefixClassNamed++;
@@ -368,7 +391,6 @@ public class CandidateLists {
                     text = renamedText;
                 }
             }
-            boolean filePath = FILE_PATH.equals(field) || PREFIX_FILE_PATH.equals(field);
             String formsText = own == null || filePath || !reducible ? text : own.formsReplaced(text);
             for (Md5s target : targets) {
                 target.plain.writeString(text);
@@ -382,10 +404,13 @@ public class CandidateLists {
             }
         }
 
-        /** Counts a candidate that names the prefix class (the candidates are not hashed). */
+        /** Counts a candidate that names the prefix class or the normalized class (the candidates are not hashed). */
         void candidate(String text) {
             if (own != null && own.namesPrefixClass(text)) {
                 prefixClassNamed++;
+            }
+            if (own != null && own.namesNormalizedClass(text)) {
+                normalizedClassNamed++;
             }
         }
 
@@ -537,7 +562,7 @@ public class CandidateLists {
                     }
                 }
                 OwnClass own = testClass == null ? null : testClass.own();
-                Hashed absent = new Hashed(new String[] {"-", "-", "-"}, 0);
+                Hashed absent = new Hashed(new String[] {"-", "-", "-"}, 0, 0);
                 Hashed testClassMd5s = testClass == null ? absent : testClass.hashed();
                 Hashed focalClassMd5s = focalClass == null ? absent : hashClassRecord(focalClass, own, false);
                 StringWriter line = new StringWriter();
@@ -550,6 +575,8 @@ public class CandidateLists {
                     w.writeStringField("formsFocalClass", focalClassMd5s.md5s()[1]);
                     w.writeNumberField("testClassPrefixClassNamed", testClassMd5s.prefixClassNamed());
                     w.writeNumberField("focalClassPrefixClassNamed", focalClassMd5s.prefixClassNamed());
+                    w.writeNumberField("testClassNormalizedClassNamed", testClassMd5s.normalizedClassNamed());
+                    w.writeNumberField("focalClassNormalizedClassNamed", focalClassMd5s.normalizedClassNamed());
                     w.writeEndObject();
                 }
                 out.println(line);
@@ -644,6 +671,7 @@ public class CandidateLists {
             w.writeStringField("ownClass", testClass.own() == null ? null : testClass.own().name);
             w.writeNumberField("renamed", copier.renamed);
             w.writeNumberField("prefixClassNamed", copier.prefixClassNamed);
+            w.writeNumberField("normalizedClassNamed", copier.normalizedClassNamed);
             w.writeNumberField("ownTestMethodRecords", copier.testMethodRecords);
             w.writeArrayFieldStart("ownTestMethods");
             for (String method : copier.testMethodNames) {
@@ -727,7 +755,7 @@ public class CandidateLists {
                 copier.event(r, targets);
             }
         }
-        return new Hashed(md5s.digests(), copier.prefixClassNamed);
+        return new Hashed(md5s.digests(), copier.prefixClassNamed, copier.normalizedClassNamed);
     }
 
     /** The texts of the given top-level fields of a buffered value that are strings (none if it is not an object). */

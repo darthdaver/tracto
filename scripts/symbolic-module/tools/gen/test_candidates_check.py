@@ -226,6 +226,13 @@ class NameFormTest(unittest.TestCase):
         self.assertEqual('other', result.status)
         self.assertIn(('-', 'prefixClassNamed'), result.differences)
 
+    def test_a_new_string_that_names_the_normalized_class(self):
+        # Equal by the md5s of the forms (the normalized class is a form too), but a new string names it (fix wave 2)
+        result = cc.compare_datapoints(*self.lines('ATestSTARSplitTest.json', 'ATestSTARNormalizedTest.json',
+                                                   normalizedClassNamed=1))
+        self.assertEqual('other', result.status)
+        self.assertIn(('-', 'normalizedClassNamed'), result.differences)
+
     def test_counted_apart_and_listed_on_request(self):
         counts = cc.Counts()
         counts.add('a', cc.compare_datapoints(*self.lines('ATestSTARSplitTest.json', 'ATest.json')))
@@ -283,7 +290,7 @@ class AnotherOrderTest(unittest.TestCase):
             self.assertEqual('other', result.status, name)
 
     def test_a_mark_of_the_new_datapoint_stays_a_difference(self):
-        for mark in ('ownTestMethodRecords', 'prefixClassNamed'):
+        for mark in ('ownTestMethodRecords', 'prefixClassNamed', 'normalizedClassNamed'):
             old, new = self.lines(['A', 'x'], ['A', 'x'])
             new[mark] = 1
             result = cc.compare_datapoints(old, new)
@@ -424,7 +431,8 @@ class StreamsTest(unittest.TestCase):
         for file, datapoints in classes:
             result.extend(line(dict(d, file=file)) for d in datapoints)
             result.append(line({'class': file, 'testClass': 'tc', 'focalClass': 'fc', 'formsTestClass': 'tc',
-                                'formsFocalClass': 'fc', 'testClassPrefixClassNamed': 0, 'focalClassPrefixClassNamed': 0}))
+                                'formsFocalClass': 'fc', 'testClassPrefixClassNamed': 0, 'focalClassPrefixClassNamed': 0,
+                                'testClassNormalizedClassNamed': 0, 'focalClassNormalizedClassNamed': 0}))
         return result
 
     def test_the_test_classes_of_a_stream(self):
@@ -461,7 +469,8 @@ class StreamsTest(unittest.TestCase):
         dp = datapoint([['A']])
         new = self.lines(('/a.java', [dp]))
         new[-1] = line({'class': '/a.java', 'testClass': 'tc', 'focalClass': 'other', 'formsTestClass': 'tc',
-                        'formsFocalClass': 'other', 'testClassPrefixClassNamed': 0, 'focalClassPrefixClassNamed': 0})
+                        'formsFocalClass': 'other', 'testClassPrefixClassNamed': 0, 'focalClassPrefixClassNamed': 0,
+                                'testClassNormalizedClassNamed': 0, 'focalClassNormalizedClassNamed': 0})
         counts = cc.Counts()
         cc.compare_streams('f.json', iter(self.lines(('/a.java', [dp]))), iter(new), counts)
         self.assertEqual(1, len(counts.problems))
@@ -471,7 +480,8 @@ class StreamsTest(unittest.TestCase):
         dp = datapoint([['A']])
         new = self.lines(('/a.java', [dp]))
         new[-1] = line({'class': '/a.java', 'testClass': 'other', 'focalClass': 'fc', 'formsTestClass': 'tc',
-                        'formsFocalClass': 'fc', 'testClassPrefixClassNamed': 0, 'focalClassPrefixClassNamed': 0})
+                        'formsFocalClass': 'fc', 'testClassPrefixClassNamed': 0, 'focalClassPrefixClassNamed': 0,
+                                'testClassNormalizedClassNamed': 0, 'focalClassNormalizedClassNamed': 0})
         counts = cc.Counts()
         cc.compare_streams('f.json', iter(self.lines(('/a.java', [dp]))), iter(new), counts)
         self.assertEqual(([], 1, ['/a.java'], 0), (counts.problems, counts.name_form_classes, counts.name_forms,
@@ -1074,6 +1084,27 @@ class WholeToolTest(unittest.TestCase):
         self.assertIn('other differences 1', out)
         self.assertIn('#t_split_0 step - field prefixClassNamed', out)
 
+    # Fix wave 2, item 6: the name of the normalized class of the own test class has the guard of the prefix class
+
+    def test_a_new_string_that_holds_the_name_of_the_normalized_class(self):
+        old = self.form_dataset('old', *self.OLD_FORM)
+        status, out = self.run_tool(old, self.form_dataset('new', 'void load(Consumer<ATestSTARNormalizedTest> c)',
+                                                           self.OLD_FORM[1]), '--list-other')
+        self.assertEqual(1, status, out)
+        self.assertIn('name form only 0, another order 0, other differences 1', out)
+        self.assertIn('#t_split_0 step - field normalizedClassNamed', out)
+        self.assertNotIn('name form: ', out)
+
+    def test_the_name_of_the_normalized_class_in_a_file_path_is_not_counted(self):
+        steps = [step('', []), step('assertTrue(', ['Apple'])]
+        steps[1]['contextualInfos'][0]['currentClasses'] = [
+            {'identifier': 'Helper', 'filePath': '/src/test/java/p/ATestSTARNormalizedTest.java', 'methods': []}]
+        folders = [self.dataset(name, [class_record('ATest', [tokens_datapoint('t_split_0', copy.deepcopy(steps))])])
+                   for name in ('old', 'new')]
+        status, out = self.run_tool(*folders)
+        self.assertEqual(0, status, out)
+        self.assertIn('compared 1, identical 1', out)
+
     # Rule 4: another order of the lists of a datapoint from which own test methods were removed
 
     def order_dataset(self, name, records, candidates, java_tokens=('(',)):
@@ -1230,6 +1261,29 @@ class WholeToolTest(unittest.TestCase):
         self.assertIn(f'problem: oracles-datapoints-1-0.json: the testClass record of {self.SPLIT_FILE} names the prefix '
                       f'class in the new folder (1 strings outside prefixFilePath)', out)
         self.assert_not_a_name_form(out)
+
+    def test_a_new_test_class_record_that_names_the_normalized_class(self):
+        folders = []
+        for name, signature in (('old', 'void load(Consumer<ATest> c)'), ('new', 'void load(Consumer<ATestSTARNormalizedTest> c)')):
+            record = class_record('ATest', [tokens_datapoint('t_split_0', copy.deepcopy(self.NEW_STEPS))])
+            record['testClass']['auxiliaryMethods'] = [{'identifier': 'load', 'signature': signature, 'body': '{ }'}]
+            folders.append(self.dataset(name, [record]))
+        status, out = self.run_tool(*folders, '--list-other')
+        self.assertEqual(1, status, out)
+        self.assertIn(f'problem: oracles-datapoints-1-0.json: the testClass record of {self.SPLIT_FILE} names the normalized '
+                      f'class in the new folder (1 strings outside filePath and prefixFilePath)', out)
+        self.assert_not_a_name_form(out)
+
+    def test_a_focal_class_record_that_names_the_normalized_class_in_both_folders(self):
+        folders = []
+        for name in ('old', 'new'):
+            record = class_record('ATest', [tokens_datapoint('t_split_0', copy.deepcopy(self.NEW_STEPS))])
+            record['focalClass']['fields'] = [{'declarator': 'ATestSTARNormalizedTest helper'}]
+            folders.append(self.dataset(name, [record]))
+        status, out = self.run_tool(*folders)
+        self.assertEqual(1, status, out)
+        self.assertIn(f'problem: oracles-datapoints-1-0.json: the focalClass record of {self.SPLIT_FILE} names the '
+                      f'normalized class in the new folder (1 strings outside filePath and prefixFilePath)', out)
 
     def test_a_focal_class_record_that_names_the_prefix_class_in_both_folders(self):
         folders = []

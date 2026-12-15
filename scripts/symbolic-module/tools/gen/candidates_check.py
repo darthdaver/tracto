@@ -73,7 +73,9 @@ Every field of the datapoint and of each token step must be equal, except:
   `prefixFilePath` that holds the name of the prefix class as a whole identifier (`prefixClassNamed`) is another
   difference (`field prefixClassNamed`), whatever the old one; and a new testClass or focalClass record with such a
   string (`testClassPrefixClassNamed`, `focalClassPrefixClassNamed`, the testClass without its `testCases`) is a problem
-  of structure, whatever the md5s;
+  of structure, whatever the md5s. The same for the name of the normalized class of the own test class
+  (`ATestSTARNormalizedTest`, fix wave 2), in a string outside the fields `filePath` and `prefixFilePath`
+  (`normalizedClassNamed`, `testClassNormalizedClassNamed`, `focalClassNormalizedClassNamed`);
 - rule 4, another order: a datapoint from which own test methods were removed (its old datapoint has
   `ownTestMethodRecords` above 0, or a name of `ownTestMethods` left the candidates of one of its steps) that is not
   equal under the rules above, the name form included, is compared once more with its lists in a canonical order: for
@@ -84,7 +86,7 @@ Every field of the datapoint and of each token step must be equal, except:
   `orderFields`, `orderSteps`); the list of those objects keeps its order (the narrower rule: on ffmpeg-cli-wrapper
   every step holds at most one object, and its 14 datapoints of another order need no more), so do the arrays outside
   `contextualInfos`, and the marks
-  `ownTestMethodRecords` and `prefixClassNamed` of the new datapoint stay differences. A datapoint equal this way has
+  `ownTestMethodRecords`, `prefixClassNamed` and `normalizedClassNamed` of the new datapoint stay differences. A datapoint equal this way has
   the same content in another order (the names hidden by Step 56 can change the size of a hash map of the stage, and so
   the order in which it lists the members of the class): it is counted apart (`another order`), not as another
   difference. A datapoint from which no own test method was removed never gets this status: for it a list in another
@@ -214,7 +216,8 @@ def compare_datapoints(old, new):
     own = new.get('ownClass', old.get('ownClass'))
     forms = own_forms(own)
     test_methods = set(old.get('ownTestMethods', []))
-    marks = [('-', field) for field in ('ownTestMethodRecords', 'prefixClassNamed') if new.get(field, 0) > 0]
+    marks = [('-', field) for field in ('ownTestMethodRecords', 'prefixClassNamed', 'normalizedClassNamed')
+             if new.get(field, 0) > 0]
     # Rule 4 applies only to a datapoint from which own test methods were removed: records, or a name of the candidates
     removed_test_methods = old.get('ownTestMethodRecords', 0) > 0
     candidates, unordered = {}, {}
@@ -454,9 +457,10 @@ def test_classes(lines):
 
 def compare_pair(name, old, new, counts):
     """Compares a test class that both folders have, given as (the parsed class line, its datapoints): its records
-    (`testClass`, `focalClass`: a new record with a string outside `prefixFilePath` that names the prefix class, or a
-    record that differs also by the md5s of the forms, is a problem of structure; one that differs only in the form of
-    the name of its own test class is counted), then its datapoints."""
+    (`testClass`, `focalClass`: a new record with a string outside `prefixFilePath` that names the prefix class, or
+    outside `filePath` and `prefixFilePath` that names the normalized class, or a record that differs also by the md5s
+    of the forms, is a problem of structure; one that differs only in the form of the name of its own test class is
+    counted), then its datapoints."""
     (old_record, old_datapoints), (new_record, new_datapoints) = old, new
     file, name_form, problem = old_record['class'], False, False
     for record in ('testClass', 'focalClass'):
@@ -465,6 +469,11 @@ def compare_pair(name, old, new, counts):
             problem = True
             counts.problem(f"{name}: the {record} record of {file} names the prefix class in the new folder ({named} "
                            f"strings outside prefixFilePath)")
+        named = new_record[record + 'NormalizedClassNamed']
+        if named > 0:
+            problem = True
+            counts.problem(f"{name}: the {record} record of {file} names the normalized class in the new folder ({named} "
+                           f"strings outside filePath and prefixFilePath)")
         if old_record[record] != new_record[record]:
             forms = 'forms' + record[0].upper() + record[1:]
             if old_record[forms] == new_record[forms]:
