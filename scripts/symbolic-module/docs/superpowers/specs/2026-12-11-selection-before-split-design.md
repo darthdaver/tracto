@@ -727,14 +727,24 @@ never a test case.
       their groups (a group that held only such rows disappears: counted in the check).
 27. **The lists of the context of a token step are written in the order of their names.**
     `TokensUtils.generateTokenStepContextualInfo` fills `invokedMethods`, `invokedConstructors`, `fields` and
-    `enumConstants` (and `currentClasses`, `returnClasses`) by walking hash maps keyed by a name: the order of the
-    records is the order of the hashes of the names in the map, which moved for 62% of the datapoints when the
-    generated classes got a shorter name (the check of the rename, 2026-12-15), though no content changed. Every
-    list this function fills from a map is now written in the order of the keys of the map (`String.compareTo`:
-    the same on every machine and locale), and the records of one key in the order they have today. The dataset and
-    the inference use the same function. The candidates of a step are not touched (their order has been fixed
-    since Steps 21, 24, 51 and item 12). Check: every datapoint of the corpus equals the datapoint of before with
-    these lists sorted in this way (a stable sort by the name of the record), and nothing else differs.
+    `enumConstants` (and `currentClasses`, `returnClasses`) by walking hash maps: the order of the records is the
+    order of the hashes of the keys in the table, which moved for 62% of the datapoints when the generated classes
+    got a shorter name (the check of the rename, 2026-12-15), though no content changed. The order is now defined
+    on what a record says, so that it can be checked on the dataset itself:
+    - `invokedMethods`, `invokedConstructors`: by `identifier` (the name), then by `signature`;
+    - `fields`: by `identifier`, then by `fullSignature`;
+    - `returnClasses`, `currentClasses`: by `identifier` (the simple name), then by `packageIdentifier`;
+    - `enumConstants`: by the constant.
+    The comparison is `String.compareTo` (the same on every machine and locale; a missing value counts as the
+    empty text). Records that these values do not tell apart keep the order of a walk of the maps in the order of
+    their keys (the keys are qualified names: the class, a dot, the name), so the order never depends on a hash.
+    The dataset and the inference use the same function. The candidates of a step are not touched (their order
+    has been fixed since Steps 21, 24, 51 and item 12). `currentClasses` is always empty in the datasets (the
+    stage asks for the light form), before and after. Check: every list of every datapoint of the corpus holds the
+    records of before (the same records, the same number of times) and is in this order; nothing else differs.
+    (Corrected on 2026-12-16, before the review of the task: the first text said "in the order of the keys of the
+    map" and also "sorted by the name of the record"; the keys are qualified names, so the two were not the same
+    order, and the order of the keys cannot be read back from a record.)
 28. **A set-up or tear-down method is never a test case.** `TestUtils.isTestCase` takes a method annotated with
     `@Override`, without a test annotation, for an overriding test case when its name holds `test` or it has an
     assertion; `distributeMethods` asks this before it looks at the set-up and tear-down annotations. So druid's
@@ -771,8 +781,9 @@ group that held such a row, a row of the seven, a row of item 28, or a row of a 
 case moved (item 28: such classes are found by comparing the ordinals, listed, and each must hold a method that
 was a test case and is a set-up or tear-down method now). (2) With the selection, no selected oracle is
 refused by the tokens stage for this reason (the message "Assertion do not start with JUnit api": 0 for selected
-rows). (3) Full runs: every datapoint equals the one of before with the lists of item 27 sorted; the classes
-touched by items 26 and 28 are listed and read. (4) The permanent checks of the datasets (the own test class, the
+rows). (3) Full runs: every datapoint equals the one of before but for the order of the lists of item 27 (the
+same records in each list), and each such list is in the order of item 27; the classes touched by items 26 and 28
+are listed and read. (4) The permanent checks of the datasets (the own test class, the
 hidden bodies) at 0, as before. (5) A selected run equals the full run of the same code on the selected oracles.
 
 ## Decisions and who made them
@@ -829,7 +840,9 @@ hidden bodies) at 0, as before. (5) A selected run equals the full run of the sa
   with `assertThrows` are excluded too); a JUnit assertion written with its package is kept, by repairing the
   removal of its qualifier (7 rows on the corpus); every list of the context that is filled from a hash map is
   sorted, not only the three that were seen to move (`invokedConstructors`, `currentClasses`, `returnClasses` are
-  filled the same way); the order is the one of `String.compareTo`; one of the eight life-cycle annotations wins
+  filled the same way); the order is by the name the record shows, then its signature, with `String.compareTo`
+  (not by the key of the map, a qualified name that the record does not hold: an order one can check on the data,
+  and the order of a completion list); one of the eight life-cycle annotations wins
   over `@Override`, a test annotation wins over both (not "any JUnit annotation that is no test annotation", which
   is what the existing function of the module answers: corrected before the review of the task); the ordinals of
   the test cases after a method that is no longer a test case move, and with them the keys of their rows (the

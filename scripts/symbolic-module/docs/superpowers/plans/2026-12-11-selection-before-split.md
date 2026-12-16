@@ -1636,7 +1636,11 @@ the records follows the hashes of the names in the table.
 
 **Interfaces.** `generateTokenStepContextualInfo` keeps its signature. Every loop of the function over a map of the
 collector (`currentClasses`, `returnClasses`, `methods`, `constructors`, `fields`, `enums`) walks the entries in
-the order of their keys (`String.compareTo`); the elements of one entry in the order of its list. No other
+the order of their keys (`String.compareTo`); the elements of one entry in the order of its list. THEN each list is
+sorted with a stable sort by what its records say (corrected on 2026-12-16: the keys are qualified names, which a
+record does not hold): `invokedMethods` and `invokedConstructors` by `identifier`, then `signature`; `fields` by
+`identifier`, then `fullSignature`; `returnClasses` and `currentClasses` by `identifier`, then
+`packageIdentifier`; `enumConstants` by the constant; `String.compareTo`, a null value as the empty text. No other
 function changes; the maps stay `HashMap` (they are read elsewhere by key).
 
 - [ ] **Step 1: the failing test.** A collector whose maps hold keys in an order where the hash order differs from
@@ -1691,9 +1695,10 @@ function changes; the maps stay `HashMap` (they are read elsewhere by key).
 - [ ] **Step 3 (tokens stage and the new reason):** in the tokens logs of the selected runs the message "Assertion
   do not start with JUnit api" appears for no selected row; the selected oracles without tokens datapoint are
   counted again with their cause (84 before; the 45 of this cause must be gone).
-- [ ] **Step 4 (full runs, 38 projects):** every datapoint equals the datapoint of `sel5-off` with the lists of
-  item 27 sorted by the field Task 27 named (a streaming driver; a stable sort); the classes of items 26 and 28
-  are listed and read by hand. The oracles datasets and the normalized and split files: equal but for those
+- [ ] **Step 4 (full runs, 38 projects):** every datapoint equals the datapoint of `sel5-off` but for the order
+  of the lists of item 27 (each list holds the same records the same number of times), and every such list of
+  the new datapoint is in the order of item 27 (a streaming driver); the classes of items 26 and 28 are listed
+  and read by hand. The oracles datasets and the normalized and split files: equal but for those
   classes.
 - [ ] **Step 5:** the permanent one-folder checks (`candidates_check.py` folder against itself) on every dataset,
   two at a time (`xargs -P 2`), druid alone: all at 0. The text scan of the full and the selected runs.
