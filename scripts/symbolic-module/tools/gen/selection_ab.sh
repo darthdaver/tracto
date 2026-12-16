@@ -5,8 +5,9 @@
 # The copy (cleaned of the generated files) goes to tmp/gen/ab/<label>/<id>; an existing folder is never reused or
 # erased (the module writes into the repository it analyses): use another label. Then the oracles stage (with
 # --new-tests=<file> when given) and the tokens stage, with -Xmx12g ${JVM_OPTS}; prints one line with the exit
-# status and the seconds of each, and exits 1 when a stage fails. The checks against a reference generation:
-# tools/gen/selection_check.py <id> <label>.
+# status and the seconds of each, and exits 1 when a stage fails. The checks, against a reference generation:
+# tools/gen/selection_check.py <id> <label> --reference <output folder> (without --reference the checks that compare
+# with one are skipped).
 if [ $# -lt 4 ] || [ $# -gt 5 ]; then
     echo "usage: selection_ab.sh <id> <jar> <label> <config> [<new-tests file>]" >&2
     exit 2

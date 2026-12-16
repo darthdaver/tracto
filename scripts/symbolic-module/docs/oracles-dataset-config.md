@@ -471,8 +471,11 @@ is deleted with the generated files of an earlier run, as before, and the stage 
 lists the files of the first. A walk of the repository that fails stops the stage (logged, `UncheckedIOException`)
 instead of giving a partial list.
 
-The checks of a generation with the selection against the first pass: `tools/gen/selection_ab.sh` and
-`tools/gen/selection_check.py`.
+The checks of a generation with the selection: `tools/gen/selection_ab.sh` and `tools/gen/selection_check.py`. The
+generation to compare with is given with `--reference` (a full generation of the same code); it has no default since
+2026-12-16, when the folder of the first pass it pointed to was removed. Without it the checks that compare with a
+reference print `SKIP` (no reference) and the others, the census lines among them (`excluded`, `origins`), run alone; a
+`--reference` that is not a folder stops the tool (exit 2).
 
 ## Open points
 

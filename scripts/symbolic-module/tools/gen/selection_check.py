@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""The checks of a generation made with the selection against the first pass (a full generation).
+"""The checks of a generation made with the selection, alone and against a reference (a full generation).
 
 Usage: selection_check.py <id> <label> [--reference <output folder>] [--new-tests <file>] [--jar <jar with Jackson>]
                           [--seed <seed>] [--max-rank <rank>]
 
 `<label>` is a generation made by `selection_ab.sh` (`tmp/gen/ab/<label>/<id>/output`). `--reference` is the output
-folder of the generation to compare with (default: the first pass, `tmp/gen/issta2027/run/output`, datasets in
-`.json.zst`; a generation of `selection_ab.sh` with plain `.json` files is also accepted). Prints one line per check,
-`PASS`, `FAIL`, `EMPTY` (nothing was judged: no selected row, no row with a datapoint, no equal datapoint, no
-datapoint of a new test) or `SKIP`, with its numbers, and exits 1 if one is not PASS or SKIP.
+folder of the generation to compare with, relative to the module or absolute (datasets in `.json` or `.json.zst`), a
+full generation of the same code; it has no default. Without it every check that compares with a reference (the lines
+`census complete`, `targets`, `selected <kind>`, `class records <kind>`) prints `SKIP` with the text `no reference` and
+does not fail, and the others run as with a reference: the line `identifiers <kind>` judges the datapoints here only,
+the line `new tests <kind>` fails on a datapoint of another test and is `SKIP` otherwise (the projects without a full
+run, firebase and druid, are checked this way). A `--reference` that is not a folder is an error: a message, exit 2,
+nothing checked. Prints one line per check, `PASS`, `FAIL`, `EMPTY` (nothing was judged: no selected row, no row with
+a datapoint, no equal datapoint, no datapoint of a new test) or `SKIP`, with its numbers, and exits 1 if one is not
+PASS or SKIP.
 
 Checks (spec "Verification" 3, 4 and 7, and the amendments of the design):
   ranks                    the key, the rank and `selected` of every row are the ones recomputed from the census rows
@@ -26,13 +31,16 @@ Checks (spec "Verification" 3, 4 and 7, and the amendments of the design):
                            the selected rows minus the datapoints here, by file (`<file>#<identifier>`, as many times
                            as missing), computed here;
   excluded                 the field `excluded` of every row is the reason decided here from the row alone (design items
-                           22 and 25): `test-case-left-whole` for a row of a test case the split leaves whole (index
+                           22, 25 and 26): `test-case-left-whole` for a row of a test case the split leaves whole (index
                            -1), else `names-own-test-class` when the target names the test class of the row in code
-                           (from `class` and `target`), else null; any other value fails (also the reasons of the
-                           first build of Task 20). An excluded row is not eligible, has no key and no rank and is not
-                           selected. The line counts the excluded rows by reason, and the rows by origin (`inlinedFrom`:
-                           the signature of the helper method the assertion was copied from, null, or `<unknown>`); a
-                           row of unknown origin fails the line. Every row must have the field `inlinedFrom`: a census
+                           (from `class` and `target`), else `not-a-junit-assertion` when the first token of the target
+                           (a leading Java identifier, else the first character that is not white space) is not the
+                           name of a `JUnitAssertionType` (`JUNIT_ASSERTIONS`), else null; any other value fails (also
+                           the reasons of the first build of Task 20, and a census of the module before item 26, whose
+                           rows that start with `assert` or `this.` have no reason). An excluded row is not eligible,
+                           has no key and no rank and is not selected. The line counts the excluded rows by reason, and
+                           the rows by origin (`inlinedFrom`: the signature of the helper method the assertion was
+                           copied from, null, or `<unknown>`); a row of unknown origin fails the line. Every row must have the field `inlinedFrom`: a census
                            without it (the module before Task 20) is refused with one line, and nothing is checked;
   origins                  every helper method a selected row is copied from (`inlinedFrom` is its signature) is a
                            record of `auxiliaryMethods` or `setupTearDownMethods` of the class record of its class here
@@ -48,7 +56,7 @@ Checks (spec "Verification" 3, 4 and 7, and the amendments of the design):
                            the datapoints are counted per case, so that with test cases of one name an excluded row
                            accounts for one datapoint only).
 
-A datapoint is identified as the first pass does: the file of its test class and its test prefix identifier
+A datapoint is identified as the datasets identify it: the file of its test class and its test prefix identifier
 (`<test>_split_<index>`, or `<test>` for a test case that the split leaves whole: its census row has the index -1).
 Test cases with one name (several census rows for one class, test and index) are compared as multisets, in any order:
 no occurrence arithmetic between the census and the reference, except in the line `new tests`, where the excluded rows
@@ -68,7 +76,6 @@ import sys
 
 MODULE = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 JAVA = '/Users/usi/repositories/tracto/scripts/utils/resources/sdkman/candidates/java/21.0.6-amzn/bin/java'
-DEFAULT_REFERENCE = 'tmp/gen/issta2027/run/output'
 DEFAULT_JAR = 'tmp/gen/ab/cand5.jar'
 DEFAULT_SEED = 20261211
 DEFAULT_MAX_RANK = 10
@@ -77,8 +84,19 @@ SPLIT_SUFFIX = '_SplitTest'
 GENERATED_SUFFIXES = ('_NormalizedTest', SPLIT_SUFFIX, '_SplitTestPrefix')
 OWN_TEST_CLASS = 'names-own-test-class'
 LEFT_WHOLE = 'test-case-left-whole'
-# The reasons of the census (design items 22 and 25), in the order in which the module chooses one
-REASONS = (LEFT_WHOLE, OWN_TEST_CLASS)
+NOT_JUNIT = 'not-a-junit-assertion'
+# The reasons of the census (design items 22, 25 and 26), in the order in which the module chooses one
+REASONS = (LEFT_WHOLE, OWN_TEST_CLASS, NOT_JUNIT)
+# The names of the JUnit assertions the module knows, in the order of the constants of `JUnitAssertionType` (a test
+# compares them with the enum)
+JUNIT_ASSERTIONS = ('assertAll', 'assertArrayEquals', 'assertDoesNotThrow', 'assertEquals', 'assertFalse',
+                    'assertInstanceOf', 'assertIterableEquals', 'assertLinesMatch', 'assertNotEquals', 'assertNotNull',
+                    'assertNotSame', 'assertNull', 'assertSame', 'assertThat', 'assertThrows', 'assertThrowsExactly',
+                    'assertTimeout', 'assertTimeoutPreemptively', 'assertTrue', 'fail')
+# The first token of a target: a leading Java identifier, else the first character that is not white space
+FIRST_TOKEN = re.compile(r'\s*([A-Za-z_$][A-Za-z0-9_$]*|\S)')
+# The text of a line whose check compares with a reference, when none is given
+NO_REFERENCE = 'no reference'
 # The origin of a row whose test case the module could not match between its origins and the census (item 23)
 UNKNOWN_ORIGIN = '<unknown>'
 # What is not code in Java text: a text block, a string literal, a character literal, a line comment, a block comment
@@ -300,13 +318,26 @@ def names_own_test_class(clazz, target):
     return any(name in forms for name in IDENTIFIER.findall(NON_CODE.sub(' ', target)))
 
 
+def first_token(target):
+    """The first token of a target as the tool takes it: a leading Java identifier (after white space), else the first
+    character that is not white space; None for a text of white space only. The module takes it with its ANTLR lexer
+    (`TestUtils.startsWithJUnitAssertion`): its token can be longer when the target does not start with an identifier
+    (a literal, an operator), but no such token is the name of a JUnit assertion, so `expected_excluded` decides as
+    the module does (an identifier with a letter outside ASCII is the one case the two can read differently)."""
+    match = FIRST_TOKEN.match(target)
+    return match.group(1) if match else None
+
+
 def expected_excluded(row):
-    """The reason a row must have, from the row alone (design items 22 and 25): `test-case-left-whole` for a test case
-    the split leaves whole (index -1), else `names-own-test-class` when the target names the class, else None. When
-    both apply the first is written."""
+    """The reason a row must have, from the row alone (design items 22, 25 and 26), the first that applies:
+    `test-case-left-whole` for a test case the split leaves whole (index -1), `names-own-test-class` when the target
+    names the class, `not-a-junit-assertion` when the first token of the target is not the name of a JUnit assertion
+    (`JUNIT_ASSERTIONS`), else None."""
     if row['index'] == WHOLE:
         return LEFT_WHOLE
-    return OWN_TEST_CLASS if names_own_test_class(row['class'], row['target']) else None
+    if names_own_test_class(row['class'], row['target']):
+        return OWN_TEST_CLASS
+    return NOT_JUNIT if first_token(row['target']) not in JUNIT_ASSERTIONS else None
 
 
 def excluded_differ(census_rows):
@@ -684,11 +715,24 @@ def _case_of(row):
     return f"{row['class']}#{row['test']}[{row['index']}]"
 
 
+def new_tests_line_without_reference(here_counts, new_tests):
+    """(status, text) of the line `new tests` of a kind without a reference: the reference datapoints of a new test
+    cannot be counted, so the line is `SKIP` (no reference), but a datapoint of another test, which the generation
+    alone shows, fails it. `here_counts` is a Counter (class, test, index) -> number of datapoints."""
+    other = only_new_tests(sorted(here_counts), new_tests)
+    other_datapoints = sum(here_counts[d] for d in other)
+    return (('FAIL' if other else 'SKIP'),
+            f'{NO_REFERENCE}; {sum(here_counts.values())} datapoints here: {other_datapoints} of another test'
+            + _sample(other))
+
+
 def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_rank=DEFAULT_MAX_RANK, out=print):
     """Runs the checks, prints one line each and returns the number of checks that did not pass (`FAIL` or `EMPTY`).
-    With `new_tests_path` every eligible row is selected (`max_rank` is not used)."""
+    With `new_tests_path` every eligible row is selected (`max_rank` is not used). Without `reference` (None) every
+    check that compares with a reference prints `SKIP` (no reference) and the others run as with one."""
     here_output = os.path.join(MODULE, 'tmp', 'gen', 'ab', label, project, 'output')
-    reference = os.path.join(MODULE, reference)
+    if reference is not None:
+        reference = os.path.join(MODULE, reference)
     jar = os.path.join(MODULE, jar)
     failures = [0]
 
@@ -722,27 +766,33 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
     status, text = excluded_line(rows)
     line(status, 'excluded', text)
 
-    split = os.path.join(reference, 'test-split', project, 'regular')
-    if os.path.isdir(split):
-        missing, extra = census_complete(rows, reference_split_cases(split))
-        line(complete_verdict(missing, extra), 'census complete',
-             f'{len(missing)} missing, {len(extra)} extra, {whole_rows(rows)} rows of a test case left whole not '
-             f'compared' + _sample(missing) + _sample(extra))
+    if reference is None:
+        line('SKIP', 'census complete', NO_REFERENCE)
     else:
-        line('SKIP', 'census complete', f'the reference has no test-split folder ({split})')
+        split = os.path.join(reference, 'test-split', project, 'regular')
+        if os.path.isdir(split):
+            missing, extra = census_complete(rows, reference_split_cases(split))
+            line(complete_verdict(missing, extra), 'census complete',
+                 f'{len(missing)} missing, {len(extra)} extra, {whole_rows(rows)} rows of a test case left whole not '
+                 f'compared' + _sample(missing) + _sample(extra))
+        else:
+            line('SKIP', 'census complete', f'the reference has no test-split folder ({split})')
 
-    reference_files = {k: dataset_files(reference, k, project) for k in KINDS}
     here_files = {k: dataset_files(here_output, k, project) for k in KINDS}
-    reference_oracles = oracle_datapoints(reference_files['oracles'], rows)
-    reference_cases, reference_targets = reference_oracles.cases, reference_oracles.targets
-    if reference_files['oracles']:
-        wrong = targets_agree(rows, reference_targets)
-        judged = sum(1 for r in rows if _case(r) in reference_targets)
-        line(targets_verdict(judged, len(wrong)), 'targets',
-             f'{judged} rows with a datapoint in the reference, {len(wrong)} with another target'
-             + _sample([_case_of(r) for r in wrong]))
+    if reference is None:
+        line('SKIP', 'targets', NO_REFERENCE)
     else:
-        line('FAIL', 'targets', 'the reference has no oracles dataset file')
+        reference_files = {k: dataset_files(reference, k, project) for k in KINDS}
+        reference_oracles = oracle_datapoints(reference_files['oracles'], rows)
+        reference_cases, reference_targets = reference_oracles.cases, reference_oracles.targets
+        if reference_files['oracles']:
+            wrong = targets_agree(rows, reference_targets)
+            judged = sum(1 for r in rows if _case(r) in reference_targets)
+            line(targets_verdict(judged, len(wrong)), 'targets',
+                 f'{judged} rows with a datapoint in the reference, {len(wrong)} with another target'
+                 + _sample([_case_of(r) for r in wrong]))
+        else:
+            line('FAIL', 'targets', 'the reference has no oracles dataset file')
 
     here_oracles = oracle_datapoints(here_files['oracles'], rows)
     here_cases = here_oracles.cases
@@ -763,15 +813,27 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
         line('FAIL', 'selected without datapoint', f'no statistics file {statistics_path}')
     status, text = origins_line(rows, here_oracles.helpers)
     line(status, 'origins', text)
-    per_kind_unknown = {'oracles': (reference_oracles.unknown, here_oracles.unknown)}
     new_tests = None
     if new_tests_path:
         with open(new_tests_path, encoding='utf-8') as f:
             new_tests = {l.strip() for l in f if l.strip()}
-    per_kind_cases = {'oracles': (reference_cases, here_cases)}
+    # The side of the reference is None without a reference
+    per_kind_unknown = {'oracles': (None if reference is None else reference_oracles.unknown, here_oracles.unknown)}
+    per_kind_cases = {'oracles': (None if reference is None else reference_cases, here_cases)}
     # The number of datapoints of each case, for the line "new tests" (test cases of one name: several per case)
-    per_kind_counts = {'oracles': (target_counts(reference_targets), target_counts(here_oracles.targets))}
+    per_kind_counts = {'oracles': (None if reference is None else target_counts(reference_targets),
+                                   target_counts(here_oracles.targets))}
     for kind in KINDS:
+        if reference is None:
+            # what compares with the reference is skipped; the datapoints here are still counted, for the lines
+            # `identifiers` and `only selected` (and `new tests`), as with a reference
+            line('SKIP', f'selected {kind}', NO_REFERENCE)
+            line('SKIP', f'class records {kind}', NO_REFERENCE)
+            here_counts, here_unknown = hash_case_counts(dataset_hashes(here_files[kind], jar)[0], rows)
+            per_kind_cases[kind] = (None, sorted(here_counts))
+            per_kind_counts[kind] = (None, here_counts)
+            per_kind_unknown[kind] = (None, here_unknown)
+            continue
         if not reference_files[kind] or not here_files[kind]:
             line('FAIL', f'selected {kind}', f'{len(reference_files[kind])} reference files, '
                  f'{len(here_files[kind])} files here: nothing to compare')
@@ -796,6 +858,11 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
         per_kind_unknown[kind] = (reference_unknown, here_unknown)
 
     for kind, (reference_unknown, here_unknown) in per_kind_unknown.items():
+        if reference_unknown is None:
+            line(identifiers_verdict(here_unknown), f'identifiers {kind}',
+                 f'{len(here_unknown)} here neither a split test case nor a test case left whole of the census; '
+                 f'{NO_REFERENCE}' + _sample(here_unknown))
+            continue
         line(identifiers_verdict(reference_unknown + here_unknown), f'identifiers {kind}',
              f'{len(here_unknown)} here and {len(reference_unknown)} in the reference neither a split test case nor a '
              f'test case left whole of the census' + _sample(here_unknown) + _sample(reference_unknown))
@@ -805,22 +872,31 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
              f'{len(here_kind)} datapoints, {len(unselected)} of a row that is not selected' + _sample(unselected))
         if new_tests is not None:
             reference_counts, here_counts = per_kind_counts[kind]
-            status, text = new_tests_line(reference_counts, here_counts, new_tests, excluded_cases)
+            if reference_counts is None:
+                status, text = new_tests_line_without_reference(here_counts, new_tests)
+            else:
+                status, text = new_tests_line(reference_counts, here_counts, new_tests, excluded_cases)
             line(status, f'new tests {kind}', text)
     return failures[0]
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(description='Checks a generation with the selection against the first pass.')
+    parser = argparse.ArgumentParser(description='Checks a generation with the selection, alone and against a reference '
+                                                 'generation.')
     parser.add_argument('id')
     parser.add_argument('label')
-    parser.add_argument('--reference', default=DEFAULT_REFERENCE)
+    parser.add_argument('--reference', help='the output folder of the generation to compare with (no default: without '
+                                            'it the checks that compare with a reference print SKIP)')
     parser.add_argument('--new-tests')
     parser.add_argument('--jar', default=DEFAULT_JAR, help='a jar with Jackson, for DatapointHashes.java')
     parser.add_argument('--seed', type=int, default=DEFAULT_SEED, help='the seed of the selection')
     parser.add_argument('--max-rank', type=int, default=DEFAULT_MAX_RANK,
                         help='the max rank of the selection (not used with --new-tests)')
     args = parser.parse_args(argv[1:])
+    if args.reference is not None and not os.path.isdir(os.path.join(MODULE, args.reference)):
+        print(f'selection_check.py: the reference {os.path.join(MODULE, args.reference)} is not a folder (without '
+              f'--reference the checks that compare with a reference are skipped)', file=sys.stderr)
+        return 2
     return 1 if run(args.id, args.label, args.reference, args.new_tests, args.jar, args.seed, args.max_rank) else 0
 
 

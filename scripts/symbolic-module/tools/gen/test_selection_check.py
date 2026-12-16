@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -467,8 +468,9 @@ class ExcludedReasonsTest(unittest.TestCase):
     """Task 23: the reasons of the census since items 22 and 25 (`test-case-left-whole`, `names-own-test-class`) and
     the origin of a row (`inlinedFrom`) on the line `excluded`."""
     NAMING = 'assertEquals(3, CalcTest.three());'
-    PASSING = ('4 rows, 2 excluded (test-case-left-whole: 1, names-own-test-class: 1), 0 with another value, 0 excluded '
-               'rows eligible, ranked or selected; 2 rows from a helper method, 0 of unknown origin')
+    PASSING = ('4 rows, 2 excluded (test-case-left-whole: 1, names-own-test-class: 1, not-a-junit-assertion: 0), 0 with '
+               'another value, 0 excluded rows eligible, ranked or selected; 2 rows from a helper method, 0 of unknown '
+               'origin')
 
     def test_the_reason_expected_from_the_row_alone(self):
         self.assertEqual(LEFT_WHOLE, sc.expected_excluded(excluded_row('p.CalcTest', 'w', -1, 'fail();')))
@@ -498,7 +500,8 @@ class ExcludedReasonsTest(unittest.TestCase):
                 for n, (reason, origin) in enumerate(old)]
         self.assertEqual(rows, sc.excluded_differ(rows))
         self.assertEqual(('FAIL', '3 rows, 3 excluded (test-case-left-whole: 0, names-own-test-class: 0, '
-                                  'inlined-from-helper-method: 1, origin-unknown: 1, shown-by-method-of-test-class: 1), 3 '
+                                  'not-a-junit-assertion: 0, inlined-from-helper-method: 1, origin-unknown: 1, '
+                                  'shown-by-method-of-test-class: 1), 3 '
                                   'with another value, 0 excluded rows eligible, ranked or selected; 1 rows from a helper '
                                   'method, 1 of unknown origin e.g. p.CalcTest#t[0]; p.CalcTest#t[1]'),
                          sc.excluded_line(rows))
@@ -513,9 +516,9 @@ class ExcludedReasonsTest(unittest.TestCase):
     def test_a_row_of_unknown_origin_fails_the_line(self):
         rows = [excluded_row('p.CalcTest', 't', 0, 'assertTrue(x);', inlinedFrom='<unknown>'),
                 excluded_row('p.CalcTest', 't', 1, 'assertTrue(y);', inlinedFrom=None)]
-        self.assertEqual(('FAIL', '2 rows, 0 excluded (test-case-left-whole: 0, names-own-test-class: 0), 0 with another '
-                                  'value, 0 excluded rows eligible, ranked or selected; 0 rows from a helper method, 1 of '
-                                  'unknown origin e.g. p.CalcTest#t[0]'),
+        self.assertEqual(('FAIL', '2 rows, 0 excluded (test-case-left-whole: 0, names-own-test-class: 0, '
+                                  'not-a-junit-assertion: 0), 0 with another value, 0 excluded rows eligible, ranked or '
+                                  'selected; 0 rows from a helper method, 1 of unknown origin e.g. p.CalcTest#t[0]'),
                          sc.excluded_line(rows))
         self.assertEqual('FAIL', sc.excluded_verdict(2, 0, 0, 1))
 
@@ -524,7 +527,8 @@ class ExcludedReasonsTest(unittest.TestCase):
         rows = [excluded_row('p.CalcTest', 't', 0, self.NAMING, sc.OWN_TEST_CLASS, inlinedFrom=None, testOrdinal=n)
                 for n in range(2)]
         self.assertEqual('PASS', sc.excluded_line(rows)[0])
-        self.assertIn('2 rows, 2 excluded (test-case-left-whole: 0, names-own-test-class: 2)', sc.excluded_line(rows)[1])
+        self.assertIn('2 rows, 2 excluded (test-case-left-whole: 0, names-own-test-class: 2, not-a-junit-assertion: 0)',
+                      sc.excluded_line(rows)[1])
 
     def test_an_excluded_row_that_is_selected_fails_the_line(self):
         rows = [excluded_row('p.CalcTest', 'w', -1, 'fail();', LEFT_WHOLE, inlinedFrom=None, selected=True)]
@@ -533,9 +537,321 @@ class ExcludedReasonsTest(unittest.TestCase):
         self.assertIn('0 with another value, 1 excluded rows eligible, ranked or selected;', text)
 
     def test_an_empty_census(self):
-        self.assertEqual(('EMPTY', '0 rows, 0 excluded (test-case-left-whole: 0, names-own-test-class: 0), 0 with another '
-                                   'value, 0 excluded rows eligible, ranked or selected; 0 rows from a helper method, 0 of '
-                                   'unknown origin'), sc.excluded_line([]))
+        self.assertEqual(('EMPTY', '0 rows, 0 excluded (test-case-left-whole: 0, names-own-test-class: 0, '
+                                   'not-a-junit-assertion: 0), 0 with another value, 0 excluded rows eligible, ranked or '
+                                   'selected; 0 rows from a helper method, 0 of unknown origin'), sc.excluded_line([]))
+
+
+NOT_JUNIT = 'not-a-junit-assertion'
+ENUM = os.path.join(sc.MODULE, 'src', 'main', 'java', 'star', 'tracto', 'data', 'enums', 'JUnitAssertionType.java')
+# The targets of design item 26 whose first token is not the name of a JUnit assertion, and some that are
+NOT_JUNIT_TARGETS = ['assert x != null;', 'assert bs.head() == E.V2;', 'assert x : "message";',
+                     'this.assertThat(x).isTrue();', 'softly.assertThat(x).isTrue();', 'snapshot.assertAll();',
+                     'final IllegalStateException e = assertThrows(IllegalStateException.class, () -> f());',
+                     'Helper.assertEquals(1, x);', 'org.junit.assertEquals(1, x);', 'TestEvent.assertEquals(a, b);',
+                     'DruidExceptionMatcher.assertThat(e);', 'failure(x);', 'assertEqualsDeep(a, b);',
+                     '(assertTrue(x));', '', '  \n ']
+JUNIT_TARGETS = ['assertEquals(1, x);', 'fail("never");', 'fail();', 'assertThat(x, is(1));',
+                 'assertThat(x).isEqualTo(1);', '  \n\tassertTrue(x);', 'assertThrows(X.class, () -> f());',
+                 'assertAll(() -> assertTrue(x));', 'assertTimeoutPreemptively(d, () -> f());']
+
+
+class NotAJUnitAssertionTest(unittest.TestCase):
+    """Task 28 (design item 26): the third reason of the census, `not-a-junit-assertion`, decided from the row alone:
+    the first token of the target (a leading Java identifier, else the first character that is not white space) is
+    not the name of a `JUnitAssertionType`; the first reason that applies is written."""
+    NAMING = 'assertEquals(3, CalcTest.three());'
+
+    def test_the_reasons_and_their_order(self):
+        self.assertEqual(NOT_JUNIT, sc.NOT_JUNIT)
+        self.assertEqual((LEFT_WHOLE, sc.OWN_TEST_CLASS, NOT_JUNIT), sc.REASONS)
+
+    def test_the_names_are_those_of_the_enum(self):
+        with open(ENUM, encoding='utf-8') as f:
+            names = re.findall(r'^\s*[A-Z][A-Z0-9_]*\("([^"]*)"\)\s*[,;]', f.read(), re.MULTILINE)
+        # the constants are read (`NAME("assertSomething")`), not an empty list
+        self.assertIn('assertEquals', names)
+        self.assertIn('fail', names)
+        self.assertEqual(names, list(sc.JUNIT_ASSERTIONS))
+        self.assertIsInstance(sc.JUNIT_ASSERTIONS, tuple)
+
+    def test_the_first_token(self):
+        for target, token in (('assertEquals(1, x);', 'assertEquals'), ('  \n\tfail();', 'fail'),
+                              ('assert x != null;', 'assert'), ('this.assertThat(x);', 'this'),
+                              ('final X e = assertThrows(X.class, () -> f());', 'final'),
+                              ('org.junit.assertEquals(1, x);', 'org'), ('$x.assertTrue(y);', '$x'),
+                              ('_a1.b();', '_a1'), ('assertEquals2(x);', 'assertEquals2'), ('(x).y();', '('),
+                              ('@A x', '@'), ('1 + 2', '1'), ('', None), ('  \n ', None)):
+            self.assertEqual(token, sc.first_token(target), repr(target))
+
+    def test_a_target_that_does_not_start_with_a_junit_assertion(self):
+        for target in NOT_JUNIT_TARGETS:
+            self.assertEqual(NOT_JUNIT, sc.expected_excluded(excluded_row('p.CalcTest', 't', 0, target)), repr(target))
+
+    def test_a_target_that_starts_with_a_junit_assertion(self):
+        for target in JUNIT_TARGETS:
+            self.assertIsNone(sc.expected_excluded(excluded_row('p.CalcTest', 't', 0, target)), repr(target))
+
+    def test_the_first_reason_that_applies_is_written(self):
+        self.assertEqual(LEFT_WHOLE, sc.expected_excluded(excluded_row('p.CalcTest', 'w', -1, 'assert x;')))
+        for target in ('CalcTest.assertEquals(1, x);', 'assert CalcTest.three() == 3;'):
+            self.assertEqual(sc.OWN_TEST_CLASS, sc.expected_excluded(excluded_row('p.CalcTest', 't', 0, target)), target)
+
+    def test_the_line_of_a_census_with_the_three_reasons(self):
+        rows = [excluded_row('p.CalcTest', 'w', -1, 'assert x;', LEFT_WHOLE, inlinedFrom=None),
+                excluded_row('p.CalcTest', 't', 0, self.NAMING, sc.OWN_TEST_CLASS, inlinedFrom=None),
+                excluded_row('p.CalcTest', 't', 1, 'assert x != null;', NOT_JUNIT, inlinedFrom=None),
+                excluded_row('p.CalcTest', 't', 2, 'TestEvent.assertEquals(a, b);', NOT_JUNIT, inlinedFrom='check(int)'),
+                excluded_row('p.CalcTest', 't', 3, 'assertTrue(x);', inlinedFrom=None)]
+        self.assertEqual(([], []), (sc.excluded_differ(rows), sc.excluded_inconsistent(rows)))
+        self.assertEqual(('PASS', '5 rows, 4 excluded (test-case-left-whole: 1, names-own-test-class: 1, '
+                                  'not-a-junit-assertion: 2), 0 with another value, 0 excluded rows eligible, ranked or '
+                                  'selected; 1 rows from a helper method, 0 of unknown origin'), sc.excluded_line(rows))
+
+    def test_a_census_of_the_code_before_fails_on_its_rows_that_start_with_assert(self):
+        # the module before item 26 left these rows eligible, and the ranking selected them
+        rows = [excluded_row('p.BitSetTest', 'testEnums', 0, 'assert bs.head() == E.V2;', inlinedFrom=None),
+                excluded_row('p.BitSetTest', 'testEnums', 1, 'assertTrue(x);', inlinedFrom=None),
+                excluded_row('p.BitSetTest', 'testEnums', 2, 'assert !bs.contains(E.V2);', inlinedFrom=None)]
+        self.assertEqual([rows[0], rows[2]], sc.excluded_differ(rows))
+        self.assertEqual(('FAIL', '3 rows, 0 excluded (test-case-left-whole: 0, names-own-test-class: 0, '
+                                  'not-a-junit-assertion: 0), 2 with another value, 0 excluded rows eligible, ranked or '
+                                  'selected; 0 rows from a helper method, 0 of unknown origin e.g. '
+                                  'p.BitSetTest#testEnums[0]; p.BitSetTest#testEnums[2]'), sc.excluded_line(rows))
+
+    def test_a_row_excluded_as_not_a_junit_assertion_with_another_reason(self):
+        for clazz, test, index, target in (('p.CalcTest', 't', 0, 'assertTrue(x);'),  # starts with a JUnit assertion
+                                           ('p.CalcTest', 't', 0, 'assert CalcTest.x();'),  # names its class first
+                                           ('p.CalcTest', 'w', -1, 'assert x;')):  # left whole first
+            rows = [excluded_row(clazz, test, index, target, NOT_JUNIT, inlinedFrom=None)]
+            self.assertEqual(rows, sc.excluded_differ(rows), target)
+            self.assertEqual('FAIL', sc.excluded_line(rows)[0], target)
+
+    def test_an_excluded_row_that_is_eligible_ranked_or_selected(self):
+        for field, value in (('eligible', True), ('rank', 1), ('selected', True), ('key', 'k')):
+            rows = [excluded_row('p.CalcTest', 't', 0, 'assert x;', NOT_JUNIT, inlinedFrom=None, **{field: value})]
+            self.assertEqual(([], rows), (sc.excluded_differ(rows), sc.excluded_inconsistent(rows)), field)
+            status, text = sc.excluded_line(rows)
+            self.assertEqual('FAIL', status, field)
+            self.assertIn('0 with another value, 1 excluded rows eligible, ranked or selected;', text)
+
+
+class GenerationFixture(unittest.TestCase):
+    """A generation `tmp/gen/ab/L/7/output` (and a full generation `tmp/gen/ab/R/7/output`, the reference) under a
+    temporary module folder. The two datasets of each go through a stand-in of `DatapointHashes.java` (the hashes are
+    given here), so the test runs offline."""
+    SEED, PROJECT = 20261211, '7'
+    FILE = '/src/test/java/p/CalcTest.java'
+    SPLIT_FILE = '/src/test/java/p/CalcTest_SplitTest.java'
+    TARGETS = ['assertTrue(x);', 'assertTrue(y);', 'assert x != null;']
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.module, self.hashes_function = sc.MODULE, sc.dataset_hashes
+        sc.MODULE = self.folder
+        self.hashes = {}
+        sc.dataset_hashes = self.fake_hashes
+
+    def tearDown(self):
+        sc.MODULE, sc.dataset_hashes = self.module, self.hashes_function
+        shutil.rmtree(self.folder)
+
+    def fake_hashes(self, files, jar):
+        datapoints, classes = {}, {}
+        for path in files:
+            d, c = self.hashes[path]
+            datapoints.update(d)
+            classes.update(c)
+        return datapoints, classes
+
+    def output(self, label):
+        return os.path.join(self.folder, 'tmp', 'gen', 'ab', label, self.PROJECT, 'output')
+
+    def write(self, path, content):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(content if isinstance(content, str) else json.dumps(content))
+
+    def rows(self, new_tests=False):
+        """Two selected rows (one copied from the helper `check(int)`) and one excluded as not a JUnit assertion."""
+        rows = [excluded_row('p.CalcTest', 't', 0, self.TARGETS[0], inlinedFrom=None, file=self.FILE),
+                excluded_row('p.CalcTest', 't', 1, self.TARGETS[1], inlinedFrom='check(int)', file=self.FILE),
+                excluded_row('p.CalcTest', 't', 2, self.TARGETS[2], NOT_JUNIT, inlinedFrom=None, file=self.FILE)]
+        limit = None if new_tests else 10
+        for r, (key, rank, selected) in zip(rows, sc.recompute_ranks(rows, self.SEED, self.PROJECT, limit)):
+            r['key'], r['rank'], r['selected'] = key, rank, selected
+        return rows
+
+    def dataset(self, label, kind, indexes):
+        path = os.path.join(self.output(label), f'raw-{kind}-dataset-training', self.PROJECT,
+                            f'{kind}-datapoints-{self.PROJECT}-0.json')
+        self.write(path,
+                   [{'testClass': {'identifier': 'CalcTest_SplitTest', 'packageIdentifier': 'p', 'filePath': self.SPLIT_FILE,
+                                   'auxiliaryMethods': [helper('check', 'private void check(int x)', [parameter('int')])],
+                                   'setupTearDownMethods': []},
+                     'datapoints': [{'testPrefix': {'identifier': f't_split_{i}'}, 'target': self.TARGETS[i]}
+                                    for i in indexes]}])
+        key = sc.file_key(self.SPLIT_FILE)
+        self.hashes[path] = (
+            {(key, f't_split_{i}', 0): f'{kind}{i}' for i in indexes}, {key: ('c', 'f')})
+
+    def generation(self, new_tests=False, indexes=(0, 1)):
+        """The generation with the selection: the census, the statistics, the two datasets."""
+        here = self.output('L')
+        self.write(os.path.join(here, 'oracles-census', self.PROJECT, f'census-{self.PROJECT}.jsonl'),
+                   ''.join(json.dumps(r) + '\n' for r in self.rows(new_tests)))
+        self.write(os.path.join(here, 'statistics-oracles-dataset-training', self.PROJECT,
+                                f'statistics-{self.PROJECT}.json'), {'selectedWithoutDatapoint': []})
+        for kind in sc.KINDS:
+            self.dataset('L', kind, indexes)
+
+    def reference(self):
+        """The full generation: every split test case and its datapoints."""
+        self.write(os.path.join(self.output('R'), 'test-split', self.PROJECT, 'regular', 'src', 'test', 'java', 'p',
+                                'CalcTest_SplitTest.java'),
+                   'package p;\npublic class CalcTest_SplitTest {\n'
+                   + ''.join(f'  @Test public void t_split_{i}() {{}}\n' for i in range(3)) + '}\n')
+        for kind in sc.KINDS:
+            self.dataset('R', kind, (0, 1, 2))
+        return os.path.join('tmp', 'gen', 'ab', 'R', self.PROJECT, 'output')
+
+    def main(self, *options):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = sc.main(['selection_check.py', self.PROJECT, 'L', *options])
+        return status, out.getvalue().splitlines(), err.getvalue()
+
+
+class RunWithoutReferenceTest(GenerationFixture):
+    """Task 28: `--reference` has no default; without it every check that compares with a reference prints
+    `SKIP (no reference)` and does not fail, the checks that read the generation alone run as with a reference."""
+
+    def test_no_default_reference(self):
+        self.assertFalse(hasattr(sc, 'DEFAULT_REFERENCE'))
+        self.assertNotIn('issta2027/run', sc.__doc__)
+
+    def test_the_lines_of_the_reference_skip_and_the_others_pass(self):
+        self.generation()
+        status, lines, err = self.main()
+        excluded = ('PASS 7 L excluded: 3 rows, 1 excluded (test-case-left-whole: 0, names-own-test-class: 0, '
+                    'not-a-junit-assertion: 1), 0 with another value, 0 excluded rows eligible, ranked or selected; 1 rows '
+                    'from a helper method, 0 of unknown origin')
+        self.assertEqual(['PASS 7 L census: 3 rows, 2 selected',
+                          'PASS 7 L ranks: 2 eligible rows (seed 20261211, max rank 10), 0 with another key, rank or selected',
+                          excluded,
+                          'SKIP 7 L census complete: no reference',
+                          'SKIP 7 L targets: no reference',
+                          'PASS 7 L selected without datapoint: 0 in the statistics, 0 selected rows minus the datapoints here',
+                          'PASS 7 L origins: 1 selected rows from a helper method, 1 helpers, 0 not found, 0 with a body',
+                          'SKIP 7 L selected oracles: no reference',
+                          'SKIP 7 L class records oracles: no reference',
+                          'SKIP 7 L selected tokens: no reference',
+                          'SKIP 7 L class records tokens: no reference',
+                          'PASS 7 L identifiers oracles: 0 here neither a split test case nor a test case left whole of the '
+                          'census; no reference',
+                          'PASS 7 L identifiers tokens: 0 here neither a split test case nor a test case left whole of the '
+                          'census; no reference',
+                          'PASS 7 L only selected oracles: 2 datapoints, 0 of a row that is not selected',
+                          'PASS 7 L only selected tokens: 2 datapoints, 0 of a row that is not selected'], lines)
+        self.assertEqual((0, ''), (status, err))
+
+    def test_a_check_that_reads_the_generation_alone_still_fails(self):
+        # a datapoint of the row that is not selected (the excluded one), in both datasets
+        self.generation(indexes=(0, 1, 2))
+        status, lines, _ = self.main()
+        self.assertEqual(1, status)
+        self.assertIn('FAIL 7 L only selected oracles: 3 datapoints, 1 of a row that is not selected e.g. '
+                      "('p.CalcTest', 't', 2)", lines)
+        self.assertIn('FAIL 7 L only selected tokens: 3 datapoints, 1 of a row that is not selected e.g. '
+                      "('p.CalcTest', 't', 2)", lines)
+        self.assertEqual([], [l for l in lines if l.startswith('SKIP') and not l.endswith(': no reference')])
+
+    def test_a_generation_without_a_tokens_dataset_fails(self):
+        self.generation()
+        shutil.rmtree(os.path.join(self.output('L'), 'raw-tokens-dataset-training'))
+        status, lines, _ = self.main()
+        self.assertEqual(1, status)
+        self.assertIn('EMPTY 7 L only selected tokens: 0 datapoints, 0 of a row that is not selected', lines)
+
+    def test_the_census_of_the_code_before_fails_on_the_line_excluded(self):
+        self.generation()
+        census = os.path.join(self.output('L'), 'oracles-census', self.PROJECT, f'census-{self.PROJECT}.jsonl')
+        rows = self.rows()
+        rows[2].update(excluded=None)  # the module before item 26: no reason
+        self.write(census, ''.join(json.dumps(r) + '\n' for r in rows))
+        status, lines, _ = self.main()
+        self.assertEqual(1, status)
+        self.assertIn('FAIL 7 L excluded: 3 rows, 0 excluded (test-case-left-whole: 0, names-own-test-class: 0, '
+                      'not-a-junit-assertion: 0), 1 with another value, 0 excluded rows eligible, ranked or selected; 1 '
+                      'rows from a helper method, 0 of unknown origin e.g. p.CalcTest#t[2]', lines)
+
+    def test_new_tests_without_reference(self):
+        self.generation(new_tests=True)
+        new_tests = os.path.join(self.folder, 'new-tests.txt')
+        self.write(new_tests, 'p.CalcTest#t\n')
+        status, lines, _ = self.main('--new-tests', new_tests)
+        self.assertIn('PASS 7 L ranks: 2 eligible rows (seed 20261211, max rank none), 0 with another key, rank or selected',
+                      lines)
+        self.assertIn('SKIP 7 L new tests oracles: no reference; 2 datapoints here: 0 of another test', lines)
+        self.assertIn('SKIP 7 L new tests tokens: no reference; 2 datapoints here: 0 of another test', lines)
+        self.assertEqual(0, status)
+
+    def test_new_tests_without_reference_with_a_datapoint_of_another_test(self):
+        # the half of the line that reads the generation alone still judges: a datapoint of a test that is not new
+        self.generation(new_tests=True)
+        new_tests = os.path.join(self.folder, 'new-tests.txt')
+        self.write(new_tests, 'p.CalcTest#u\n')
+        status, lines, _ = self.main('--new-tests', new_tests)
+        self.assertIn("FAIL 7 L new tests oracles: no reference; 2 datapoints here: 2 of another test e.g. "
+                      "('p.CalcTest', 't', 0); ('p.CalcTest', 't', 1)", lines)
+        self.assertEqual(1, status)
+
+    def test_a_reference_that_does_not_exist_is_an_error(self):
+        self.generation()
+        status, lines, err = self.main('--reference', 'tmp/gen/ab/nowhere/7/output')
+        self.assertEqual(2, status)
+        self.assertEqual([], lines)
+        self.assertIn(os.path.join(self.folder, 'tmp/gen/ab/nowhere/7/output'), err)
+
+
+class RunWithReferenceTest(GenerationFixture):
+    """Task 28: with `--reference` every line compares as before (no line says `no reference`)."""
+
+    def test_every_line_compares_with_the_reference(self):
+        self.generation()
+        status, lines, err = self.main('--reference', self.reference())
+        self.assertEqual(['PASS 7 L census: 3 rows, 2 selected',
+                          'PASS 7 L ranks: 2 eligible rows (seed 20261211, max rank 10), 0 with another key, rank or selected',
+                          'PASS 7 L excluded: 3 rows, 1 excluded (test-case-left-whole: 0, names-own-test-class: 0, '
+                          'not-a-junit-assertion: 1), 0 with another value, 0 excluded rows eligible, ranked or selected; 1 '
+                          'rows from a helper method, 0 of unknown origin',
+                          'PASS 7 L census complete: 0 missing, 0 extra, 0 rows of a test case left whole not compared',
+                          'PASS 7 L targets: 3 rows with a datapoint in the reference, 0 with another target',
+                          'PASS 7 L selected without datapoint: 0 in the statistics, 0 selected rows minus the datapoints here',
+                          'PASS 7 L origins: 1 selected rows from a helper method, 1 helpers, 0 not found, 0 with a body',
+                          'PASS 7 L selected oracles: 2 selected: 2 same, 0 different, 0 only in the reference, 0 only here, '
+                          '0 in neither',
+                          'PASS 7 L class records oracles: 1 classes here: 1 same, 0 different, 0 not in the reference',
+                          'PASS 7 L selected tokens: 2 selected: 2 same, 0 different, 0 only in the reference, 0 only here, '
+                          '0 in neither',
+                          'PASS 7 L class records tokens: 1 classes here: 1 same, 0 different, 0 not in the reference',
+                          'PASS 7 L identifiers oracles: 0 here and 0 in the reference neither a split test case nor a test '
+                          'case left whole of the census',
+                          'PASS 7 L identifiers tokens: 0 here and 0 in the reference neither a split test case nor a test '
+                          'case left whole of the census',
+                          'PASS 7 L only selected oracles: 2 datapoints, 0 of a row that is not selected',
+                          'PASS 7 L only selected tokens: 2 datapoints, 0 of a row that is not selected'], lines)
+        self.assertEqual((0, ''), (status, err))
+
+    def test_new_tests_with_the_reference(self):
+        self.generation(new_tests=True)
+        new_tests = os.path.join(self.folder, 'new-tests.txt')
+        self.write(new_tests, 'p.CalcTest#t\n')
+        status, lines, _ = self.main('--reference', self.reference(), '--new-tests', new_tests)
+        for kind in sc.KINDS:
+            self.assertIn(f'PASS 7 L new tests {kind}: 2 datapoints here: 0 of another test, 0 of the 3 reference '
+                          f'datapoints of a new test not generated, 1 left out because their row is excluded', lines)
+        self.assertEqual(0, status)
 
 
 class CensusWithoutOriginTest(unittest.TestCase):
