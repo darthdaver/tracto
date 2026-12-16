@@ -17,6 +17,7 @@ import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeS
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import star.tracto.preprocessing.components.Callable;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -529,6 +530,44 @@ class TestClassScopeTest {
         // The same method as a member of the primary type is a test case (rule (b)): its body is hidden
         assertTrue(TestClassScope.isTestMethodOfTestClass(member("@Override public void testStep() { counter++; }"), Optional.empty()));
         assertTrue(TestClassScope.bodyIsHidden(member("@Override public void testStep() { counter++; }")));
+    }
+
+    /**
+     * Design item 28: a set-up or tear-down method annotated with {@code @Override} is no test method of its class (rule
+     * (b) asks {@code TestUtils.isTestCase}): the tokens stage offers it and describes it, without its body and its
+     * Javadoc when it holds an assertion (item 25: {@code tearDown}), with them otherwise ({@code setUpTest}). Before,
+     * {@code tearDown} was a test case (it holds an assertion): neither offered nor described. The test cases (with a
+     * test annotation, even with a second, set-up annotation, or overriding without one) are still test methods.
+     */
+    @Test
+    void aSetUpOrTearDownMethodWithOverrideIsNoTestMethodOfItsClass() throws IOException {
+        write("tests/FooTest.java", """
+                package tests;
+                public class FooTest extends missing.MissingBase {
+                %s
+                }
+                """.formatted(TestUtilsSplitTest.LIFECYCLE_MEMBERS));
+        TypeDeclaration<?> testClass = parse("tests/FooTest.java");
+        Map<String, MethodDeclaration> methods = new TreeMap<>();
+        testClass.getMethods().forEach(method -> methods.put(method.getNameAsString(), method));
+
+        Map<String, Boolean> testMethods = new TreeMap<>();
+        methods.forEach((name, method) -> testMethods.put(name, TestClassScope.isTestMethodOfTestClass(method, Optional.empty())));
+        assertEquals(Map.of("a", true, "tearDown", false, "setUpTest", false, "testInherited", true, "helper", false,
+                "odd", true), testMethods);
+        assertTrue(TestClassScope.bodyIsHidden(methods.get("tearDown")), "tearDown holds an assertion");
+        assertFalse(TestClassScope.bodyIsHidden(methods.get("setUpTest")), "setUpTest holds no assertion");
+        // Offered: among the methods collected (the others come from Object)
+        assertEquals(List.of("tearDown", "setUpTest", "helper"), methodNames(TestClassScope.methodsOneByOne(testClass,
+                Optional.empty())).stream().filter(methods::containsKey).toList());
+        // Described: in the record of the class for its own token steps
+        Map<String, Callable> described = new TreeMap<>();
+        TestUtils.processTestClassForContextualInfo(testClass, Optional.empty()).methods()
+                .forEach(record -> described.put(record.identifier(), record));
+        assertEquals(Set.of("tearDown", "setUpTest", "helper"), described.keySet());
+        assertNull(described.get("tearDown").body());
+        assertEquals("", described.get("tearDown").javadoc());
+        assertNotNull(described.get("setUpTest").body());
     }
 
     /**

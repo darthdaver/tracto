@@ -354,6 +354,23 @@ class OracleCensusTest {
         assertEquals(1, census.rows().get(0).testOrdinal());
     }
 
+    /**
+     * Design item 28: a set-up or tear-down method annotated with {@code @Override} is no test case, so it has no row,
+     * also when it holds an assertion ({@code tearDown}), and the test cases after it have their ordinals among the test
+     * cases alone. Before, {@code tearDown} had the row of its assertion, with the ordinal 1.
+     */
+    @Test
+    void aSetUpOrTearDownMethodWithOverrideHasNoRow() throws IOException {
+        OracleCensus.Census census = list(TestUtilsSplitTest.LIFECYCLE_MEMBERS);
+
+        assertEquals(List.of("a", "testInherited", "odd"), census.rows().stream().map(CensusRow::test).toList());
+        assertEquals(List.of(0, 1, 2), census.rows().stream().map(CensusRow::testOrdinal).toList());
+        assertEquals(List.of("assertEquals(1, x);", "assertEquals(1, x);", "assertTrue(true);"),
+                census.rows().stream().map(CensusRow::target).toList());
+        assertEquals(List.of(), census.testCasesNotListed());
+        assertEquals(List.of(), census.classesNotListed());
+    }
+
     @Test
     void aTestCaseTheSplitterRefusesIsSkippedAndCounted() throws IOException {
         Pair<Path, Path> pair = normalized("""

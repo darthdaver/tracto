@@ -5,6 +5,7 @@ import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.stmt.BlockStmt;
 import org.javatuples.Pair;
+import org.javatuples.Triplet;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
@@ -20,9 +21,12 @@ import star.tracto.data.records.OraclesDatasetConfig;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -970,6 +974,102 @@ class TestUtilsSplitTest {
         assertTrue(prefix.contains("// before the first assertion"), prefix);
         assertFalse(prefix.contains("// after the first assertion"), prefix);
         assertTrue(methodSource(result.getValue0(), "testComments_split_1").contains("// after the first assertion"));
+    }
+
+    /**
+     * The members of a test class with set-up and tear-down methods that also carry {@code @Override} (design item 28):
+     * {@code tearDown} holds an assertion, {@code setUpTest} has {@code Test} in its name; an overriding test case
+     * without test annotation, an overriding helper, and a test case with a second, set-up annotation.
+     */
+    static final String LIFECYCLE_MEMBERS = """
+            boolean closed;
+            int x;
+
+            @Test
+            void a() {
+                assertEquals(1, x);
+            }
+
+            /** Checks that the resource is closed. */
+            @AfterEach
+            @Override
+            public void tearDown() {
+                assertTrue(closed);
+            }
+
+            @BeforeEach
+            @Override
+            public void setUpTest() {
+                x = 1;
+            }
+
+            @Override
+            public void testInherited() {
+                assertEquals(1, x);
+            }
+
+            @Override
+            public void helper() {
+                x = 2;
+            }
+
+            @Test
+            @BeforeEach
+            void odd() {
+                assertTrue(true);
+            }
+            """;
+
+    /**
+     * Design item 28: a method with a set-up or tear-down annotation and no test annotation is a set-up or tear-down
+     * method, whatever its other annotations ({@code @Override}), its name and its body; a test annotation is still asked
+     * first. Before, {@code @Override} was asked before the set-up and tear-down annotations: {@code tearDown}, which
+     * holds an assertion, was a test case, and {@code setUpTest} an auxiliary method.
+     */
+    @Test
+    void aSetUpOrTearDownMethodIsNeverATestCase() {
+        List<MethodDeclaration> methods = StaticJavaParser.parse("class ShapesTest {\n" + LIFECYCLE_MEMBERS + "\n}")
+                .findAll(MethodDeclaration.class);
+
+        Triplet<List<MethodDeclaration>, HashMap<String, MethodDeclaration>, HashMap<String, MethodDeclaration>> distribution =
+                TestUtils.distributeMethods(methods);
+
+        assertEquals(List.of("a", "testInherited", "odd"),
+                distribution.getValue0().stream().map(MethodDeclaration::getNameAsString).toList());
+        assertEquals(Set.of("tearDown()", "setUpTest()"), distribution.getValue1().keySet());
+        assertEquals(Set.of("helper()"), distribution.getValue2().keySet());
+        Map<String, Boolean> isTestCase = new TreeMap<>();
+        for (MethodDeclaration method : methods) {
+            isTestCase.put(method.getNameAsString(), TestUtils.isTestCase(method));
+        }
+        assertEquals(Map.of("a", true, "tearDown", false, "setUpTest", false, "testInherited", true, "helper", false,
+                "odd", true), isTestCase);
+    }
+
+    /**
+     * Design item 28, in the split: a set-up or tear-down method annotated with {@code @Override} is kept as it is in the
+     * split class and in the prefix class (no split copy, no stub); the test cases are split as always. Before,
+     * {@code tearDown} was split as a test case (druid's {@code RunAllFullyWidgetTest.tearDown()}).
+     */
+    @Test
+    void aSetUpOrTearDownMethodWithOverrideIsNotSplit() throws IOException {
+        Pair<Path, Path> result = split(FixtureRepo.CONFIG, LIFECYCLE_MEMBERS);
+
+        CompilationUnit members = StaticJavaParser.parse("class ShapesTest {\n" + LIFECYCLE_MEMBERS + "\n}");
+        String tearDown = methodSource(members, "tearDown");
+        String setUpTest = methodSource(members, "setUpTest");
+        for (Path file : List.of(result.getValue0(), result.getValue1())) {
+            assertEquals(List.of("tearDown", "setUpTest", "helper", "a_split_0", "testInherited", "testInherited_split_0",
+                    "odd_split_0"), StaticJavaParser.parse(file).findAll(MethodDeclaration.class).stream()
+                    .map(MethodDeclaration::getNameAsString).toList(), file.toString());
+            assertEquals(tearDown, methodSource(file, "tearDown"), file.toString());
+            assertEquals(setUpTest, methodSource(file, "setUpTest"), file.toString());
+        }
+    }
+
+    /** The source of a method of a parsed class. */
+    private static String methodSource(CompilationUnit cu, String methodName) {
+        return cu.findFirst(MethodDeclaration.class, m -> m.getNameAsString().equals(methodName)).orElseThrow().toString();
     }
 
     /**

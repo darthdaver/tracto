@@ -78,6 +78,21 @@ To understand the keys, it helps to know the three phases of `OraclesDataset.gen
    becomes the **target** (what the model must generate), and the rest becomes the **test prefix** (the model input),
    together with contextual information about the test class, the focal class and the invoked methods.
 
+**Which methods of a test class are test cases** (`TestUtils.distributeMethods` and `TestUtils.isTestCase`). The three
+phases sort the methods of the test class into three lists, which are also the three lists of the class record
+(`testCases`, `setupTearDownMethods`, `auxiliaryMethods`), asking in this order: a method with a test annotation
+(`@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory`, `@TestTemplate`) and a body is a test case, whatever
+its other annotations; a method with another JUnit annotation (`@BeforeEach`, `@AfterEach`, `@Before`, `@After`, …;
+the rule takes every JUnit annotation that is not a test annotation, `@Disabled` and `@Tag` included) is a set-up or
+tear-down method, whatever its other annotations, its name and its body; a method with `@Override` and a body is a test
+case (it overrides a test case of the superclass without its own test annotation) when its name holds `test` or it has
+an assertion; every other method is an auxiliary method. Since 2026-12-16 (design item 28) the set-up and tear-down
+annotations are asked before `@Override`: before, a method like druid's `RunAllFullyWidgetTest.tearDown()`
+(`@AfterEach @Override`, with assertions) was a test case, split and listed by the census. Only the test cases are
+normalized, split and listed by the census; the tokens stage leaves them out of the candidates and of the context of
+their own class (`TestClassScope.isTestMethodOfTestClass` asks `isTestCase`), while a set-up or tear-down method is
+offered and described, without its body when it holds an assertion (below).
+
 **What a datapoint shows of its own test class** (design item 25, since 2026-12-15; with or without a selection). The
 record of a method or constructor of the test class is written **without its body and without its Javadoc**
 (`"body": null`, `"javadoc": ""`, as the records of library methods already are; every other field as before) when it
@@ -361,7 +376,9 @@ object per line, UTF-8, one row per assertion for which a full run would try to 
 test position and index. Its fields: `class`, `file` (the path in the repository, with a leading `/`), `test`,
 `testOrdinal` (the position of the test case in its class: it tells two test cases with one name apart), `index` (the
 N of `<test>_split_N`), `target`, `group`, `variant`, `eligible`, `excluded`, `inlinedFrom`, `key`, `rank`, `selected`.
-An ignored test case (`@Ignore`, `@Disabled`) has no row. A test case annotated with `@Override` that is not `void` or
+An ignored test case (`@Ignore`, `@Disabled`) has no row, and neither has a set-up or tear-down method, also when it is
+annotated with `@Override` and holds an assertion (it is no test case, see "Which methods of a test class are test
+cases" above). A test case annotated with `@Override` that is not `void` or
 has parameters is not split: a full run builds one datapoint for its last assertion, named `<test>`; the census lists
 that assertion as one row with the index `-1` (excluded, see below).
 

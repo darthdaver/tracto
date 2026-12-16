@@ -3303,12 +3303,19 @@ public class TestUtils {
 
     /**
      * Distribute the methods of the class according to their meaning.
-     * The methods are distributed into the following categories:
+     * The methods are distributed into the following categories, asked in this order:
      * <ul>
-     *     <li>Test cases: methods annotated with @Test</li>
-     *     <li>Setup and tear down methods: methods annotated with @Before, @BeforeEach, @After, @AfterEach, etc.</li>
-     *     <li>Auxiliary methods: methods not annotated with any JUnit annotation (can contain assertions or procedures
-     *     shared by multiple methods)</li>
+     *     <li>Test cases: methods with a body annotated with a test annotation ({@code @Test}, …;
+     *     {@link JUnitAnnotationType#isTestAnnotation}), whatever their other annotations. A method with a test
+     *     annotation and without a body is in no category</li>
+     *     <li>Setup and tear down methods: the other methods annotated with @Before, @BeforeEach, @After, @AfterEach, etc.
+     *     ({@link JUnitAnnotationType#isSetUpTearDownAnnotation}: any JUnit annotation that is not a test annotation, so
+     *     also {@code @Disabled}, {@code @Tag}, …), whatever their other annotations, their name and their body: also
+     *     with {@code @Override} (design item 28; before, {@code @Override} was asked first and such a method
+     *     with an assertion or {@code test} in its name was a test case, otherwise an auxiliary method)</li>
+     *     <li>Test cases too (overriding a test case of the superclass): the other methods annotated with
+     *     {@code @Override} that {@link #isTestCase} takes for test cases; the others are auxiliary methods</li>
+     *     <li>Auxiliary methods: the other methods (can contain assertions or procedures shared by multiple methods)</li>
      * </ul>
      *
      * @param testClassMethods the list of methods in the test class
@@ -3332,14 +3339,15 @@ public class TestUtils {
                     if (isTestCase(method)) {
                         testCases.add(method);
                     }
+                } else if (hasSetUpTearDownAnnotation(method)) {
+                    // Before @Override: a set-up or tear-down method is never a test case (design item 28)
+                    setUpTearDownMethods.put(method.getSignature().asString(), method);
                 } else if (methodAnnotations.stream().anyMatch(a -> a.getName().getIdentifier().equals("Override"))) {
                     if (isTestCase(method)) {
                         testCases.add(method);
                     } else {
                         auxiliaryMethods.put(method.getSignature().asString(), method);
                     }
-                } else if (methodAnnotations.stream().anyMatch(a -> JUnitAnnotationType.isSetUpTearDownAnnotation(a.getName().getIdentifier()))) {
-                    setUpTearDownMethods.put(method.getSignature().asString(), method);
                 } else {
                     auxiliaryMethods.put(method.getSignature().asString(), method);
                 }
@@ -3352,10 +3360,14 @@ public class TestUtils {
 
     /**
      * Whether a method of a test class is a test case ({@link #distributeMethods}): a method with a body annotated with a
-     * test annotation of JUnit ({@link JUnitAnnotationType#isTestAnnotation}), or a method with a body annotated with
-     * {@code @Override} (a test case of the superclass overridden without its own test annotation) whose name holds
-     * {@code test} or that has an assertion. The tokens stage leaves the test cases of the own test class of a datapoint
-     * out of its candidates and of its contextual information (Step 56, {@link TestClassScope#isTestMethodOfTestClass}).
+     * test annotation of JUnit ({@link JUnitAnnotationType#isTestAnnotation}), whatever its other annotations; or a
+     * method with a body annotated with {@code @Override} (a test case of the superclass overridden without its own test
+     * annotation) whose name holds {@code test} or that has an assertion, unless it has a set-up or tear-down annotation
+     * ({@link JUnitAnnotationType#isSetUpTearDownAnnotation}): a set-up or tear-down method is never a test case,
+     * whatever its other annotations, its name and its body (design item 28; before, an {@code @AfterEach @Override}
+     * method with an assertion was a test case). The tokens stage leaves the test cases of the own test class of a
+     * datapoint out of its candidates and of its contextual information (Step 56,
+     * {@link TestClassScope#isTestMethodOfTestClass}).
      *
      * @param method a method of a test class
      * @return whether the method is a test case
@@ -3369,6 +3381,9 @@ public class TestUtils {
             //      instead of discard the test method
             return true;
         }
+        if (hasSetUpTearDownAnnotation(method)) {
+            return false;
+        }
         return method.getAnnotations().stream().anyMatch(a -> a.getName().getIdentifier().equals("Override"))
                 && (method.getNameAsString().contains("test") || getNumberOfAssertions(method.getBody().get().getStatements()) > 0);
     }
@@ -3376,5 +3391,13 @@ public class TestUtils {
     /** Whether a method is annotated with a test annotation of JUnit ({@link JUnitAnnotationType#isTestAnnotation}). */
     private static boolean hasTestAnnotation(MethodDeclaration method) {
         return method.getAnnotations().stream().anyMatch(a -> JUnitAnnotationType.isTestAnnotation(a.getName().getIdentifier()));
+    }
+
+    /**
+     * Whether a method is annotated with a set-up or tear-down annotation of JUnit
+     * ({@link JUnitAnnotationType#isSetUpTearDownAnnotation}).
+     */
+    private static boolean hasSetUpTearDownAnnotation(MethodDeclaration method) {
+        return method.getAnnotations().stream().anyMatch(a -> JUnitAnnotationType.isSetUpTearDownAnnotation(a.getName().getIdentifier()));
     }
 }
