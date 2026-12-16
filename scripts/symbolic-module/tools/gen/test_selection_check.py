@@ -550,10 +550,32 @@ NOT_JUNIT_TARGETS = ['assert x != null;', 'assert bs.head() == E.V2;', 'assert x
                      'final IllegalStateException e = assertThrows(IllegalStateException.class, () -> f());',
                      'Helper.assertEquals(1, x);', 'org.junit.assertEquals(1, x);', 'TestEvent.assertEquals(a, b);',
                      'DruidExceptionMatcher.assertThat(e);', 'failure(x);', 'assertEqualsDeep(a, b);',
-                     '(assertTrue(x));', '', '  \n ']
+                     '(assertTrue(x));', '', '  \n ',
+                     # a character above U+007F is part of an identifier for the lexer, U+00A0 and U+2003 included
+                     'assertEquals\u00e9(a, b);', '\u00a0assertTrue(x);', 'fail\U0001F600();', '\u2003assertTrue(x);']
 JUNIT_TARGETS = ['assertEquals(1, x);', 'fail("never");', 'fail();', 'assertThat(x, is(1));',
                  'assertThat(x).isEqualTo(1);', '  \n\tassertTrue(x);', 'assertThrows(X.class, () -> f());',
-                 'assertAll(() -> assertTrue(x));', 'assertTimeoutPreemptively(d, () -> f());']
+                 'assertAll(() -> assertTrue(x));', 'assertTimeoutPreemptively(d, () -> f());',
+                 # the lexer hides white space and comments and drops a character it has no rule for
+                 ' \t\r\n\f assertTrue(x);', '/* c */ assertTrue(x);', '// c\nfail();', '#fail();', '\x0bfail();']
+
+
+def enum_constants(source):
+    """The constants of a Java enum, whatever their form: the entries, separated by commas outside brackets, from the
+    brace that opens the enum to the semicolon (or the closing brace) that ends its constants; comments and the text of
+    string literals do not count."""
+    code = re.sub(r'"(?:\\.|[^"\\])*"', '""', re.sub(r'/\*.*?\*/|//[^\n]*', ' ', source, flags=re.DOTALL))
+    entries, depth, current = [], 0, ''
+    for c in code[code.index('{', re.search(r'\benum\b', code).end()) + 1:]:
+        if depth == 0 and c in ',;}':
+            entries.append(current.strip())
+            current = ''
+            if c != ',':
+                break
+            continue
+        depth += (c in '([{') - (c in ')]}')
+        current += c
+    return [e for e in entries if e]
 
 
 class NotAJUnitAssertionTest(unittest.TestCase):
@@ -574,6 +596,16 @@ class NotAJUnitAssertionTest(unittest.TestCase):
         self.assertIn('fail', names)
         self.assertEqual(names, list(sc.JUNIT_ASSERTIONS))
         self.assertIsInstance(sc.JUNIT_ASSERTIONS, tuple)
+        # a constant written in another form, which the expression above does not read, is counted
+        with open(ENUM, encoding='utf-8') as f:
+            self.assertEqual(len(sc.JUNIT_ASSERTIONS), len(enum_constants(f.read())))
+
+    def test_the_constants_of_an_enum_are_counted_whatever_their_form(self):
+        source = ('package p;\n/* enum X { A, B } */\npublic enum E {\n    A("a, b;"),\n    B,\n    @Deprecated C("c") {\n'
+                  '        void f() { g(1, 2); }\n    },\n    D(1, "d"), // E,\n    ;\n    private final String s;\n}\n')
+        self.assertEqual(['A("")', 'B', '@Deprecated C("") {\n        void f() { g(1, 2); }\n    }', 'D(1, "")'],
+                         enum_constants(source))
+        self.assertEqual(['A', 'B'], enum_constants('enum F { A, B }'))
 
     def test_the_first_token(self):
         for target, token in (('assertEquals(1, x);', 'assertEquals'), ('  \n\tfail();', 'fail'),
@@ -583,6 +615,31 @@ class NotAJUnitAssertionTest(unittest.TestCase):
                               ('_a1.b();', '_a1'), ('assertEquals2(x);', 'assertEquals2'), ('(x).y();', '('),
                               ('@A x', '@'), ('1 + 2', '1'), ('', None), ('  \n ', None)):
             self.assertEqual(token, sc.first_token(target), repr(target))
+
+    def test_the_first_token_of_the_lexer(self):
+        # The first token of the module's lexer (Antlr4Utils.tokenizeSnippet, tmp/gen/ab/sel5.jar), recorded on
+        # 2026-12-16 for each of these texts: a character above U+007F is part of an identifier (U+00A0, U+2003, U+0085
+        # too); white space is space, tab, line feed, carriage return and form feed; comments are hidden; a character
+        # without a rule (another control character, `#`, `\`, a backtick) is dropped
+        for target, token in (('assertEquals\u00e9(a, b);', 'assertEquals\u00e9'), ('\u00a0assertTrue(x);', '\u00a0assertTrue'),
+                              ('assertTrue\u00a0(x);', 'assertTrue\u00a0'), ('\u0430\u0441\u0441(x);', '\u0430\u0441\u0441'),
+                              ('fail\U0001F600();', 'fail\U0001F600'), ('\u2003assertTrue(x);', '\u2003assertTrue'),
+                              ('\x85assertTrue(x);', '\x85assertTrue'), ('\u200bassertTrue(x);', '\u200bassertTrue'),
+                              (' \t\r\n\f assertTrue(x);', 'assertTrue'), ('/* c */ assertTrue(x);', 'assertTrue'),
+                              ('// c\nassertTrue(x);', 'assertTrue'), ('/** doc */fail();', 'fail'),
+                              ('/* unterminated assertTrue(x);', '/'), ('/*/fail();', '/'), ('#assertTrue(x);', 'assertTrue'),
+                              ('\\assertTrue(x);', 'assertTrue'), ('`fail();', 'fail'), ('\x01fail();', 'fail'),
+                              ('\x0bassertTrue(x);', 'assertTrue'), ('\x7ffail();', 'fail'), ('# \x00 /**/ fail', 'fail')):
+            self.assertEqual(token, sc.first_token(target), repr(target))
+
+    def test_where_the_tool_differs_from_the_lexer(self):
+        # An unfinished literal at the start: the lexer drops it and the character after it (here `"x` and the line
+        # feed), and its first token is `assertTrue`; the tool takes `"`. A target printed by JavaParser never starts so
+        self.assertEqual('"', sc.first_token('"x\nassertTrue(y);'))
+        self.assertEqual("'", sc.first_token("'\nfail();"))
+        # The lexer's token is longer, and neither is a JUnit name (lexer: `"s"`, `1.5f`, `->`, `...`, `non-sealed`)
+        for target, token in (('"s".equals(x);', '"'), ('1.5f', '1'), ('->', '-'), ('...', '.'), ('non-sealed', 'non')):
+            self.assertEqual(token, sc.first_token(target), target)
 
     def test_a_target_that_does_not_start_with_a_junit_assertion(self):
         for target in NOT_JUNIT_TARGETS:
@@ -685,7 +742,9 @@ class GenerationFixture(unittest.TestCase):
             r['key'], r['rank'], r['selected'] = key, rank, selected
         return rows
 
-    def dataset(self, label, kind, indexes):
+    def dataset(self, label, kind, indexes, extra=()):
+        """A dataset of the kind with the datapoints of the split test cases `indexes`, and one datapoint for each
+        identifier of `extra` (a name that is neither a split test case nor a test case of the census)."""
         path = os.path.join(self.output(label), f'raw-{kind}-dataset-training', self.PROJECT,
                             f'{kind}-datapoints-{self.PROJECT}-0.json')
         self.write(path,
@@ -693,12 +752,13 @@ class GenerationFixture(unittest.TestCase):
                                    'auxiliaryMethods': [helper('check', 'private void check(int x)', [parameter('int')])],
                                    'setupTearDownMethods': []},
                      'datapoints': [{'testPrefix': {'identifier': f't_split_{i}'}, 'target': self.TARGETS[i]}
-                                    for i in indexes]}])
+                                    for i in indexes]
+                                   + [{'testPrefix': {'identifier': name}, 'target': 'assertTrue(z);'} for name in extra]}])
         key = sc.file_key(self.SPLIT_FILE)
-        self.hashes[path] = (
-            {(key, f't_split_{i}', 0): f'{kind}{i}' for i in indexes}, {key: ('c', 'f')})
+        self.hashes[path] = ({**{(key, f't_split_{i}', 0): f'{kind}{i}' for i in indexes},
+                              **{(key, name, 0): f'{kind}-{name}' for name in extra}}, {key: ('c', 'f')})
 
-    def generation(self, new_tests=False, indexes=(0, 1)):
+    def generation(self, new_tests=False, indexes=(0, 1), extra=()):
         """The generation with the selection: the census, the statistics, the two datasets."""
         here = self.output('L')
         self.write(os.path.join(here, 'oracles-census', self.PROJECT, f'census-{self.PROJECT}.jsonl'),
@@ -706,16 +766,16 @@ class GenerationFixture(unittest.TestCase):
         self.write(os.path.join(here, 'statistics-oracles-dataset-training', self.PROJECT,
                                 f'statistics-{self.PROJECT}.json'), {'selectedWithoutDatapoint': []})
         for kind in sc.KINDS:
-            self.dataset('L', kind, indexes)
+            self.dataset('L', kind, indexes, extra)
 
-    def reference(self):
+    def reference(self, indexes=(0, 1, 2), extra=()):
         """The full generation: every split test case and its datapoints."""
         self.write(os.path.join(self.output('R'), 'test-split', self.PROJECT, 'regular', 'src', 'test', 'java', 'p',
                                 'CalcTest_SplitTest.java'),
                    'package p;\npublic class CalcTest_SplitTest {\n'
                    + ''.join(f'  @Test public void t_split_{i}() {{}}\n' for i in range(3)) + '}\n')
         for kind in sc.KINDS:
-            self.dataset('R', kind, (0, 1, 2))
+            self.dataset('R', kind, indexes, extra)
         return os.path.join('tmp', 'gen', 'ab', 'R', self.PROJECT, 'output')
 
     def main(self, *options):
@@ -750,10 +810,10 @@ class RunWithoutReferenceTest(GenerationFixture):
                           'SKIP 7 L class records oracles: no reference',
                           'SKIP 7 L selected tokens: no reference',
                           'SKIP 7 L class records tokens: no reference',
-                          'PASS 7 L identifiers oracles: 0 here neither a split test case nor a test case left whole of the '
-                          'census; no reference',
-                          'PASS 7 L identifiers tokens: 0 here neither a split test case nor a test case left whole of the '
-                          'census; no reference',
+                          'PASS 7 L identifiers oracles: 2 datapoints here: 0 identifiers neither a split test case nor a '
+                          'test case left whole of the census; no reference',
+                          'PASS 7 L identifiers tokens: 2 datapoints here: 0 identifiers neither a split test case nor a '
+                          'test case left whole of the census; no reference',
                           'PASS 7 L only selected oracles: 2 datapoints, 0 of a row that is not selected',
                           'PASS 7 L only selected tokens: 2 datapoints, 0 of a row that is not selected'], lines)
         self.assertEqual((0, ''), (status, err))
@@ -775,6 +835,8 @@ class RunWithoutReferenceTest(GenerationFixture):
         status, lines, _ = self.main()
         self.assertEqual(1, status)
         self.assertIn('EMPTY 7 L only selected tokens: 0 datapoints, 0 of a row that is not selected', lines)
+        self.assertIn('EMPTY 7 L identifiers tokens: 0 datapoints here: 0 identifiers neither a split test case nor a '
+                      'test case left whole of the census; no reference', lines)
 
     def test_the_census_of_the_code_before_fails_on_the_line_excluded(self):
         self.generation()
@@ -838,10 +900,10 @@ class RunWithReferenceTest(GenerationFixture):
                           'PASS 7 L selected tokens: 2 selected: 2 same, 0 different, 0 only in the reference, 0 only here, '
                           '0 in neither',
                           'PASS 7 L class records tokens: 1 classes here: 1 same, 0 different, 0 not in the reference',
-                          'PASS 7 L identifiers oracles: 0 here and 0 in the reference neither a split test case nor a test '
-                          'case left whole of the census',
-                          'PASS 7 L identifiers tokens: 0 here and 0 in the reference neither a split test case nor a test '
-                          'case left whole of the census',
+                          'PASS 7 L identifiers oracles: 2 datapoints here and 3 in the reference: 0 identifiers here and 0 '
+                          'in the reference neither a split test case nor a test case left whole of the census',
+                          'PASS 7 L identifiers tokens: 2 datapoints here and 3 in the reference: 0 identifiers here and 0 '
+                          'in the reference neither a split test case nor a test case left whole of the census',
                           'PASS 7 L only selected oracles: 2 datapoints, 0 of a row that is not selected',
                           'PASS 7 L only selected tokens: 2 datapoints, 0 of a row that is not selected'], lines)
         self.assertEqual((0, ''), (status, err))
@@ -855,6 +917,60 @@ class RunWithReferenceTest(GenerationFixture):
             self.assertIn(f'PASS 7 L new tests {kind}: 2 datapoints here: 0 of another test, 0 of the 3 reference '
                           f'datapoints of a new test not generated, 1 left out because their row is excluded', lines)
         self.assertEqual(0, status)
+
+
+class IdentifiersTest(GenerationFixture):
+    """Fix round 1 of Task 28: the line `identifiers <kind>` fails on a datapoint whose identifier is neither a split
+    test case nor a test case left whole of the census (here, or in the reference when one is given), and is EMPTY when
+    it judged no datapoint; with and without a reference, for both kinds."""
+    TEXT = 'neither a split test case nor a test case left whole of the census'
+    UNKNOWN = 'src/test/java/p/CalcTest.java#getX'
+
+    def failing(self, lines):
+        return [l for l in lines if not l.startswith(('PASS', 'SKIP'))]
+
+    def test_an_unknown_identifier_here_without_a_reference(self):
+        self.generation(extra=('getX',))
+        status, lines, _ = self.main()
+        self.assertEqual([f'FAIL 7 L identifiers {kind}: 3 datapoints here: 1 identifiers {self.TEXT}; no reference e.g. '
+                          f'{self.UNKNOWN}' for kind in sc.KINDS], self.failing(lines))
+        self.assertEqual(1, status)
+
+    def test_an_unknown_identifier_here_with_a_reference(self):
+        self.generation(extra=('getX',))
+        status, lines, _ = self.main('--reference', self.reference())
+        self.assertEqual([f'FAIL 7 L identifiers {kind}: 3 datapoints here and 3 in the reference: 1 identifiers here and '
+                          f'0 in the reference {self.TEXT} e.g. {self.UNKNOWN}' for kind in sc.KINDS], self.failing(lines))
+        self.assertEqual(1, status)
+
+    def test_an_unknown_identifier_in_the_reference(self):
+        self.generation()
+        status, lines, _ = self.main('--reference', self.reference(extra=('getX',)))
+        self.assertEqual([f'FAIL 7 L identifiers {kind}: 2 datapoints here and 4 in the reference: 0 identifiers here and '
+                          f'1 in the reference {self.TEXT} e.g. {self.UNKNOWN}' for kind in sc.KINDS], self.failing(lines))
+        self.assertEqual(1, status)
+
+    def test_no_datapoint_judged_without_a_reference(self):
+        self.generation(indexes=())
+        status, lines, _ = self.main()
+        for kind in sc.KINDS:
+            self.assertIn(f'EMPTY 7 L identifiers {kind}: 0 datapoints here: 0 identifiers {self.TEXT}; no reference', lines)
+        self.assertEqual(1, status)
+
+    def test_no_datapoint_judged_with_a_reference(self):
+        self.generation(indexes=())
+        status, lines, _ = self.main('--reference', self.reference(indexes=()))
+        for kind in sc.KINDS:
+            self.assertIn(f'EMPTY 7 L identifiers {kind}: 0 datapoints here and 0 in the reference: 0 identifiers here '
+                          f'and 0 in the reference {self.TEXT}', lines)
+        self.assertEqual(1, status)
+
+    def test_the_datapoints_of_the_reference_are_judged_when_there_is_none_here(self):
+        self.generation(indexes=())
+        status, lines, _ = self.main('--reference', self.reference())
+        for kind in sc.KINDS:
+            self.assertIn(f'PASS 7 L identifiers {kind}: 0 datapoints here and 3 in the reference: 0 identifiers here and '
+                          f'0 in the reference {self.TEXT}', lines)
 
 
 class JarTest(GenerationFixture):

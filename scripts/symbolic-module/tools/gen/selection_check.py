@@ -42,8 +42,9 @@ Checks (spec "Verification" 3, 4 and 7, and the amendments of the design):
                            rows that start with `assert` or `this.` have no reason). An excluded row is not eligible,
                            has no key and no rank and is not selected. The line counts the excluded rows by reason, and
                            the rows by origin (`inlinedFrom`: the signature of the helper method the assertion was
-                           copied from, null, or `<unknown>`); a row of unknown origin fails the line. Every row must have the field `inlinedFrom`: a census
-                           without it (the module before Task 20) is refused with one line, and nothing is checked;
+                           copied from, null, or `<unknown>`); a row of unknown origin fails the line. Every row must
+                           have the field `inlinedFrom`: a census without it (the module before Task 20) is refused
+                           with one line, and nothing is checked;
   origins                  every helper method a selected row is copied from (`inlinedFrom` is its signature) is a
                            record of `auxiliaryMethods` or `setupTearDownMethods` of the class record of its class here
                            (its name and the types of its parameters give the signature: arrays from `arrayLevel`, a
@@ -51,7 +52,8 @@ Checks (spec "Verification" 3, 4 and 7, and the amendments of the design):
                            type arguments), and that record has no body (design item 25); the rows of a class without a
                            class record here are not judged (said on the line); SKIP without a selected row from a helper;
   identifiers <kind>       every datapoint identifier, here and in the reference, is a split test case or the name of
-                           a census row of a test case left whole of its file;
+                           a census row of a test case left whole of its file; EMPTY when no datapoint was judged (here
+                           and in the reference; here only without a reference);
   only selected            no datapoint here belongs to a row that is not selected;
   new tests                (with --new-tests) no datapoint of another test, and every reference datapoint of a new
                            test is generated, except one for each row that is excluded (their number is on the line;
@@ -96,8 +98,12 @@ JUNIT_ASSERTIONS = ('assertAll', 'assertArrayEquals', 'assertDoesNotThrow', 'ass
                     'assertInstanceOf', 'assertIterableEquals', 'assertLinesMatch', 'assertNotEquals', 'assertNotNull',
                     'assertNotSame', 'assertNull', 'assertSame', 'assertThat', 'assertThrows', 'assertThrowsExactly',
                     'assertTimeout', 'assertTimeoutPreemptively', 'assertTrue', 'fail')
-# The first token of a target: a leading Java identifier, else the first character that is not white space
-FIRST_TOKEN = re.compile(r'\s*([A-Za-z_$][A-Za-z0-9_$]*|\S)')
+# Before the first token of a target, what the module's lexer (`JavaLexer.g4`) hides, its white space (space, tab, line
+# feed, carriage return, form feed) and a block or line comment, or drops, a character it has no rule for (an ASCII
+# control character other than its white space, `#`, `\`, a backtick)
+BEFORE_TOKEN = re.compile(r'[ \t\n\r\f]+|/\*.*?\*/|//[^\r\n]*|[\x00-\x08\x0b\x0e-\x1f\x7f#\\`]', re.DOTALL)
+# An identifier of the lexer: its letters are a-z, A-Z, `$`, `_` and every character above U+007F
+IDENTIFIER_TOKEN = re.compile(r'[A-Za-z_$\u0080-\U0010ffff][A-Za-z0-9_$\u0080-\U0010ffff]*')
 # The text of a line whose check compares with a reference, when none is given
 NO_REFERENCE = 'no reference'
 # The origin of a row whose test case the module could not match between its origins and the census (item 23)
@@ -322,13 +328,32 @@ def names_own_test_class(clazz, target):
 
 
 def first_token(target):
-    """The first token of a target as the tool takes it: a leading Java identifier (after white space), else the first
-    character that is not white space; None for a text of white space only. The module takes it with its ANTLR lexer
-    (`TestUtils.startsWithJUnitAssertion`): its token can be longer when the target does not start with an identifier
-    (a literal, an operator), but no such token is the name of a JUnit assertion, so `expected_excluded` decides as
-    the module does (an identifier with a letter outside ASCII is the one case the two can read differently)."""
-    match = FIRST_TOKEN.match(target)
-    return match.group(1) if match else None
+    """The first token of a target as the module's lexer takes it (`JavaLexer.g4` through `Antlr4Utils.tokenizeSnippet`,
+    which `TestUtils.startsWithJUnitAssertion` asks). What the lexer hides before it is passed over: its white space,
+    which is space, tab, line feed, carriage return and form feed only, and a block or line comment. So is what it
+    drops: a character it has no rule for, which is an ASCII control character other than its white space, `#`, `\\`
+    or a backtick. Then the token is an identifier, whose letters are a-z, A-Z, `$`, `_` and every character above
+    U+007F (U+00A0 included), else the first character. None when nothing is left.
+
+    Where the tool and the lexer differ:
+    (1) the lexer's token can be longer than the tool's: a literal (`"s"`, `1.5f`), an operator (`->`, `...`), the
+    keyword `non-sealed` (`non` here); neither token is then the name of a JUnit assertion, so the reason is the same;
+    (2) a target that starts, after what is passed over, with an unfinished string or character literal: the lexer
+    drops it and the character after it, if any, and goes on (`"x`, a line feed, `assertTrue(y);` starts with
+    `assertTrue` for it), while the tool takes `"` or `'`. This is the one case where the reason can differ; a target
+    printed by JavaParser never starts so;
+    (3) a lone high surrogate (U+D800 to U+DBFF), which no text read from a source file holds, is a letter here and
+    has no rule for the lexer."""
+    position = 0
+    while position < len(target):
+        hidden = BEFORE_TOKEN.match(target, position)
+        if not hidden:
+            break
+        position = hidden.end()
+    if position == len(target):
+        return None
+    identifier_ = IDENTIFIER_TOKEN.match(target, position)
+    return identifier_.group() if identifier_ else target[position]
 
 
 def expected_excluded(row):
@@ -492,8 +517,10 @@ def without_datapoint_verdict(statistics, computed):
     return 'PASS' if statistics == computed else 'FAIL'
 
 
-def identifiers_verdict(unknown):
-    return 'FAIL' if unknown else 'PASS'
+def identifiers_verdict(unknown, judged):
+    """`FAIL` for an identifier that is neither a split test case nor a test case left whole of the census, `EMPTY`
+    when no datapoint was judged."""
+    return 'FAIL' if unknown else 'EMPTY' if judged == 0 else 'PASS'
 
 
 def only_new_tests(datapoints, new_tests):
@@ -832,6 +859,9 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
             new_tests = {l.strip() for l in f if l.strip()}
     # The side of the reference is None without a reference
     per_kind_unknown = {'oracles': (None if reference is None else reference_oracles.unknown, here_oracles.unknown)}
+    # The number of datapoints the line `identifiers` judges, in the reference and here
+    per_kind_judged = {'oracles': (None if reference is None else sum(reference_oracles.keys.values()),
+                                   sum(here_oracles.keys.values()))}
     per_kind_cases = {'oracles': (None if reference is None else reference_cases, here_cases)}
     # The number of datapoints of each case, for the line "new tests" (test cases of one name: several per case)
     per_kind_counts = {'oracles': (None if reference is None else target_counts(reference_targets),
@@ -842,10 +872,12 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
             # `identifiers` and `only selected` (and `new tests`), as with a reference
             line('SKIP', f'selected {kind}', NO_REFERENCE)
             line('SKIP', f'class records {kind}', NO_REFERENCE)
-            here_counts, here_unknown = hash_case_counts(dataset_hashes(here_files[kind], jar)[0], rows)
+            here_hashes = dataset_hashes(here_files[kind], jar)[0]
+            here_counts, here_unknown = hash_case_counts(here_hashes, rows)
             per_kind_cases[kind] = (None, sorted(here_counts))
             per_kind_counts[kind] = (None, here_counts)
             per_kind_unknown[kind] = (None, here_unknown)
+            per_kind_judged[kind] = (None, len(here_hashes))
             continue
         if not reference_files[kind] or not here_files[kind]:
             line('FAIL', f'selected {kind}', f'{len(reference_files[kind])} reference files, '
@@ -869,16 +901,21 @@ def run(project, label, reference, new_tests_path, jar, seed=DEFAULT_SEED, max_r
         per_kind_cases[kind] = (sorted(reference_counts), sorted(here_counts))
         per_kind_counts[kind] = (reference_counts, here_counts)
         per_kind_unknown[kind] = (reference_unknown, here_unknown)
+        per_kind_judged[kind] = (len(reference_hashes), len(here_hashes))
 
+    neither = 'neither a split test case nor a test case left whole of the census'
     for kind, (reference_unknown, here_unknown) in per_kind_unknown.items():
+        reference_judged, here_judged = per_kind_judged[kind]
         if reference_unknown is None:
-            line(identifiers_verdict(here_unknown), f'identifiers {kind}',
-                 f'{len(here_unknown)} here neither a split test case nor a test case left whole of the census; '
-                 f'{NO_REFERENCE}' + _sample(here_unknown))
+            line(identifiers_verdict(here_unknown, here_judged), f'identifiers {kind}',
+                 f'{here_judged} datapoints here: {len(here_unknown)} identifiers {neither}; {NO_REFERENCE}'
+                 + _sample(here_unknown))
             continue
-        line(identifiers_verdict(reference_unknown + here_unknown), f'identifiers {kind}',
-             f'{len(here_unknown)} here and {len(reference_unknown)} in the reference neither a split test case nor a '
-             f'test case left whole of the census' + _sample(here_unknown) + _sample(reference_unknown))
+        line(identifiers_verdict(reference_unknown + here_unknown, reference_judged + here_judged),
+             f'identifiers {kind}',
+             f'{here_judged} datapoints here and {reference_judged} in the reference: {len(here_unknown)} identifiers '
+             f'here and {len(reference_unknown)} in the reference {neither}'
+             + _sample(here_unknown) + _sample(reference_unknown))
     for kind, (_, here_kind) in per_kind_cases.items():
         unselected = unselected_generated(rows, here_kind)
         line(only_selected_verdict(len(here_kind), len(unselected)), f'only selected {kind}',
