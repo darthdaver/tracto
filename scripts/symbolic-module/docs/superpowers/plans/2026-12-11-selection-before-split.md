@@ -1530,6 +1530,170 @@ the same functions.
 - [ ] **Step 6:** the numbers document: section "Leaks through the test class" written for the paper (what was
   measured, the three options and the choice, what is hidden, what is not, the limits); the ledger; commit; push.
 
+## Fourth follow-up round: three rules the author decided (2026-12-16)
+
+The author's answers of 2026-12-16 (spec, "Amendments of 2026-12-16", items 26-28): an oracle that does not start
+with a JUnit assertion is excluded in the census; the lists of the context of a token step are in the order of
+their names; a set-up or tear-down method is never a test case. Tasks 25-27 are the module, Task 28 the check
+tool, Task 29 the checks on the corpus (controller). Jar before this round: `tmp/gen/ab/sel5.jar` (code of
+978d7a75 = the code of HEAD, comments apart); 791 Java tests; Python `test_candidates_check.py` 153,
+`test_selection_check.py` 88, `test_new_tests.py` 4. The kept clones of the test projects are in
+`tmp/gen/corpus-clones` (the folder of the first run was removed on 2026-12-16).
+
+Values fixed by the spec for this round: the reason `not-a-junit-assertion`; the order of the reasons
+`test-case-left-whole`, `names-own-test-class`, `not-a-junit-assertion`; the two qualifiers removed whole,
+`org.junit.Assert.` and `org.junit.jupiter.api.Assertions.`; the order of the lists, `String.compareTo` on the key
+of the map.
+
+### Task 25: The census excludes an oracle that does not start with a JUnit assertion; a JUnit assertion written with its package is kept
+
+**Files:**
+- Modify: `src/main/java/star/tracto/preprocessing/utils/TestUtils.java` (`withoutAssertionClasses`, the new
+  function), `CensusRow.java` (the constant, the Javadoc of `excluded`), `OracleCensus.java` (`excluded(…)` and its
+  callers), `TokensUtils.java` (the two checks "Assertion do not start with JUnit api", lines about 431 and 892),
+  `docs/oracles-dataset-config.md` (the reasons)
+- Test: `OracleCensusTest.java`, `OracleSelectionTest.java` (or where `assertionsExcluded` is tested),
+  `TestUtilsNormalizeBehaviourTest.java` or the test class that holds the tests of `withoutAssertionClasses` /
+  `targetText`
+
+**Why:** spec item 26. On the corpus 544 of 74,816 rows do not start with a JUnit assertion name; 45 of them were
+selected and gave no tokens datapoint; 7 are JUnit assertions written with their package, which the removal of
+the class leaves as `org.junit.assertEquals(…)`.
+
+**Interfaces.**
+- `CensusRow`: `static final String NOT_A_JUNIT_ASSERTION = "not-a-junit-assertion";`
+- `TestUtils`: `static boolean startsWithJUnitAssertion(String target)`: the first token of
+  `Antlr4Utils.tokenizeSnippet(target)` is a name of `JUnitAssertionType` (`JUnitAssertionType.isJUnitAssertion`);
+  false for a text without token. The two checks of `TokensUtils` call it instead of
+  `JUnitAssertionType.fromString(tokens.get(0))` inside a `try`; their message and what they do after it stay.
+- `OracleCensus.excluded(…)`: a third reason, after the two it has: the target of the row does not
+  `startsWithJUnitAssertion`. The target judged is the text the row writes.
+- `TestUtils.withoutAssertionClasses`: the first two replacements also take the package when it is there:
+  `org.junit.Assert.` and `org.junit.jupiter.api.Assertions.` go away whole; their look-behind stays as it is.
+  The third replacement (Hamcrest) is not touched.
+
+- [ ] **Step 1: the failing tests.**
+  - `startsWithJUnitAssertion`: true for `assertEquals(1, x);`, `fail("no");`, `assertThat(x, is(1));`; false for
+    `DruidExceptionMatcher.assertThat(e, m);`, `this.assertThat(() -> x, cause);`, `assert bs.head() == E.V2;`,
+    `final IllegalStateException e = assertThrows(IllegalStateException.class, () -> f());`,
+    `softly.assertThat(x);`, `org.junit.assertEquals(1, x);`, the empty string.
+  - `withoutAssertionClasses`: `org.junit.Assert.assertEquals(1, x);` and
+    `org.junit.jupiter.api.Assertions.assertEquals(1, x);` give `assertEquals(1, x);`; `Assert.assertEquals(1, x);`
+    and `Assertions.assertTrue(b);` as today; `MyAssert.check(x);`, `org.testng.Assert.assertEquals(x, 1);` and
+    `org.hamcrest.MatcherAssert.assertThat(x, m);` exactly as today (write today's results as the expected values:
+    run the function of HEAD on them first).
+  - The census of a fixture class with five test cases: one JUnit oracle; `Helper.assertOk(x);` (a project class);
+    `assert x != null;`; `org.junit.jupiter.api.Assertions.assertEquals(1, x);`; an oracle that names its own test
+    class AND does not start with a JUnit assertion. Expected: rows 2 and 3 `excluded = "not-a-junit-assertion"`,
+    not eligible for the selection; row 4 has the target `assertEquals(1, x);` and is not excluded; row 5 has
+    `names-own-test-class` (the earlier reason wins); `assertionsExcluded` counts `not-a-junit-assertion: 2`.
+  - With a selection (`OraclesDatasetSelectionTest` or the nearest): a group whose only rows are excluded by the
+    new reason gives no datapoint and is not counted as a group of the selection.
+- [ ] **Step 2:** run them; they fail for the right reason.
+- [ ] **Step 3:** implement.
+- [ ] **Step 4:** the whole suite (`mvn -q test`, JDK 21): no test fewer than 791, 0 failures. Every existing
+  expected value that changes is listed in the report with the reason.
+- [ ] **Step 5:** `docs/oracles-dataset-config.md`: the third reason, where the reasons are listed; commit.
+
+### Task 26: A set-up or tear-down method is never a test case
+
+**Files:**
+- Modify: `TestUtils.java` (`isTestCase`, `distributeMethods`), `docs/oracles-dataset-config.md` or
+  `docs/contextual-information.md` where the kinds of methods of a test class are described
+- Test: `TestUtilsSplitTest.java` or the test class of `distributeMethods` / `isTestCase`; `TestClassScopeTest.java`
+
+**Why:** spec item 28. druid's `RunAllFullyWidgetTest.tearDown()` is `@AfterEach @Override` with assertions and is
+split as a test case.
+
+**Interfaces.** `TestUtils.isTestCase(MethodDeclaration)`: false for a method without a test annotation that has an
+annotation for which `JUnitAnnotationType.isSetUpTearDownAnnotation` is true. `distributeMethods`: such a method
+goes to the set-up and tear-down methods, whatever its other annotations; the test annotation is still asked first.
+
+- [ ] **Step 1: the failing tests.** A fixture class with: `@Test void a()`; `@AfterEach @Override public void
+  tearDown() { assertTrue(closed); }`; `@BeforeEach @Override public void setUpTest() { x = 1; }`; `@Override
+  public void testInherited() { assertEquals(1, x); }`; `@Override public void helper() { x = 2; }`;
+  `@Test @BeforeEach void odd() { assertTrue(true); }`. Expected: test cases `a`, `testInherited`, `odd`; set-up
+  and tear-down `tearDown`, `setUpTest`; auxiliary `helper`. `isTestCase` false for `tearDown` and `setUpTest`.
+  In `TestClassScopeTest`: `tearDown` is no test method of its class (offered and described; its body hidden
+  because it holds an assertion, item 25); the census of the class has no row for `tearDown`.
+- [ ] **Step 2:** run; fail for the right reason. **Step 3:** implement. **Step 4:** the whole suite, as in Task 25.
+- [ ] **Step 5:** the document; commit.
+
+### Task 27: The lists of the context of a token step are in the order of their names
+
+**Files:**
+- Modify: `TokensUtils.java` (`generateTokenStepContextualInfo`), `docs/contextual-information.md` (the order of
+  the lists)
+- Test: `IdentifiersOrderTest.java` or `ContextRecordsTest.java` (the nearest to this function)
+
+**Why:** spec item 27. The function walks `HashMap.values()` / `entrySet()` of maps keyed by a name; the order of
+the records follows the hashes of the names in the table.
+
+**Interfaces.** `generateTokenStepContextualInfo` keeps its signature. Every loop of the function over a map of the
+collector (`currentClasses`, `returnClasses`, `methods`, `constructors`, `fields`, `enums`) walks the entries in
+the order of their keys (`String.compareTo`); the elements of one entry in the order of its list. No other
+function changes; the maps stay `HashMap` (they are read elsewhere by key).
+
+- [ ] **Step 1: the failing test.** A collector whose maps hold keys in an order where the hash order differs from
+  the name order (for example the method names `zeta`, `alpha`, `Beta`, `b1`, and two overloads under `alpha`):
+  the records of `invokedMethods` come out as `Beta`, `alpha` (first overload), `alpha` (second), `b1`, `zeta`;
+  the same for the fields, the constructors, the enum constants and the two class lists. If a collector cannot be
+  built in a unit test, the test goes through the smallest existing fixture that reaches the function, and the
+  report says so.
+- [ ] **Step 2:** run; fail. **Step 3:** implement. **Step 4:** the whole suite; the expected values that change
+  are listed (they must change by the order of these lists only: say how that was checked).
+- [ ] **Step 5:** the document; commit. In the report: for each of the six lists, what the key of its map is and
+  which field of the written record holds it (the check on the corpus sorts the old lists by that field).
+
+### Task 28: The check tool knows the new reason and takes its reference explicitly
+
+**Files:**
+- Modify: `tools/gen/selection_check.py`, `tools/gen/test_selection_check.py`,
+  `docs/oracles-dataset-config.md` or the document of the tool if it names the default reference
+
+**Interfaces.**
+- `REASONS = (LEFT_WHOLE, OWN_TEST_CLASS, NOT_JUNIT)`, `NOT_JUNIT = 'not-a-junit-assertion'`. The reason a row
+  must have, from the row alone: the two of today first; else `not-a-junit-assertion` when the first token of
+  `target` (a leading Java identifier, else the first character that is not white space) is not one of the names
+  of `JUnitAssertionType`. The names are a tuple of the tool; a test reads
+  `src/main/java/star/tracto/data/enums/JUnitAssertionType.java` and fails when the tuple and the enum differ.
+- The line `excluded` reports the rows of each reason, and fails on a row with another value, on an excluded row
+  that is eligible or selected, on a row whose reason is not the one computed.
+- `--reference` is required (the default was the folder of the first run, removed on 2026-12-16): without it the
+  tool stops with a usage message, exit 2. `DEFAULT_REFERENCE` goes away.
+
+- [ ] **Step 1:** the failing tests (a census with the three reasons; a row with the wrong reason; a selected
+  excluded row; the enum test; the missing `--reference`). **Step 2:** run. **Step 3:** implement.
+- [ ] **Step 4:** `test_selection_check.py`, `test_candidates_check.py`, `test_new_tests.py` (project Python
+  `/Users/usi/repositories/tracto/.venv/bin/python`, `JAVA_HOME` = JDK 21): all pass. One real run, output in the
+  report: `selection_check.py 963617 sel5-on --reference tmp/gen/ab/sel5-off/963617/output` (a census of the code
+  before: the line `excluded` must FAIL on its rows that start with `assert` and name them).
+- [ ] **Step 5:** commit.
+
+### Task 29: The checks on the corpus again, and their record (controller)
+
+- [ ] **Step 1:** jar `tmp/gen/ab/sel6.jar` of the final code; the whole suite; the Python tests.
+- [ ] **Step 2 (census):** the 40 projects with the selection. Against the census of `sel5-on`: the rows that are
+  gone are rows of methods with a set-up or tear-down annotation (item 28), listed; the `target` differs only for
+  the rows of the qualified JUnit calls (7 expected); `excluded` = `not-a-junit-assertion` for exactly the rows
+  whose first token is no JUnit assertion name and that had no reason (537 + what the seven give back, counted);
+  every other difference of key, rank or selection is in a group that held such a row. `selection_check.py` on
+  every project.
+- [ ] **Step 3 (tokens stage and the new reason):** in the tokens logs of the selected runs the message "Assertion
+  do not start with JUnit api" appears for no selected row; the selected oracles without tokens datapoint are
+  counted again with their cause (84 before; the 45 of this cause must be gone).
+- [ ] **Step 4 (full runs, 38 projects):** every datapoint equals the datapoint of `sel5-off` with the lists of
+  item 27 sorted by the field Task 27 named (a streaming driver; a stable sort); the classes of items 26 and 28
+  are listed and read by hand. The oracles datasets and the normalized and split files: equal but for those
+  classes.
+- [ ] **Step 5:** the permanent one-folder checks (`candidates_check.py` folder against itself) on every dataset,
+  two at a time (`xargs -P 2`), druid alone: all at 0. The text scan of the full and the selected runs.
+- [ ] **Step 6:** a selected run against the full run of the same jar: equal on the selected oracles. The
+  regression corpus: statuses unchanged; the digests change (the order): accepted with the reason once Step 4 is
+  clean.
+- [ ] **Step 7:** `docs/issta2027-dataset-numbers.md` (the three rules, what each removed or changed, the
+  numbers); the ledger; commit.
+
 ## Notes for the executor
 
 - The identifiers of the first pass: a datapoint is `(file of the test class, test prefix identifier)`; the test

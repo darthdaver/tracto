@@ -692,6 +692,70 @@ datasets: no such record has a body; no datapoint has the text of its target in 
 one of before items 23 and 24, but for the test cases left whole. (5) A type nested in a test class: the candidates
 and the records that go away are its test methods.
 
+## Amendments of 2026-12-16: three rules the author decided (items 26-28)
+
+The author's answers of 2026-12-16 to the open points of the report on item 25: the oracles that are not JUnit
+assertions are excluded; the lists written in a hash order are sorted by name; a set-up or tear-down method is
+never a test case.
+
+26. **An oracle that does not start with a JUnit assertion is not generated.** The tokens stage builds the token
+    steps of a target only when its first token is the name of a JUnit assertion the module knows
+    (`JUnitAssertionType`: `assertEquals`, …, `assertThat`, `fail`); for any other target it writes an error and no
+    datapoint. Until now the census did not know: such a row could be selected, and its place in the selection was
+    lost. Measured on the 40 projects of the corpus (the census of the pass of 2026-12-15): 544 of 74,816 rows
+    (0.73%), 107 of them eligible, 45 selected (the 45 selected oracles "not a JUnit assertion call" of the 84
+    without tokens datapoint); 8 projects; 450 are copies from a helper (firebase: `TestEvent.assertEquals(…)`, 436
+    rows; druid: `DruidExceptionMatcher.assertThat(…)`, 72). The others: a call on `this` or on a variable
+    (`this.assertThat(…)`, `softly.assertThat(…)`, `snapshot.assertAll(…)`), a Java `assert` statement (6), a
+    declaration (`final IllegalStateException e = assertThrows(…)`, 1), a call of a project class.
+    - A row of the census is excluded with the reason `not-a-junit-assertion` when the first token of its target is
+      not the name of a `JUnitAssertionType`. The first token is taken as the tokens stage takes it
+      (`Antlr4Utils.tokenizeSnippet`), by ONE function that the census and the tokens stage both call. The check of
+      the tokens stage stays (a full run without a selection still meets such targets); with a selection it must
+      never fire.
+    - The reasons and their order (the first that applies is written): `test-case-left-whole`,
+      `names-own-test-class`, `not-a-junit-assertion`. The statistics count the new reason with the others
+      (`assertionsExcluded`).
+    - **A JUnit assertion written with its package is a JUnit assertion.** 7 of the 544 rows are
+      `org.junit.Assert.assertEquals(…)` or `org.junit.jupiter.api.Assertions.assertEquals(…)` in the source: the
+      function that removes the class of an assertion (`TestUtils.withoutAssertionClasses`, a text replacement)
+      removes `Assert.` and leaves `org.junit.assertEquals(…)`, which is no Java. It now removes the whole
+      qualifier for these two classes (`org.junit.Assert.`, `org.junit.jupiter.api.Assertions.`), in the target
+      and in the method bodies it is applied to. Nothing else of that function changes. Such a row is then an
+      ordinary JUnit row; whether it gets its tokens datapoint is seen in the check on the corpus, and reported.
+    - Cost, measured: 107 eligible rows leave the selection; the 45 selected ones are replaced by other rows of
+      their groups (a group that held only such rows disappears: counted in the check).
+27. **The lists of the context of a token step are written in the order of their names.**
+    `TokensUtils.generateTokenStepContextualInfo` fills `invokedMethods`, `invokedConstructors`, `fields` and
+    `enumConstants` (and `currentClasses`, `returnClasses`) by walking hash maps keyed by a name: the order of the
+    records is the order of the hashes of the names in the map, which moved for 62% of the datapoints when the
+    generated classes got a shorter name (the check of the rename, 2026-12-15), though no content changed. Every
+    list this function fills from a map is now written in the order of the keys of the map (`String.compareTo`:
+    the same on every machine and locale), and the records of one key in the order they have today. The dataset and
+    the inference use the same function. The candidates of a step are not touched (their order has been fixed
+    since Steps 21, 24, 51 and item 12). Check: every datapoint of the corpus equals the datapoint of before with
+    these lists sorted in this way (a stable sort by the name of the record), and nothing else differs.
+28. **A set-up or tear-down method is never a test case.** `TestUtils.isTestCase` takes a method annotated with
+    `@Override`, without a test annotation, for an overriding test case when its name holds `test` or it has an
+    assertion; `distributeMethods` asks this before it looks at the set-up and tear-down annotations. So druid's
+    `RunAllFullyWidgetTest.tearDown()` (`@AfterEach @Override`, with assertions) is split as a test case (2
+    selected datapoints on the corpus). Now a method with a set-up or tear-down annotation
+    (`JUnitAnnotationType.isSetUpTearDownAnnotation`) and no test annotation is a set-up or tear-down method,
+    whatever its other annotations, its name and its body: `isTestCase` answers no, and `distributeMethods` puts
+    it in the set-up and tear-down methods. A method with a test annotation stays a test case (as today, even
+    with a second annotation). Its record stays in `setupTearDownMethods`, without body when it holds an assertion
+    (item 25); it is no test method of its class for the tokens stage (`TestClassScope` asks `isTestCase`).
+
+**Verification of items 26-28** (on the 40 projects, against the pass of 2026-12-15, constant identity hash).
+(1) The census: the same rows but those of the methods of item 28, which are gone; the same `target` but for the
+rows of the seven qualified JUnit calls; `excluded` is the new reason exactly for the rows whose first token is no
+JUnit assertion name and that have no earlier reason; every key, rank and selection that changes belongs to a
+group that held such a row, a row of the seven, or a row of item 28. (2) With the selection, no selected oracle is
+refused by the tokens stage for this reason (the message "Assertion do not start with JUnit api": 0 for selected
+rows). (3) Full runs: every datapoint equals the one of before with the lists of item 27 sorted; the classes
+touched by items 26 and 28 are listed and read. (4) The permanent checks of the datasets (the own test class, the
+hidden bodies) at 0, as before. (5) A selected run equals the full run of the same code on the selected oracles.
+
 ## Decisions and who made them
 
 - The author (2026-12-11): the groups (assertion method and kinds of arguments), a random choice with a seed, at
@@ -735,3 +799,16 @@ and the records that go away are its test methods.
   for the experiment and validation projects at generation time; every oracle of their new tests is generated and
   the choice is made at evaluation time. (On 2026-12-11 I had first proposed the ranks 1–10 among their targets; the
   review of this document showed that it would contradict those decisions.)
+
+- The author (2026-12-16), on the open points of the report on item 25: the oracles that are not JUnit assertions
+  are excluded ("Yes"); the three lists in hash order are sorted by name ("ok, I agree"); a set-up or tear-down
+  method is never a test case ("I agree"); a fixed line ending for the generated files and no carriage return in
+  the Javadoc texts, in part 3 ("Ok, I trust you"); everything of the earlier runs is removed and the final run
+  starts from a sterile environment.
+- My calls on 2026-12-16, for the author to check: "not a JUnit assertion" is decided by the first token of the
+  target, as the tokens stage decides it (so `this.assertThat(…)`, a Java `assert` statement and a declaration
+  with `assertThrows` are excluded too); a JUnit assertion written with its package is kept, by repairing the
+  removal of its qualifier (7 rows on the corpus); every list of the context that is filled from a hash map is
+  sorted, not only the three that were seen to move (`invokedConstructors`, `currentClasses`, `returnClasses` are
+  filled the same way); the order is the one of `String.compareTo`; a set-up or tear-down annotation wins over
+  `@Override`, a test annotation wins over both.
