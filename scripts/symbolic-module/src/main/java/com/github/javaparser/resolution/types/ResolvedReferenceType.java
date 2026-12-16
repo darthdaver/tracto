@@ -581,7 +581,6 @@ public abstract class ResolvedReferenceType
     private static final ThreadLocal<List<ResolvedReferenceType[]>> BOUND_COMPARISONS_IN_PROGRESS =
             ThreadLocal.withInitial(ArrayList::new);
     // TRACTO: end of the field added for issue 3433
-
     private static List<ResolvedType> deriveParams(ResolvedReferenceTypeDeclaration typeDeclaration) {
         if (typeDeclaration == null) {
             throw new IllegalArgumentException("TypeDeclaration is not expected to be null");

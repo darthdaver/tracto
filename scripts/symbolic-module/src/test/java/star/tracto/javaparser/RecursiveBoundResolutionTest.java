@@ -8,6 +8,7 @@ import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -83,5 +84,14 @@ class RecursiveBoundResolutionTest {
                 }
                 """;
         assertEquals("java.util.EnumSet.noneOf(java.lang.Class<E>)", firstCallSignature(source));
+    }
+
+    /** The class JavaParser's resolver uses is the module's copy (it declares the field the correction added). */
+    @Test
+    void theCopyOfResolvedReferenceTypeIsTheClassUnderTest() {
+        assertDoesNotThrow(
+                () -> com.github.javaparser.resolution.types.ResolvedReferenceType.class
+                        .getDeclaredField("BOUND_COMPARISONS_IN_PROGRESS"),
+                "the tests are not running against the module's copy of ResolvedReferenceType");
     }
 }
