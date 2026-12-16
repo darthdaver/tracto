@@ -188,8 +188,9 @@ depending on where the blocks of its reader fall; the Javadoc of a CRLF source c
   (c) A method whose body holds a block comment and a text block, in a CRLF source: its `body` holds no `\r`.
   (d) `withoutCarriageReturns`: `"a\r\nb\rc\n"` gives `"a\nb\nc\n"`; `null` gives `null`.
   (e) `test_cr_check.py`: a folder with a clean file and dataset: exit 0; one `0x0D` in a `.java` file: exit 1 and
-  the file named; `"a\\rb"` in a JSON file (an escaped CR): exit 1; `"a\\\\rb"` (an escaped backslash, then `r`):
-  exit 0; an empty folder: exit 2.
+  the file named; a JSON file whose bytes are `"a\rb"` (one backslash and `r`: an escaped CR): exit 1; one whose
+  bytes are `"a\\rb"` (two backslashes and `r`: an escaped backslash, then the letter r): exit 0; an empty folder:
+  exit 2.
 - [ ] **Step 2:** run them; they fail for the right reason (say which of (a)-(c) already pass: the bodies are
   expected to).
 - [ ] **Step 3:** implement.
