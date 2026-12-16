@@ -371,6 +371,21 @@ class OracleCensusTest {
         assertEquals(List.of(), census.classesNotListed());
     }
 
+    /**
+     * Design item 28 concerns the eight life-cycle annotations only: overriding test cases with another JUnit annotation
+     * that is not a test annotation are listed as before: {@code testTagged} and {@code testNamed} have their rows; the
+     * ignored {@code testOff} has none (as any ignored test case).
+     */
+    @Test
+    void anOverridingTestCaseWithAnotherJUnitAnnotationIsListedAsBefore() throws IOException {
+        OracleCensus.Census census = list(TestUtilsSplitTest.OVERRIDE_WITH_OTHER_JUNIT_ANNOTATIONS);
+
+        assertEquals(List.of("testTagged", "testNamed"), census.rows().stream().map(CensusRow::test).toList());
+        assertEquals(List.of(0, 1), census.rows().stream().map(CensusRow::testOrdinal).toList());
+        assertEquals(List.of(), census.testCasesNotListed());
+        assertEquals(List.of(), census.classesNotListed());
+    }
+
     @Test
     void aTestCaseTheSplitterRefusesIsSkippedAndCounted() throws IOException {
         Pair<Path, Path> pair = normalized("""

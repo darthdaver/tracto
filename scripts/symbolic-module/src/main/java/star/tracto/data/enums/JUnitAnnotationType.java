@@ -70,4 +70,21 @@ public enum JUnitAnnotationType {
     public static boolean isSetUpTearDownAnnotation(String annotationName) {
         return isJunitAnnotation(annotationName) && !isTestAnnotation(annotationName);
     }
+
+    /**
+     * Whether an annotation, given by its simple name, is one of the eight life-cycle annotations of JUnit 4 and 5:
+     * {@code @Before}, {@code @After}, {@code @BeforeClass}, {@code @AfterClass}, {@code @BeforeEach},
+     * {@code @AfterEach}, {@code @BeforeAll}, {@code @AfterAll}. A method with one of them and without a test annotation
+     * is a set-up or tear-down method, never a test case (design item 28). Unlike {@link #isSetUpTearDownAnnotation},
+     * which is true for every JUnit annotation that is not a test annotation ({@code @Disabled}, {@code @Tag}, …).
+     *
+     * @param annotationName the simple name of an annotation
+     * @return whether it is a life-cycle annotation
+     */
+    public static boolean isLifecycleAnnotation(String annotationName) {
+        return annotationName.equals(BEFORE.getAnnotationName()) || annotationName.equals(AFTER.getAnnotationName())
+                || annotationName.equals(BEFORE_CLASS.getAnnotationName()) || annotationName.equals(AFTER_CLASS.getAnnotationName())
+                || annotationName.equals(BEFORE_EACH.getAnnotationName()) || annotationName.equals(AFTER_EACH.getAnnotationName())
+                || annotationName.equals(BEFORE_ALL.getAnnotationName()) || annotationName.equals(AFTER_ALL.getAnnotationName());
+    }
 }

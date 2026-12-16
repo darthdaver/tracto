@@ -1021,10 +1021,10 @@ class TestUtilsSplitTest {
             """;
 
     /**
-     * Design item 28: a method with a set-up or tear-down annotation and no test annotation is a set-up or tear-down
-     * method, whatever its other annotations ({@code @Override}), its name and its body; a test annotation is still asked
-     * first. Before, {@code @Override} was asked before the set-up and tear-down annotations: {@code tearDown}, which
-     * holds an assertion, was a test case, and {@code setUpTest} an auxiliary method.
+     * Design item 28: a method with a life-cycle annotation ({@code @BeforeEach}, {@code @AfterEach}, …) and no test
+     * annotation is a set-up or tear-down method, whatever its other annotations ({@code @Override}), its name and its
+     * body; a test annotation is still asked first. Before, {@code @Override} was asked before the set-up and tear-down
+     * annotations: {@code tearDown}, which holds an assertion, was a test case, and {@code setUpTest} an auxiliary method.
      */
     @Test
     void aSetUpOrTearDownMethodIsNeverATestCase() {
@@ -1064,6 +1064,84 @@ class TestUtilsSplitTest {
                     .map(MethodDeclaration::getNameAsString).toList(), file.toString());
             assertEquals(tearDown, methodSource(file, "tearDown"), file.toString());
             assertEquals(setUpTest, methodSource(file, "setUpTest"), file.toString());
+        }
+    }
+
+    /**
+     * The members of a test class with overriding test cases (no test annotation) that carry another JUnit annotation,
+     * which is not a life-cycle annotation (design item 28, ruling on Task 26): they are classified as before item 28.
+     */
+    static final String OVERRIDE_WITH_OTHER_JUNIT_ANNOTATIONS = """
+            int x;
+
+            @Override
+            @Tag("slow")
+            public void testTagged() {
+                assertEquals(1, x);
+            }
+
+            @Override
+            @DisplayName("named")
+            public void testNamed() {
+                assertEquals(1, x);
+            }
+
+            @Override
+            @Disabled
+            public void testOff() {
+                assertEquals(1, x);
+            }
+            """;
+
+    /**
+     * Design item 28 concerns the eight life-cycle annotations only: an overriding method with another JUnit annotation
+     * that is not a test annotation ({@code @Tag}, {@code @DisplayName}, {@code @Disabled}) is classified as before
+     * (commit 100ac696): a test case by {@code @Override} and its name. {@code testOff} is an ignored test case: a test
+     * case that the split keeps as it is and the census does not list. With the first version of item 28 (every JUnit
+     * annotation that is not a test annotation), the three were set-up or tear-down methods.
+     */
+    @Test
+    void anOverridingTestCaseWithAnotherJUnitAnnotationIsATestCaseAsBefore() {
+        List<MethodDeclaration> methods = StaticJavaParser.parse("class ShapesTest {\n" + OVERRIDE_WITH_OTHER_JUNIT_ANNOTATIONS + "\n}")
+                .findAll(MethodDeclaration.class);
+
+        Triplet<List<MethodDeclaration>, HashMap<String, MethodDeclaration>, HashMap<String, MethodDeclaration>> distribution =
+                TestUtils.distributeMethods(methods);
+
+        assertEquals(List.of("testTagged", "testNamed", "testOff"),
+                distribution.getValue0().stream().map(MethodDeclaration::getNameAsString).toList());
+        assertEquals(Set.of(), distribution.getValue1().keySet());
+        assertEquals(Set.of(), distribution.getValue2().keySet());
+        Map<String, Boolean> isTestCase = new TreeMap<>();
+        Map<String, TestCaseSplitter.Treatment> treatments = new TreeMap<>();
+        for (MethodDeclaration method : methods) {
+            isTestCase.put(method.getNameAsString(), TestUtils.isTestCase(method));
+            treatments.put(method.getNameAsString(), TestCaseSplitter.treatmentOf(method));
+        }
+        assertEquals(Map.of("testTagged", true, "testNamed", true, "testOff", true), isTestCase);
+        assertEquals(Map.of("testTagged", TestCaseSplitter.Treatment.SPLIT, "testNamed", TestCaseSplitter.Treatment.SPLIT,
+                "testOff", TestCaseSplitter.Treatment.IGNORED), treatments);
+    }
+
+    /**
+     * The same in the split, as before item 28: {@code testTagged} and {@code testNamed} are split, each with the stub of
+     * an overriding test case; the ignored {@code testOff} is kept as it is.
+     */
+    @Test
+    void anOverridingTestCaseWithAnotherJUnitAnnotationIsSplitAsBefore() throws IOException {
+        Pair<Path, Path> result = split(FixtureRepo.CONFIG, OVERRIDE_WITH_OTHER_JUNIT_ANNOTATIONS);
+
+        String testOff = methodSource(StaticJavaParser.parse("class ShapesTest {\n" + OVERRIDE_WITH_OTHER_JUNIT_ANNOTATIONS + "\n}"),
+                "testOff");
+        for (Path file : List.of(result.getValue0(), result.getValue1())) {
+            CompilationUnit cu = StaticJavaParser.parse(file);
+            assertEquals(List.of("testTagged", "testTagged_split_0", "testNamed", "testNamed_split_0", "testOff"),
+                    cu.findAll(MethodDeclaration.class).stream().map(MethodDeclaration::getNameAsString).toList(), file.toString());
+            assertTrue(TestCaseSplitter.isOverrideStub(cu.findFirst(MethodDeclaration.class,
+                    method -> method.getNameAsString().equals("testTagged")).orElseThrow()), file.toString());
+            assertTrue(TestCaseSplitter.isOverrideStub(cu.findFirst(MethodDeclaration.class,
+                    method -> method.getNameAsString().equals("testNamed")).orElseThrow()), file.toString());
+            assertEquals(testOff, methodSource(file, "testOff"), file.toString());
         }
     }
 

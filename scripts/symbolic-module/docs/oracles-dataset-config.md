@@ -82,13 +82,17 @@ To understand the keys, it helps to know the three phases of `OraclesDataset.gen
 phases sort the methods of the test class into three lists, which are also the three lists of the class record
 (`testCases`, `setupTearDownMethods`, `auxiliaryMethods`), asking in this order: a method with a test annotation
 (`@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory`, `@TestTemplate`) and a body is a test case, whatever
-its other annotations; a method with another JUnit annotation (`@BeforeEach`, `@AfterEach`, `@Before`, `@After`, …;
-the rule takes every JUnit annotation that is not a test annotation, `@Disabled` and `@Tag` included) is a set-up or
-tear-down method, whatever its other annotations, its name and its body; a method with `@Override` and a body is a test
-case (it overrides a test case of the superclass without its own test annotation) when its name holds `test` or it has
-an assertion; every other method is an auxiliary method. Since 2026-12-16 (design item 28) the set-up and tear-down
-annotations are asked before `@Override`: before, a method like druid's `RunAllFullyWidgetTest.tearDown()`
-(`@AfterEach @Override`, with assertions) was a test case, split and listed by the census. Only the test cases are
+its other annotations; a method with one of the eight life-cycle annotations (`@Before`, `@BeforeEach`, `@BeforeAll`,
+`@BeforeClass`, `@After`, `@AfterEach`, `@AfterAll`, `@AfterClass`: `JUnitAnnotationType.isLifecycleAnnotation`) is a
+set-up or tear-down method, whatever its other annotations, its name and its body; a method with `@Override` and a body
+is a test case (it overrides a test case of the superclass without its own test annotation) when its name holds `test`
+or it has an assertion, and an auxiliary method otherwise, whatever its other annotations (`@Tag`, `@DisplayName`,
+`@Disabled`, …: an `@Override @Disabled` test case is an ignored test case); a method with another JUnit annotation that
+is not a test annotation (`@Disabled`, `@Tag`, …, without `@Override`) is a set-up or tear-down method; every other
+method is an auxiliary method. Since 2026-12-16 (design item 28) the life-cycle annotations are asked before
+`@Override`: before, a method like druid's `RunAllFullyWidgetTest.tearDown()` (`@AfterEach @Override`, with assertions)
+was a test case, split and listed by the census. The other JUnit annotations are asked after `@Override`, as before, so
+an overriding test case with one of them is classified as before. Only the test cases are
 normalized, split and listed by the census; the tokens stage leaves them out of the candidates and of the context of
 their own class (`TestClassScope.isTestMethodOfTestClass` asks `isTestCase`), while a set-up or tear-down method is
 offered and described, without its body when it holds an assertion (below).
@@ -377,8 +381,8 @@ test position and index. Its fields: `class`, `file` (the path in the repository
 `testOrdinal` (the position of the test case in its class: it tells two test cases with one name apart), `index` (the
 N of `<test>_split_N`), `target`, `group`, `variant`, `eligible`, `excluded`, `inlinedFrom`, `key`, `rank`, `selected`.
 An ignored test case (`@Ignore`, `@Disabled`) has no row, and neither has a set-up or tear-down method, also when it is
-annotated with `@Override` and holds an assertion (it is no test case, see "Which methods of a test class are test
-cases" above). A test case annotated with `@Override` that is not `void` or
+annotated with `@Override` and a life-cycle annotation and holds an assertion (it is no test case, see "Which methods of
+a test class are test cases" above). A test case annotated with `@Override` that is not `void` or
 has parameters is not split: a full run builds one datapoint for its last assertion, named `<test>`; the census lists
 that assertion as one row with the index `-1` (excluded, see below).
 

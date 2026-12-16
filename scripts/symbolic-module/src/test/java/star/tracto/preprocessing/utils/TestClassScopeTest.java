@@ -571,6 +571,31 @@ class TestClassScopeTest {
     }
 
     /**
+     * Design item 28 concerns the eight life-cycle annotations only: an overriding test case with another JUnit
+     * annotation that is not a test annotation ({@code @Tag}, {@code @DisplayName}, {@code @Disabled}) is a test method of
+     * its class as before (rule (b); the ignored {@code testOff} too: the split does not leave it whole): neither offered
+     * nor described.
+     */
+    @Test
+    void anOverridingTestCaseWithAnotherJUnitAnnotationIsATestMethodOfItsClassAsBefore() throws IOException {
+        write("tests/FooTest.java", """
+                package tests;
+                public class FooTest extends missing.MissingBase {
+                %s
+                }
+                """.formatted(TestUtilsSplitTest.OVERRIDE_WITH_OTHER_JUNIT_ANNOTATIONS));
+        TypeDeclaration<?> testClass = parse("tests/FooTest.java");
+        Map<String, Boolean> testMethods = new TreeMap<>();
+        testClass.getMethods().forEach(method -> testMethods.put(method.getNameAsString(),
+                TestClassScope.isTestMethodOfTestClass(method, Optional.empty())));
+
+        assertEquals(Map.of("testTagged", true, "testNamed", true, "testOff", true), testMethods);
+        assertEquals(List.of(), methodNames(TestClassScope.methodsOneByOne(testClass, Optional.empty())).stream()
+                .filter(testMethods::containsKey).toList());
+        assertEquals(List.of(), TestUtils.processTestClassForContextualInfo(testClass, Optional.empty()).methods());
+    }
+
+    /**
      * The same decision given the names of the forms of the test class, as the tokens stage gives them (computed once
      * for the datapoints of a test class).
      */

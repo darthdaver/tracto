@@ -3308,13 +3308,18 @@ public class TestUtils {
      *     <li>Test cases: methods with a body annotated with a test annotation ({@code @Test}, …;
      *     {@link JUnitAnnotationType#isTestAnnotation}), whatever their other annotations. A method with a test
      *     annotation and without a body is in no category</li>
-     *     <li>Setup and tear down methods: the other methods annotated with @Before, @BeforeEach, @After, @AfterEach, etc.
-     *     ({@link JUnitAnnotationType#isSetUpTearDownAnnotation}: any JUnit annotation that is not a test annotation, so
-     *     also {@code @Disabled}, {@code @Tag}, …), whatever their other annotations, their name and their body: also
-     *     with {@code @Override} (design item 28; before, {@code @Override} was asked first and such a method
+     *     <li>Setup and tear down methods: the other methods annotated with one of the eight life-cycle annotations
+     *     (@Before, @BeforeEach, @BeforeAll, @BeforeClass, @After, @AfterEach, @AfterAll, @AfterClass;
+     *     {@link JUnitAnnotationType#isLifecycleAnnotation}), whatever their other annotations, their name and their
+     *     body: also with {@code @Override} (design item 28; before, {@code @Override} was asked first and such a method
      *     with an assertion or {@code test} in its name was a test case, otherwise an auxiliary method)</li>
      *     <li>Test cases too (overriding a test case of the superclass): the other methods annotated with
-     *     {@code @Override} that {@link #isTestCase} takes for test cases; the others are auxiliary methods</li>
+     *     {@code @Override} that {@link #isTestCase} takes for test cases; the others are auxiliary methods. So an
+     *     overriding method with another JUnit annotation ({@code @Tag}, {@code @Disabled}, …) is classified as before
+     *     item 28</li>
+     *     <li>Setup and tear down methods too: the other methods with a JUnit annotation that is not a test annotation
+     *     ({@link JUnitAnnotationType#isSetUpTearDownAnnotation}: also {@code @Disabled}, {@code @Tag}, …), as before
+     *     item 28</li>
      *     <li>Auxiliary methods: the other methods (can contain assertions or procedures shared by multiple methods)</li>
      * </ul>
      *
@@ -3339,7 +3344,7 @@ public class TestUtils {
                     if (isTestCase(method)) {
                         testCases.add(method);
                     }
-                } else if (hasSetUpTearDownAnnotation(method)) {
+                } else if (hasLifecycleAnnotation(method)) {
                     // Before @Override: a set-up or tear-down method is never a test case (design item 28)
                     setUpTearDownMethods.put(method.getSignature().asString(), method);
                 } else if (methodAnnotations.stream().anyMatch(a -> a.getName().getIdentifier().equals("Override"))) {
@@ -3348,6 +3353,8 @@ public class TestUtils {
                     } else {
                         auxiliaryMethods.put(method.getSignature().asString(), method);
                     }
+                } else if (methodAnnotations.stream().anyMatch(a -> JUnitAnnotationType.isSetUpTearDownAnnotation(a.getName().getIdentifier()))) {
+                    setUpTearDownMethods.put(method.getSignature().asString(), method);
                 } else {
                     auxiliaryMethods.put(method.getSignature().asString(), method);
                 }
@@ -3362,10 +3369,12 @@ public class TestUtils {
      * Whether a method of a test class is a test case ({@link #distributeMethods}): a method with a body annotated with a
      * test annotation of JUnit ({@link JUnitAnnotationType#isTestAnnotation}), whatever its other annotations; or a
      * method with a body annotated with {@code @Override} (a test case of the superclass overridden without its own test
-     * annotation) whose name holds {@code test} or that has an assertion, unless it has a set-up or tear-down annotation
-     * ({@link JUnitAnnotationType#isSetUpTearDownAnnotation}): a set-up or tear-down method is never a test case,
-     * whatever its other annotations, its name and its body (design item 28; before, an {@code @AfterEach @Override}
-     * method with an assertion was a test case). The tokens stage leaves the test cases of the own test class of a
+     * annotation) whose name holds {@code test} or that has an assertion, unless it has one of the eight life-cycle
+     * annotations ({@link JUnitAnnotationType#isLifecycleAnnotation}: {@code @Before}, {@code @BeforeEach},
+     * {@code @After}, …): a set-up or tear-down method is never a test case, whatever its other annotations, its name
+     * and its body (design item 28; before, an {@code @AfterEach @Override} method with an assertion was a test case).
+     * Another JUnit annotation that is not a test annotation ({@code @Tag}, {@code @Disabled}, …) changes nothing. The
+     * tokens stage leaves the test cases of the own test class of a
      * datapoint out of its candidates and of its contextual information (Step 56,
      * {@link TestClassScope#isTestMethodOfTestClass}).
      *
@@ -3381,7 +3390,7 @@ public class TestUtils {
             //      instead of discard the test method
             return true;
         }
-        if (hasSetUpTearDownAnnotation(method)) {
+        if (hasLifecycleAnnotation(method)) {
             return false;
         }
         return method.getAnnotations().stream().anyMatch(a -> a.getName().getIdentifier().equals("Override"))
@@ -3394,10 +3403,10 @@ public class TestUtils {
     }
 
     /**
-     * Whether a method is annotated with a set-up or tear-down annotation of JUnit
-     * ({@link JUnitAnnotationType#isSetUpTearDownAnnotation}).
+     * Whether a method is annotated with one of the eight life-cycle annotations of JUnit
+     * ({@link JUnitAnnotationType#isLifecycleAnnotation}: {@code @Before}, {@code @BeforeEach}, {@code @After}, …).
      */
-    private static boolean hasSetUpTearDownAnnotation(MethodDeclaration method) {
-        return method.getAnnotations().stream().anyMatch(a -> JUnitAnnotationType.isSetUpTearDownAnnotation(a.getName().getIdentifier()));
+    private static boolean hasLifecycleAnnotation(MethodDeclaration method) {
+        return method.getAnnotations().stream().anyMatch(a -> JUnitAnnotationType.isLifecycleAnnotation(a.getName().getIdentifier()));
     }
 }

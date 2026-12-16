@@ -180,8 +180,8 @@ final class TestClassScope {
      * <ol>
      *   <li>a test annotation ({@link #isTestMethod});</li>
      *   <li>a test case for the oracles stage ({@link TestUtils#isTestCase}: also {@code @Override} with a body and a
-     *       name that holds {@code test} or an assertion, but never a method with a set-up or tear-down annotation,
-     *       design item 28) that the split does not leave whole
+     *       name that holds {@code test} or an assertion, but never a method with one of the eight life-cycle
+     *       annotations, {@code @BeforeEach}, {@code @AfterEach}, …, design item 28) that the split does not leave whole
      *       ({@link TestCaseSplitter#treatmentOf} is not {@link TestCaseSplitter.Treatment#LEFT_WHOLE}). A method left
      *       whole ({@code @Override} only, not {@code void} or with parameters) is a helper that the tests of the class
      *       call: before (Step 56 as first built), it was hidden from every datapoint of the class, and an oracle that
