@@ -81,6 +81,42 @@ defect may change.
   `getFunctionalMethod`. I prepare both texts; they are posted from the author's account only with the author's
   OK at that moment.
 
+## Amendments of 2026-12-16: two additions the author approved, and one defect to look at
+
+The author, 2026-12-16, on the two additions proposed with the report of part 1 ("Ok, I trust you"):
+
+A1. **No carriage return in a generated file.** The module prints a test class, renames it, parses the text again
+    and writes it. JavaParser sets the line ending of a compilation unit by counting CR, LF and CRLF while it reads
+    the text in blocks (`LineEndingProcessingProvider`); a CRLF whose CR is the last character of a block is not
+    counted as CRLF, the unit is then taken as mixed, and the file is written with another line ending than its
+    source. Which file is hit depends on where the blocks fall, so on the length of the text: when the generated
+    classes got a shorter name, two generated files of one project (3269075, sources with CRLF) changed their line
+    endings and nothing else. Every file the module generates (the normalized class, the split class, the prefix
+    class) is now written with LF line endings, whatever its source has: a CRLF or a lone CR of the printed text
+    becomes LF when the file is written. The original files of the repository are not touched.
+A2. **No carriage return in a text of a dataset.** The bodies of the method records are printed by the module and
+    have LF; the raw text of a Javadoc comment of a CRLF source carries its CR into the datasets (405 texts in the
+    oracles dataset of 3269075; 50,848 escaped CR in its tokens dataset). Every text the module writes into a
+    datapoint or a class record (Javadoc, bodies, signatures, declarators, annotations, targets) holds no CR:
+    CRLF and a lone CR become LF where the text is taken. The builder finds every source of such a text (the
+    Javadoc is the known one; a block comment inside a printed body is to be checked).
+    Check for A1 and A2 on the corpus, against the outputs of the jar before: no generated file and no dataset of
+    the new jar holds a CR; every file and every dataset equals the one of before once the CRs of the one of before
+    are removed (a CRLF as LF); the projects where something differs are listed (expected: those with CRLF
+    sources). A permanent check for the final run: a dataset with a CR is reported.
+A3. **A class without a package (to reproduce first).** Noticed during the review of the round of 2026-12-16
+    (`task-27-report.md`, section 6), not reproduced in the module: building the record of a top-level class in
+    the default package may throw (`substring(0, -1)` on its qualified name); in the class lists of a token step
+    the datapoint would be lost, in the fields list the field silently dropped. A test first, through the
+    smallest fixture that reaches the record of such a class (a test class without `package`, and a field whose
+    type is a class without package). If it fails: the record is built with an empty package, and the test
+    passes. If it cannot be reproduced: the test stays as a guard and the report says why the path is not reached.
+
+The checks of the design above are run on the corpus as it is on 2026-12-16: 38 projects, firebase and druid, with
+the jar of the round of 2026-12-16 (`tmp/gen/ab/sel6.jar`, design items 26-28 of part 1) as the jar before. The two
+projects of the first pass (membrane/api-gateway, vespa-engine/vespa) are cloned again at their commits of the
+target list: everything of the first run was removed on 2026-12-16 (the author: a sterile environment).
+
 ## Left to the builder
 
 The exact change of `FunctionalInterfaceLogic`; where the version test reads the version from; the name of the
@@ -89,5 +125,9 @@ two-hash tool and the size of its sample.
 ## Decisions and who made them
 
 - The author (2026-12-14): the corrected copy and the upstream report ("I trust your choice").
+- The author (2026-12-16): the two additions (A1, A2: "Ok, I trust you"); the plans may be executed ("proceed with
+  all the changes").
+- My calls on 2026-12-16, for the author to check: LF as the one line ending; A2 as "no CR in any text of a
+  dataset", not only in the Javadoc; A3 added (a test first).
 - My calls, for the author to check: the protections stay (constant hash, the catch); the corrections are checked
   by "only the failing calls change"; the two first-pass projects are run again as part of this work.

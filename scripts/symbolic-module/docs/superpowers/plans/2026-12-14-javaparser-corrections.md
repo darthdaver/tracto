@@ -5,6 +5,8 @@
 
 **Goal:** the module carries corrected copies of two JavaParser 3.28.2 classes, so that a comparison of generic types
 always ends and the functional method of an interface does not depend on the identity hash.
+Added on 2026-12-16 (spec, "Amendments of 2026-12-16", A1-A3): no generated file and no text of a dataset holds a
+carriage return; a class without a package gets its record.
 
 **Architecture:** the source of each class as released in 3.28.2 is placed under `src/main/java` with the same
 package and name; the module's compiled class takes the place of JavaParser's in the tests and in the assembled
@@ -146,7 +148,80 @@ the default hash, 0 with `-XX:hashCode=2`.
   must then exclude the two classes from the dependency (the controller decides how).
 - [ ] **Step 5:** commit `[SYMBOLIC MODULE] Tools: the jar holds the corrected JavaParser classes; one project under the two identity hashes`.
 
-### Task 4: The checks on real projects, and the upstream texts (controller)
+### Task 4: No carriage return in a generated file or in a text of a dataset
+
+**Files:**
+- Modify: `src/main/java/star/tracto/preprocessing/utils/TestUtils.java` (where a generated class is written:
+  the callers of `refactorCompilationUnitModified`, about lines 415 and 770, and the writer they use),
+  `src/main/java/star/tracto/utils/javaParser/JavaParserUtils.java` (`getCallableJavadoc`, the Javadoc of a class,
+  `getJavadocByPattern`), and wherever else a raw text of a source file goes into a record;
+  `docs/oracles-dataset-config.md` or `docs/contextual-information.md` (one sentence each: the line ending of the
+  generated files; no CR in a text)
+- Create: `tools/gen/cr_check.py`, `tools/gen/test_cr_check.py`
+- Test: `TestUtilsNormalizeBehaviourTest.java` / `TestUtilsSplitTest.java` / `TestUtilsDatapointsTest.java` (the
+  nearest to each place)
+
+**Why:** spec A1 and A2. JavaParser can write a generated file of a CRLF source with another line ending,
+depending on where the blocks of its reader fall; the Javadoc of a CRLF source carries its CR into the datasets
+(405 texts in one project of the corpus).
+
+**Interfaces.**
+- One function for both uses, `static String withoutCarriageReturns(String text)` (in `JavaParserUtils` or a small
+  class next to it): `\r\n` and a lone `\r` become `\n`; `null` stays `null`.
+- Every generated file (normalized, split, prefix class) is written from a text passed through it.
+- Every text of a record that is taken raw from a source file is passed through it where it is taken (the Javadoc
+  is the known one). The builder searches the record builders for the others and lists in the report every text
+  field of a datapoint and of a class record with "printed by the module (LF)" or "raw, now passed through".
+- `cr_check.py <folder> [<folder> …]`: reads every `.java` file under a `test-normalize` or `test-split` folder
+  and every dataset file (`.json`, `.jsonl`) under the folders given, as bytes and in blocks (never a whole
+  dataset in memory); counts the bytes `0x0D` and the escaped forms `\r` and `\u000d` / `\u000D` inside the JSON
+  files (an escaped backslash before the `r` is not a CR: `\\r`). One line per file with a count above 0, one
+  line of totals; exit 0 when every count is 0 and at least one file was read, 1 when a CR was found, 2 when it
+  read nothing.
+
+- [ ] **Step 1: the failing tests.** (a) A fixture test class whose source text has CRLF line endings (written by
+  the test with `\r\n`, long enough that the generated file is written at all): the normalized, the split and the
+  prefix file hold no `\r`. A second fixture whose text is built so that a CR is the last character of a reader
+  block of JavaParser (the size of the block is in `LineEndingProcessingProvider`; if the fixture cannot hit it
+  reliably, say so in the report and keep the first fixture). (b) A method with a Javadoc comment in a CRLF
+  source, and a class with one: the `javadoc` of their records holds no `\r` and is otherwise the text of today.
+  (c) A method whose body holds a block comment and a text block, in a CRLF source: its `body` holds no `\r`.
+  (d) `withoutCarriageReturns`: `"a\r\nb\rc\n"` gives `"a\nb\nc\n"`; `null` gives `null`.
+  (e) `test_cr_check.py`: a folder with a clean file and dataset: exit 0; one `0x0D` in a `.java` file: exit 1 and
+  the file named; `"a\\rb"` in a JSON file (an escaped CR): exit 1; `"a\\\\rb"` (an escaped backslash, then `r`):
+  exit 0; an empty folder: exit 2.
+- [ ] **Step 2:** run them; they fail for the right reason (say which of (a)-(c) already pass: the bodies are
+  expected to).
+- [ ] **Step 3:** implement.
+- [ ] **Step 4:** the whole suite; every existing expected value that changes is listed (none is expected: the
+  fixtures of the suite have LF).
+- [ ] **Step 5:** the documents; commit.
+
+### Task 5: A class without a package gets its record
+
+**Files:**
+- Modify: where the record of a class is built (`TestUtils.java`, the builder of `Clazz` records: the place that
+  takes the package as the qualified name without its last part), only if the test fails
+- Test: `ContextRecordsTest.java` or the nearest test of the class records
+
+**Why:** spec A3. Noticed by the implementer of the list order (2026-12-16): for a top-level class in the default
+package the record builder may call `substring(0, -1)`; not reproduced in the module.
+
+- [ ] **Step 1: the test first.** Through the smallest fixture that builds the record of such a class in the
+  module: (a) a test class and a focal class without `package`, an oracle that calls a method of the focal class:
+  the datapoint exists, the class record has `packageIdentifier` `""` and `identifier` the class name; (b) a field
+  whose type is a class without package: the field record is there.
+- [ ] **Step 2:** run it. If it fails: Step 3 corrects the builder (an empty package), and the test passes. If it
+  passes: no code change; the report says through which path the record is built and why the suspected call is
+  not reached or does not throw.
+- [ ] **Step 4:** the whole suite. **Step 5:** commit.
+
+### Task 6: The checks on real projects, and the upstream texts (controller)
+
+(Changed on 2026-12-16. The corpus is 38 projects, firebase and druid; the jar before is `tmp/gen/ab/sel6.jar`, the
+jar of design items 26-28 of part 1, with its outputs `tmp/gen/ab/sel6-off` and `sel6-on`; the kept clones are in
+`tmp/gen/corpus-clones`; where a step below says "the 33 projects", read the 38.)
+
 
 - [ ] **Step 1:** jar `tmp/gen/ab/jp1.jar`; the whole suite; `jar_copies_check.py`: PASS.
 - [ ] **Step 2 (only what failed changes):** the 33 projects of the corpus, druid and firebase, without and with
@@ -155,8 +230,14 @@ the default hash, 0 with `-XX:hashCode=2`.
   `Return-Type-Substituable` exception with the jar before. druid: the three test cases of
   `ProcessingBuffersSetTest` have their datapoints. The regression corpus of the tokens stage: no oracle worse.
 - [ ] **Step 3 (the two projects of the first pass):** membrane/api-gateway and vespa-engine/vespa with the
-  selection: whether both stages end; in the logs of the jar before (a run with it, if needed), whether their
-  overflow was this cycle.
+  selection: whether both stages end; with the jar before (a run with it), whether their overflow was this cycle.
+  Their clones and logs of the first run were removed on 2026-12-16: clone both again at the commits of the target
+  list (`resources/issta2027-targets.csv`), with their dependencies, by the runner (`tools/gen/generate.py`, a
+  small run folder of its own, `--keep-repos`), then use the clones as the corpus clones are used.
+- [ ] **Step 3b (no carriage return, Task 4):** `cr_check.py` on every output of the new jar (38 full runs, 40
+  selected runs): 0 everywhere. Against the outputs of the jar before: every generated file and every dataset
+  equal once the CRs of the one of before are removed; the projects where something differs are listed (expected:
+  those with CRLF sources, 3269075 among them).
 - [ ] **Step 4 (two hashes):** `two_hash_check.sh` on the 33 projects: PASS. For stargate/data-api (94754612) and
   eec: also without the selection. If the three stargate datapoints still differ, trace them (a separate
   investigation) and report before closing.
@@ -177,5 +258,7 @@ the default hash, 0 with `-XX:hashCode=2`.
 
 - Tasks 1 and 2 are independent; Task 3 needs both. Implementers: a mid-tier model for 1 and 3; Task 2 needs
   judgment (the exact correction): a stronger one.
+- Tasks 4 and 5 (added on 2026-12-16) are independent of 1-3 and of each other; they come after Task 3 only to
+  keep one implementer at a time. Task 6 is the controller's.
 - The reproduction files are in the git-ignored SDD workspace: copy what a test needs into the test source as a
   text block; do not reference the workspace from the module.
