@@ -1690,8 +1690,10 @@ function changes; the maps stay `HashMap` (they are read elsewhere by key).
   gone are rows of methods with a set-up or tear-down annotation (item 28), listed; the `target` differs only for
   the rows of the qualified JUnit calls (7 expected); `excluded` = `not-a-junit-assertion` for exactly the rows
   whose first token is no JUnit assertion name and that had no reason (537 + what the seven give back, counted);
-  every other difference of key, rank or selection is in a group that held such a row. `selection_check.py` on
-  every project.
+  every other difference of key, rank or selection is in a group that held such a row, or in a class where the
+  ordinal of a test case moved (item 28). `selection_check.py` on every project: the 38 with
+  `--reference tmp/gen/ab/sel6-off/<id>/output` (their full run of the same jar), firebase and druid without a
+  reference (their reference lines SKIP), all with `--jar tmp/gen/ab/sel6.jar`.
 - [ ] **Step 3 (tokens stage and the new reason):** in the tokens logs of the selected runs the message "Assertion
   do not start with JUnit api" appears for no selected row; the selected oracles without tokens datapoint are
   counted again with their cause (84 before; the 45 of this cause must be gone).
