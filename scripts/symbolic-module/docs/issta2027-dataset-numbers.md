@@ -878,10 +878,21 @@ comments, tests, tools and documents only). The runs before are those of the jar
 | Fields and variables whose initializer holds an assertion (the datasets write them with their initializer) | in the records of the test classes: 0. In the token steps, which list the variables in scope with their declaration: full runs 605 records in 105 datapoints (62 distinct declarations), every one a local variable declared in the datapoint's own prefix, which the prefix shows anyway (for example `AssertionError e = assertThrows(…)`); selected runs 1,174 records in 205 datapoints (120 distinct), the same, but for 2 fields of a production class of druid (a Java `assert` statement inside an anonymous comparator; 12 datapoints). None holds the text of the oracle of its datapoint. (Counted with any call named `assert…` or `fail`, or an `assert` statement; the check tool, which knows the JUnit names only, counts 600 and 1,084 records.) |
 | Tests | 791 Java tests (741 before the round); the tools: 153 + 88 + 4 |
 
-Cost in time, not yet measured cleanly: on the 38 full runs the tokens stage took 2,669 s in all against 2,380 s
-(+12%; per project +6% to +20%), and druid's 6,331 s against 4,964 s, but the machine was busy with other runs
-this time. The new code asks, for every method record of every token step, whether the method belongs to the test
-class. To measure on a quiet machine before the final run, and to remove if it is real.
+Cost in time: none measurable. During the pass the tokens stage looked slower (2,669 s against 2,380 s on the 38
+full runs, +12%; druid 6,331 s against 4,964 s), but the machine was running two projects at a time and druid
+beside them. Measured again on 2026-12-16 on a quiet machine: the code before against the new code, back to back,
+one run at a time, three projects, two repetitions with the order of the two swapped:
+
+| Project (full run) | Tokens stage before | Tokens stage now |
+|---|---|---|
+| 6368482 | 67 s, 68 s | 67 s, 68 s |
+| 1567862 | 68 s, 68 s | 68 s, 68 s |
+| 94599912 | 129 s, 128 s | 128 s, 130 s |
+| Sum of the six runs | 528 s | 529 s |
+
+The oracles stage: 87 s against 85 s in all. The twelve runs gave, file for file, the bytes of the pass of the same
+code (only the folder name inside the statistics differs): with the constant identity hash the generation is
+reproducible.
 
 
 ### Third-party content in the datasets
