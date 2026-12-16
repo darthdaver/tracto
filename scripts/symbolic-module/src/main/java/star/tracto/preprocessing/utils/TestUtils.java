@@ -98,7 +98,17 @@ public class TestUtils {
      * @return whether the first token is the name of a JUnit assertion; {@code false} for a text without token
      */
     static boolean startsWithJUnitAssertion(String target) {
-        List<String> tokens = Antlr4Utils.tokenizeSnippet(target);
+        return startsWithJUnitAssertion(Antlr4Utils.tokenizeSnippet(target));
+    }
+
+    /**
+     * The same judgement on the tokens of a target ({@link Antlr4Utils#tokenizeSnippet}): the two checks of the tokens
+     * stage, which already have them, ask this one; the census asks {@link #startsWithJUnitAssertion(String)}.
+     *
+     * @param tokens the tokens of a target (or of a partial oracle, at inference)
+     * @return whether the first token is the name of a JUnit assertion; {@code false} without tokens
+     */
+    static boolean startsWithJUnitAssertion(List<String> tokens) {
         return !tokens.isEmpty() && JUnitAssertionType.isJUnitAssertion(tokens.get(0));
     }
 

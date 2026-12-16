@@ -38,7 +38,18 @@ public enum JUnitAssertionType {
                 return value;
             }
         }
-        throw new IllegalArgumentException("No constant with assertionMethodName " + assertionMethodName + " found");
+        throw new IllegalArgumentException(noConstantMessage(assertionMethodName));
+    }
+
+    /**
+     * The message of the exception that {@link #fromString} throws for a name that is no JUnit assertion. The check of
+     * the tokens stage on the first token of a target writes it too (design item 26), with this one text.
+     *
+     * @param assertionMethodName the name that is no JUnit assertion
+     * @return the message
+     */
+    public static String noConstantMessage(String assertionMethodName) {
+        return "No constant with assertionMethodName " + assertionMethodName + " found";
     }
 
     public static boolean isJUnitAssertion(String assertionMethodName) {

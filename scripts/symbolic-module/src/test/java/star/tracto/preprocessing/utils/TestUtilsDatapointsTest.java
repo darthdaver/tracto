@@ -12,6 +12,7 @@ import star.tracto.data.enums.SplitStrategyType;
 import star.tracto.data.enums.TargetStrategyType;
 import star.tracto.data.enums.TryCatchFinallyStrategyType;
 import star.tracto.data.records.OraclesDatasetConfig;
+import star.tracto.lsp.antlr4.Antlr4Utils;
 import star.tracto.preprocessing.components.Assignment;
 import star.tracto.preprocessing.components.Callable;
 import star.tracto.preprocessing.components.OracleDatapoint;
@@ -647,6 +648,24 @@ class TestUtilsDatapointsTest {
                 "softly.assertThat(x);", "org.junit.assertEquals(1, x);", "", " ")) {
             assertFalse(TestUtils.startsWithJUnitAssertion(target), "\"" + target + "\"");
         }
+    }
+
+    /**
+     * The same judgement on the tokens of a target, which the two checks of the tokens stage already have (they lex the
+     * target once): for every target, the function on its text answers as the function on its tokens.
+     */
+    @Test
+    void aTargetStartsWithAJUnitAssertionWhenItsTokensDo() {
+        for (String target : List.of("assertEquals(1, x);", "fail(\"no\");", "assertThat(x, is(1));",
+                "DruidExceptionMatcher.assertThat(e, m);", "this.assertThat(() -> x, cause);", "assert bs.head() == E.V2;",
+                "final IllegalStateException e = assertThrows(IllegalStateException.class, () -> f());",
+                "softly.assertThat(x);", "org.junit.assertEquals(1, x);", "", " ")) {
+            assertEquals(TestUtils.startsWithJUnitAssertion(target),
+                    TestUtils.startsWithJUnitAssertion(Antlr4Utils.tokenizeSnippet(target)), "\"" + target + "\"");
+        }
+        assertTrue(TestUtils.startsWithJUnitAssertion(List.of("assertEquals", "(")));
+        assertFalse(TestUtils.startsWithJUnitAssertion(List.of("this", ".", "assertThat")));
+        assertFalse(TestUtils.startsWithJUnitAssertion(List.of()));
     }
 
     @Test

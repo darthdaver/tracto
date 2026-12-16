@@ -89,6 +89,29 @@ class NotAJUnitAssertionTokensTest {
         assertEquals(Map.of(), fixture.unexpectedTokens());
     }
 
+    /**
+     * A target without any token (the empty string: the oracles stage writes none, so the test gives it to the tokens
+     * stage directly): the check lets the {@code IndexOutOfBoundsException} of the first token go to the catch of the
+     * datapoint, as the check before design item 26 did ({@code tokens.get(0)}). The message of that exception is the
+     * error of the target, without the message "Assertion do not start with JUnit api"; no datapoint is written.
+     */
+    @Test
+    void aTargetWithoutTokenGetsTheErrorOfTheFirstTokenAndNoDatapoint() throws IOException {
+        fixture.generate();
+        TestClazzDatapoints<OracleDatapoint> testClass = oraclesTestClass("CounterTest_SplitTest");
+        OracleDatapoint datapoint = testClass.datapoints().stream()
+                .filter(d -> d.testPrefix().identifier().equals("testValue_split_1")).findFirst().orElseThrow();
+        OracleDatapoint withoutToken = new OracleDatapoint(datapoint.testPrefix(), "", datapoint.assignment());
+
+        var result = TokensUtils.generateTokenSteps(fixture.repoRoot(),
+                new TestClazzDatapoints<>(testClass.junitVersion(), testClass.testClass(), testClass.focalClass(), List.of(withoutToken)));
+
+        assertEquals(List.of(), result.getValue0().datapoints());
+        assertEquals(Map.of("", List.of("Index 0 out of bounds for length 0"), "targetFound", List.of(), "targetMissing", List.of()),
+                result.getValue1().get("testValue_split_1"));
+        assertEquals(Set.of("testValue_split_1"), result.getValue1().keySet());
+    }
+
     /** At inference: a first token of the model that is not a JUnit assertion ends the oracle with the message. */
     @Test
     void aPartialOracleThatIsNotAJUnitAssertionEndsTheInferenceWithTheMessage() throws Exception {

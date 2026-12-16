@@ -978,8 +978,10 @@ class TestUtilsSplitTest {
 
     /**
      * The members of a test class with set-up and tear-down methods that also carry {@code @Override} (design item 28):
-     * {@code tearDown} holds an assertion, {@code setUpTest} has {@code Test} in its name; an overriding test case
-     * without test annotation, an overriding helper, and a test case with a second, set-up annotation.
+     * {@code tearDown} holds an assertion; {@code setUpTest} has neither an assertion nor {@code test} in its name (the
+     * check of the name is the case-sensitive {@code contains("test")}: its {@code Test} never counted), so before item 28
+     * it was an auxiliary method, not a test case; an overriding test case without test annotation, an overriding helper,
+     * and a test case with a second, set-up annotation.
      */
     static final String LIFECYCLE_MEMBERS = """
             boolean closed;
@@ -1044,6 +1046,94 @@ class TestUtilsSplitTest {
         }
         assertEquals(Map.of("a", true, "tearDown", false, "setUpTest", false, "testInherited", true, "helper", false,
                 "odd", true), isTestCase);
+    }
+
+    /**
+     * Design item 28 with the life-cycle annotations of JUnit 4: {@code @Before @Override setUp()} and
+     * {@code @After @Override tearDown()}, which holds an assertion, are a set-up and a tear-down method, not test cases.
+     * Before item 28, {@code @Override} was asked first: {@code tearDown} was a test case (by its assertion) and
+     * {@code setUp} an auxiliary method.
+     */
+    @Test
+    void aJUnit4SetUpOrTearDownMethodWithOverrideIsNeverATestCase() {
+        List<MethodDeclaration> methods = StaticJavaParser.parse("""
+                import org.junit.After;
+                import org.junit.Before;
+                import org.junit.Test;
+
+                import static org.junit.Assert.*;
+
+                public class ShapesTest extends BaseTest {
+                    boolean closed;
+                    int x;
+
+                    @Before
+                    @Override
+                    public void setUp() {
+                        x = 1;
+                    }
+
+                    @After
+                    @Override
+                    public void tearDown() {
+                        assertTrue(closed);
+                    }
+
+                    @Test
+                    public void value() {
+                        assertEquals(1, x);
+                    }
+                }
+                """).findAll(MethodDeclaration.class);
+
+        Triplet<List<MethodDeclaration>, HashMap<String, MethodDeclaration>, HashMap<String, MethodDeclaration>> distribution =
+                TestUtils.distributeMethods(methods);
+
+        assertEquals(List.of("value"), distribution.getValue0().stream().map(MethodDeclaration::getNameAsString).toList());
+        assertEquals(Set.of("setUp()", "tearDown()"), distribution.getValue1().keySet());
+        assertEquals(Set.of(), distribution.getValue2().keySet());
+        Map<String, Boolean> isTestCase = new TreeMap<>();
+        for (MethodDeclaration method : methods) {
+            isTestCase.put(method.getNameAsString(), TestUtils.isTestCase(method));
+        }
+        assertEquals(Map.of("setUp", false, "tearDown", false, "value", true), isTestCase);
+    }
+
+    /**
+     * Design item 28: {@code @BeforeEach @Override testSetup()} has the lower-case {@code test} in its name, so before
+     * item 28 it was taken for an overriding test case by its name, although it holds no assertion; it is a set-up method
+     * now.
+     */
+    @Test
+    void aSetUpMethodWithTestInItsNameIsNoTestCase() {
+        List<MethodDeclaration> methods = StaticJavaParser.parse("""
+                class ShapesTest {
+                    int x;
+
+                    @BeforeEach
+                    @Override
+                    public void testSetup() {
+                        x = 1;
+                    }
+
+                    @Test
+                    void a() {
+                        assertEquals(1, x);
+                    }
+                }
+                """).findAll(MethodDeclaration.class);
+
+        Triplet<List<MethodDeclaration>, HashMap<String, MethodDeclaration>, HashMap<String, MethodDeclaration>> distribution =
+                TestUtils.distributeMethods(methods);
+
+        assertEquals(List.of("a"), distribution.getValue0().stream().map(MethodDeclaration::getNameAsString).toList());
+        assertEquals(Set.of("testSetup()"), distribution.getValue1().keySet());
+        assertEquals(Set.of(), distribution.getValue2().keySet());
+        Map<String, Boolean> isTestCase = new TreeMap<>();
+        for (MethodDeclaration method : methods) {
+            isTestCase.put(method.getNameAsString(), TestUtils.isTestCase(method));
+        }
+        assertEquals(Map.of("testSetup", false, "a", true), isTestCase);
     }
 
     /**
