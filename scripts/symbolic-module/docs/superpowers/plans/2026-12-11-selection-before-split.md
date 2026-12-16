@@ -1542,8 +1542,9 @@ tool, Task 29 the checks on the corpus (controller). Jar before this round: `tmp
 
 Values fixed by the spec for this round: the reason `not-a-junit-assertion`; the order of the reasons
 `test-case-left-whole`, `names-own-test-class`, `not-a-junit-assertion`; the two qualifiers removed whole,
-`org.junit.Assert.` and `org.junit.jupiter.api.Assertions.`; the order of the lists, `String.compareTo` on the key
-of the map.
+`org.junit.Assert.` and `org.junit.jupiter.api.Assertions.`; the order of the lists: by the name a record shows,
+then its signature, with `String.compareTo`; ties in the order of a walk of the maps by key (Ruling 97; the first
+text said "on the key of the map").
 
 ### Task 25: The census excludes an oracle that does not start with a JUnit assertion; a JUnit assertion written with its package is kept
 
@@ -1582,7 +1583,8 @@ the class leaves as `org.junit.assertEquals(…)`.
     and `Assertions.assertTrue(b);` as today; `MyAssert.check(x);`, `org.testng.Assert.assertEquals(x, 1);` and
     `org.hamcrest.MatcherAssert.assertThat(x, m);` exactly as today (write today's results as the expected values:
     run the function of HEAD on them first).
-  - The census of a fixture class with five test cases: one JUnit oracle; `Helper.assertOk(x);` (a project class);
+  - The census of a fixture class with five test cases: one JUnit oracle; `Helper.assertEquals(1, x);` (a project
+    class; the first text said `Helper.assertOk(x);`, which is no oracle for the module: Ruling 92);
     `assert x != null;`; `org.junit.jupiter.api.Assertions.assertEquals(1, x);`; an oracle that names its own test
     class AND does not start with a JUnit assertion. Expected: rows 2 and 3 `excluded = "not-a-junit-assertion"`,
     not eligible for the selection; row 4 has the target `assertEquals(1, x);` and is not excluded; row 5 has

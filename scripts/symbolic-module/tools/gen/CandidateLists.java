@@ -76,7 +76,9 @@ import java.util.stream.Collectors;
  *       without copies, whose name has no {@code test}, is not a test case for the oracles stage). Since item 25 a
  *       record of {@code auxiliaryMethods} with {@code Override} and no body is the stub: an overriding method whose
  *       body holds an assertion is a test case for the oracles stage ({@code TestUtils.isTestCase}), so it is in
- *       {@code testCases}, and the module writes the body of every other method of the class;</li>
+ *       {@code testCases}, or, with a life-cycle annotation, a set-up or tear-down method (design item 28), so it
+ *       is in {@code setupTearDownMethods} (without body, the shape of the stub, but in another list); the module
+ *       writes the body of every other method of the class;</li>
  *   <li>{@code ownTestMethodRecords}: the number of method records of the contextual information that are one of these
  *       test methods (the same {@code identifier} and {@code signature}): in {@code invokedMethods} of every object of
  *       the contextual information of every step, and in {@code methods} of a class record of {@code currentClasses}

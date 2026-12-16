@@ -339,10 +339,12 @@ examples to start from.
    - the imports and the package of the focal class are added to the classes of the test class (not visible there
      unless imported in the test class too);
    - the qualifiers `Assert.`/`Assertions.` are removed with a text replacement (`TestUtils`, targets and bodies):
-     `org.junit.Assert.assertFalse(...)` would become `org.junit.assertFalse(...)`, and a class of the project or of a
-     library named `Assert` loses its name (Spring `Assert.notNull(...)` in steve's main code). No datapoint of the
-     nine projects is affected today (esapi `AccessControllerTest`, the only fully qualified calls, has no datapoint;
-     steve's calls are not in an invoked method). Fix: an AST rewrite of the calls to the JUnit classes only;
+     a class of the project or of a library named `Assert` loses its name (Spring `Assert.notNull(...)` in steve's
+     main code; no datapoint of the nine projects is affected: steve's calls are not in an invoked method). Fix: an
+     AST rewrite of the calls to the JUnit classes only. The other half of this defect is corrected (2026-12-16,
+     design item 26 of the selection): `org.junit.Assert.assertFalse(...)` and
+     `org.junit.jupiter.api.Assertions.assertFalse(...)` lose their whole qualifier (before, they became
+     `org.junit.assertFalse(...)`: 7 oracles of the 40 projects of the corpus);
    - the comments of the arguments of a target, moved before the statement by the printing of the normalization and of
      the split, stay in the test prefix where the target was (`// // /*<MASK_PLACEHOLDER>*/`; Step 30, cryptofs
      `CryptoFileSystemPropertiesTest`);

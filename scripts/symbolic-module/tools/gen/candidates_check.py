@@ -44,8 +44,9 @@ with the `signature` of the test prefix of the datapoint (its own method: a spli
 stubs of `testClass.auxiliaryMethods` (the stub of an overriding test case without copies, whose name has no `test`, is
 not a test case for the oracles stage; fix wave 2): the records with an annotation named `Override`,
 `returnType.isVoid` true, no parameter and no `body` (since design item 25 the module writes the stub, a test method of
-the class, without its body; an overriding method whose body holds an assertion is in `testCases`, and every other
-method of the class keeps its body there) or the body of the stub of before item 25, their `signature` followed by the
+the class, without its body; an overriding method whose body holds an assertion is in `testCases`, or, when it has a
+life-cycle annotation, in `setupTearDownMethods` without body (design item 28: the same shape as the stub, in another
+list; the stubs are looked for in `auxiliaryMethods` only), and every other method of the class keeps its body there) or the body of the stub of before item 25, their `signature` followed by the
 block the split writes; none of these rules reads the body of a record of `testCases`, which the module no longer
 writes. A method record of the contextual information is one of them when it has the `identifier` and the `signature`
 of one of them (`CandidateLists.java` prints their names, `ownTestMethods`, and counts these records,

@@ -765,8 +765,11 @@ never a test case.
       assertion: a plain `@BeforeEach @Override setUp()`) was an auxiliary method, because the `@Override` branch
       came first. It is a set-up or tear-down method now: its record moves from `auxiliaryMethods` to
       `setupTearDownMethods`, and a test (or a helper of a test) that calls it directly keeps the call: only
-      auxiliary methods are copied into the tests. No oracle row changes by this (such a method holds no assertion;
-      with `split: assertion`, the only split a selection accepts).
+      auxiliary methods are copied into the tests. Such a method holds no assertion of its own, so no oracle row
+      of its own is lost (with `split: assertion`, the only split a selection accepts); but the copying is
+      recursive: when it CALLS a helper that holds assertions, a test that called it directly used to get the
+      helper's assertions as oracles, and no longer does (the call stays). The check on the corpus lists such rows
+      apart (rows gone from a test case that is not a set-up or tear-down method).
     - A method that WAS taken for a test case is no longer normalized or split: its place in the generated files
       moves, and the filter of the new tests no longer marks it.
     - The test cases after it in its class get a smaller ordinal. The key of a census row hashes the ordinal
