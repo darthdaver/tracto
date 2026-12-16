@@ -750,12 +750,26 @@ never a test case.
     for the methods without `@Override`, are left as they are.) A method with a test annotation stays a test case (as today, even
     with a second annotation). Its record stays in `setupTearDownMethods`, without body when it holds an assertion
     (item 25); it is no test method of its class for the tokens stage (`TestClassScope` asks `isTestCase`).
+    What follows from the rule, and is accepted:
+    - An overriding set-up or tear-down method that was NOT taken for a test case (no `test` in its name, no
+      assertion: a plain `@BeforeEach @Override setUp()`) was an auxiliary method, because the `@Override` branch
+      came first. It is a set-up or tear-down method now: its record moves from `auxiliaryMethods` to
+      `setupTearDownMethods`, and a test (or a helper of a test) that calls it directly keeps the call: only
+      auxiliary methods are copied into the tests. No oracle row changes by this (such a method holds no assertion;
+      with `split: assertion`, the only split a selection accepts).
+    - A method that WAS taken for a test case is no longer normalized or split: its place in the generated files
+      moves, and the filter of the new tests no longer marks it.
+    - The test cases after it in its class get a smaller ordinal. The key of a census row hashes the ordinal
+      (`OracleRanking`), so the rows of those test cases get another key, and their rank and their selection can
+      change, in whatever group they are, also when the method itself had no row.
 
 **Verification of items 26-28** (on the 40 projects, against the pass of 2026-12-15, constant identity hash).
 (1) The census: the same rows but those of the methods of item 28, which are gone; the same `target` but for the
 rows of the seven qualified JUnit calls; `excluded` is the new reason exactly for the rows whose first token is no
 JUnit assertion name and that have no earlier reason; every key, rank and selection that changes belongs to a
-group that held such a row, a row of the seven, or a row of item 28. (2) With the selection, no selected oracle is
+group that held such a row, a row of the seven, a row of item 28, or a row of a class where the ordinal of a test
+case moved (item 28: such classes are found by comparing the ordinals, listed, and each must hold a method that
+was a test case and is a set-up or tear-down method now). (2) With the selection, no selected oracle is
 refused by the tokens stage for this reason (the message "Assertion do not start with JUnit api": 0 for selected
 rows). (3) Full runs: every datapoint equals the one of before with the lists of item 27 sorted; the classes
 touched by items 26 and 28 are listed and read. (4) The permanent checks of the datasets (the own test class, the
@@ -815,5 +829,8 @@ hidden bodies) at 0, as before. (5) A selected run equals the full run of the sa
   with `assertThrows` are excluded too); a JUnit assertion written with its package is kept, by repairing the
   removal of its qualifier (7 rows on the corpus); every list of the context that is filled from a hash map is
   sorted, not only the three that were seen to move (`invokedConstructors`, `currentClasses`, `returnClasses` are
-  filled the same way); the order is the one of `String.compareTo`; a set-up or tear-down annotation wins over
-  `@Override`, a test annotation wins over both.
+  filled the same way); the order is the one of `String.compareTo`; one of the eight life-cycle annotations wins
+  over `@Override`, a test annotation wins over both (not "any JUnit annotation that is no test annotation", which
+  is what the existing function of the module answers: corrected before the review of the task); the ordinals of
+  the test cases after a method that is no longer a test case move, and with them the keys of their rows (the
+  alternative, a key without the ordinal, would change every key of every project).
