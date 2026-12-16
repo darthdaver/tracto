@@ -184,6 +184,78 @@ class OraclesDatasetSelectionTest {
         assertEquals(0, statistics.get("targetMismatches").size());
     }
 
+    /**
+     * Design item 26: an oracle that does not start with a JUnit assertion is excluded and not generated, and a group
+     * whose only rows are such oracles is no group of the selection; a JUnit assertion written with its package is
+     * selected and generated, its target without the qualifier.
+     */
+    @Test
+    void anOracleThatIsNotAJUnitAssertionIsNotGeneratedAndItsGroupIsNotCounted() throws IOException {
+        Run base = run("base", config("base", 1000), Optional.empty());
+        Run run = run("run", config("all", 1000), Optional.empty(), repo -> {
+            write(repo, "src/main/java/com/acme/Counter.java", """
+                    package com.acme;
+
+                    public class Counter {
+                        public int value() {
+                            return 3;
+                        }
+                    }
+                    """);
+            write(repo, "src/test/java/com/acme/CounterTest.java", """
+                    package com.acme;
+
+                    import org.junit.jupiter.api.Test;
+
+                    public class CounterTest {
+                        @Test
+                        public void testValue() {
+                            Counter counter = new Counter();
+                            assert counter.value() == 3;
+                            org.junit.jupiter.api.Assertions.assertNotNull(counter);
+                        }
+                    }
+                    """);
+        });
+
+        assertEquals(Set.of("com.acme.CounterTest#testValue_split_1"),
+                datapointNames(run).stream().filter(name -> name.startsWith("com.acme.CounterTest#")).collect(Collectors.toSet()));
+        Map<String, JsonNode> rows = new LinkedHashMap<>();
+        readCensus(run).stream().filter(row -> row.get("class").asText().equals("com.acme.CounterTest"))
+                .forEach(row -> rows.put(name(row), row));
+        assertEquals(List.of("com.acme.CounterTest#testValue_split_0", "com.acme.CounterTest#testValue_split_1"),
+                List.copyOf(rows.keySet()));
+        JsonNode excluded = rows.get("com.acme.CounterTest#testValue_split_0");
+        assertEquals("assert counter.value() == 3;", excluded.get("target").asText());
+        assertEquals("not-a-junit-assertion", excluded.get("excluded").asText());
+        assertFalse(excluded.get("eligible").asBoolean());
+        assertTrue(excluded.get("key").isNull());
+        assertTrue(excluded.get("rank").isNull());
+        assertFalse(excluded.get("selected").asBoolean());
+        JsonNode qualified = rows.get("com.acme.CounterTest#testValue_split_1");
+        assertEquals("assertNotNull(counter);", qualified.get("target").asText());
+        assertTrue(qualified.get("excluded").isNull());
+        assertTrue(qualified.get("selected").asBoolean());
+        // The excluded row is the only row of its group, and the fixture alone has neither group: only the group of the
+        // qualified JUnit assertion is a new group of the selection
+        String excludedGroup = excluded.get("group").asText();
+        String qualifiedGroup = qualified.get("group").asText();
+        assertEquals(1, readCensus(run).stream().filter(row -> row.get("group").asText().equals(excludedGroup)).count());
+        assertTrue(readCensus(base).stream().map(row -> row.get("group").asText())
+                .noneMatch(group -> group.equals(excludedGroup) || group.equals(qualifiedGroup)));
+        JsonNode statistics = readJson(run.statistics());
+        JsonNode baseStatistics = readJson(base.statistics());
+        assertEquals(baseStatistics.get("groups").asInt() + 1, statistics.get("groups").asInt());
+        assertEquals(baseStatistics.get("assertionsListed").asInt() + 2, statistics.get("assertionsListed").asInt());
+        assertEquals(baseStatistics.get("assertionsEligible").asInt() + 1, statistics.get("assertionsEligible").asInt());
+        assertEquals(1, statistics.get("assertionsExcluded").get("not-a-junit-assertion").asInt());
+        // The test case left whole of the fixture is excluded too (Task 20)
+        assertEquals(1, statistics.get("assertionsExcluded").get("test-case-left-whole").asInt());
+        assertEquals(2, statistics.get("assertionsExcluded").size());
+        assertEquals(0, statistics.get("selectedWithoutDatapoint").size());
+        assertEquals(0, statistics.get("targetMismatches").size());
+    }
+
     @Test
     void withNewTestsEveryOracleOfThemIsGeneratedAndNoOther() throws IOException {
         Path newTests = Files.writeString(tempDir.resolve("new-tests.txt"), "com.acme.CalcTest#testMany\ncom.acme.CalcTest#gone\n");

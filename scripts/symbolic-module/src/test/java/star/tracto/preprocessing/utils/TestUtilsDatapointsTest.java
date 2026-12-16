@@ -587,6 +587,68 @@ class TestUtilsDatapointsTest {
         assertFalse(prefixBody(datapoints.get(2)).contains("MatcherAssert"), prefixBody(datapoints.get(2)));
     }
 
+    /**
+     * Design item 26: a JUnit assertion written with its package is a target without its qualifier, in the target and
+     * in the test prefix (before, the removal of the class left {@code org.junit.jupiter.api.assertEquals(…)}).
+     */
+    @Test
+    void aJUnitAssertionWrittenWithItsPackageIsATargetWithoutItsQualifier() throws IOException {
+        List<OracleDatapoint> datapoints = datapoints(FixtureRepo.committedConfig(), """
+                @Test
+                public void testQualified() {
+                    Calc calc = new Calc();
+                    org.junit.jupiter.api.Assertions.assertEquals(3, calc.add(1, 2));
+                    org.junit.Assert.assertTrue(calc.total() == 0);
+                }
+                """);
+
+        assertEquals(List.of("assertEquals(3, calc.add(1, 2));", "assertTrue(calc.total() == 0);"),
+                datapoints.stream().map(OracleDatapoint::target).toList());
+        assertEquals("{ Calc calc = new Calc(); assertEquals(3, calc.add(1, 2)); /*<MASK_PLACEHOLDER>*/ }",
+                prefixBody(datapoints.get(1)));
+    }
+
+    /**
+     * Design item 26: the classes {@code org.junit.Assert} and {@code org.junit.jupiter.api.Assertions} are removed with
+     * their package.
+     */
+    @Test
+    void theClassOfAJUnitAssertionIsRemovedWithItsPackage() {
+        assertEquals("assertEquals(1, x);", TestUtils.withoutAssertionClasses("org.junit.Assert.assertEquals(1, x);"));
+        assertEquals("assertEquals(1, x);", TestUtils.withoutAssertionClasses("org.junit.jupiter.api.Assertions.assertEquals(1, x);"));
+    }
+
+    /**
+     * The other texts are changed as before design item 26 (the expected values are the results of the function before
+     * it): the classes without package, a class whose name ends with {@code Assert}, the {@code Assert} of another
+     * package (only the class goes away), the {@code MatcherAssert} of Hamcrest with its package.
+     */
+    @Test
+    void theOtherClassesOfAssertionsAreRemovedAsBefore() {
+        assertEquals("assertEquals(1, x);", TestUtils.withoutAssertionClasses("Assert.assertEquals(1, x);"));
+        assertEquals("assertTrue(b);", TestUtils.withoutAssertionClasses("Assertions.assertTrue(b);"));
+        assertEquals("MyAssert.check(x);", TestUtils.withoutAssertionClasses("MyAssert.check(x);"));
+        assertEquals("org.testng.assertEquals(x, 1);", TestUtils.withoutAssertionClasses("org.testng.Assert.assertEquals(x, 1);"));
+        assertEquals("assertThat(x, m);", TestUtils.withoutAssertionClasses("org.hamcrest.MatcherAssert.assertThat(x, m);"));
+    }
+
+    /**
+     * Design item 26: a target starts with a JUnit assertion when its first token (as the tokens stage splits it) is the
+     * name of a {@code JUnitAssertionType}; the census excludes the other targets, the tokens stage refuses them.
+     */
+    @Test
+    void aTargetStartsWithAJUnitAssertionWhenItsFirstTokenIsTheNameOfOne() {
+        for (String target : List.of("assertEquals(1, x);", "fail(\"no\");", "assertThat(x, is(1));")) {
+            assertTrue(TestUtils.startsWithJUnitAssertion(target), target);
+        }
+        for (String target : List.of("DruidExceptionMatcher.assertThat(e, m);", "this.assertThat(() -> x, cause);",
+                "assert bs.head() == E.V2;",
+                "final IllegalStateException e = assertThrows(IllegalStateException.class, () -> f());",
+                "softly.assertThat(x);", "org.junit.assertEquals(1, x);", "", " ")) {
+            assertFalse(TestUtils.startsWithJUnitAssertion(target), "\"" + target + "\"");
+        }
+    }
+
     @Test
     void failIsTheTargetAsItIsWritten() throws IOException {
         List<OracleDatapoint> datapoints = datapoints(FixtureRepo.committedConfig(), """

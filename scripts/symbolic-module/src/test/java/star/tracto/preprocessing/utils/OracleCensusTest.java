@@ -586,6 +586,71 @@ class OracleCensusTest {
         assertEquals(Map.of(), list(FixtureRepo.CONFIG, pair, Optional.of(Set.of("pkg.CalcTest#other"))).assertionsExcluded());
     }
 
+    /**
+     * Design item 26: a row whose target does not start with the name of a JUnit assertion is excluded (the tokens stage
+     * builds no datapoint for it), after the two other reasons; a JUnit assertion written with its package is a JUnit
+     * assertion. The call of a project class has the name of a JUnit assertion (as {@code TestEvent.assertEquals(…)} in
+     * the corpus): a call of another name is no assertion for the module and has no row.
+     */
+    @Test
+    void aRowWhoseTargetDoesNotStartWithAJUnitAssertionIsExcluded() throws IOException {
+        repo.writeSourceClass("pkg/Helper.java", """
+                package pkg;
+
+                public class Helper {
+                    public static void assertEquals(int expected, Integer actual) {
+                    }
+                }
+                """);
+        OracleCensus.Census census = list("""
+                static int three() {
+                    return 3;
+                }
+
+                @Test
+                public void testJUnit() {
+                    Integer x = 1;
+                    assertEquals(1, x);
+                }
+
+                @Test
+                public void testHelper() {
+                    Integer x = 1;
+                    Helper.assertEquals(1, x);
+                }
+
+                @Test
+                public void testJavaAssert() {
+                    Integer x = 1;
+                    assert x != null;
+                }
+
+                @Test
+                public void testQualified() {
+                    Integer x = 1;
+                    org.junit.jupiter.api.Assertions.assertEquals(1, x);
+                }
+
+                @Test
+                public void testOwnClass() {
+                    Integer x = 1;
+                    assert CalcTest.three() == x;
+                }
+                """);
+
+        List<CensusRow> rows = census.rows();
+        assertEquals(List.of(), census.testCasesNotListed());
+        assertEquals(List.of("testJUnit", "testHelper", "testJavaAssert", "testQualified", "testOwnClass"),
+                rows.stream().map(CensusRow::test).toList(), rows.toString());
+        assertEquals(Arrays.asList(null, CensusRow.NOT_A_JUNIT_ASSERTION, CensusRow.NOT_A_JUNIT_ASSERTION, null,
+                CensusRow.NAMES_OWN_TEST_CLASS), rows.stream().map(CensusRow::excluded).toList());
+        assertEquals(List.of(true, false, false, true, false), rows.stream().map(CensusRow::eligible).toList());
+        assertEquals("Helper.assertEquals(1, x);", rows.get(1).target());
+        assertEquals("assert x != null;", rows.get(2).target());
+        assertEquals("assertEquals(1, x);", rows.get(3).target());
+        assertEquals(Map.of(CensusRow.NOT_A_JUNIT_ASSERTION, 2, CensusRow.NAMES_OWN_TEST_CLASS, 1), census.assertionsExcluded());
+    }
+
     @Test
     void aNameInsideAStringDoesNotExclude() throws IOException {
         List<CensusRow> rows = list("""

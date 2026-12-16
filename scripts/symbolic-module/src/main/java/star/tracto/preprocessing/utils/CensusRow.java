@@ -17,9 +17,9 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
  * @param group       the group of the assertion (see {@link AssertionKinds})
  * @param variant     the variant of the assertion (see {@link AssertionKinds})
  * @param eligible    whether the row takes part in the ranking
- * @param excluded    the reason why the row can never be selected, the first that applies of {@link #TEST_CASE_LEFT_WHOLE}
- *                    and {@link #NAMES_OWN_TEST_CLASS}; {@code null} when the row is not excluded. An excluded row is not
- *                    eligible
+ * @param excluded    the reason why the row can never be selected, the first that applies of {@link #TEST_CASE_LEFT_WHOLE},
+ *                    {@link #NAMES_OWN_TEST_CLASS} and {@link #NOT_A_JUNIT_ASSERTION}; {@code null} when the row is not
+ *                    excluded. An excluded row is not eligible
  * @param inlinedFrom the signature of the helper method of the test class the statement of the row was copied from by
  *                    the normalization ({@code check(Invocation)}, see {@link OracleOrigins}); {@code null} for a
  *                    statement written in the test case; {@link OracleOrigins#UNKNOWN} when the origins of the class and
@@ -49,12 +49,18 @@ record CensusRow(
 ) {
 
     // The reasons of an excluded row (excluded), in their order: when several apply, the first is written. An oracle
-    // with a risk of leak is not generated, and its row keeps the reason (design of 2026-12-11, items 13, 22 and 25)
+    // with a risk of leak, or that the tokens stage cannot build, is not generated, and its row keeps the reason (design
+    // of 2026-12-11, items 13, 22, 25 and 26)
 
     /** The row of a test case the split leaves whole ({@link #WHOLE_TEST_CASE}): a hook called by the tests of a base class. */
     static final String TEST_CASE_LEFT_WHOLE = "test-case-left-whole";
     /** The target names its own test class ({@link OwnTestClass}). */
     static final String NAMES_OWN_TEST_CLASS = "names-own-test-class";
+    /**
+     * The target does not start with the name of a JUnit assertion ({@link TestUtils#startsWithJUnitAssertion}): the
+     * tokens stage builds no datapoint for it (design item 26).
+     */
+    static final String NOT_A_JUNIT_ASSERTION = "not-a-junit-assertion";
 
     /**
      * The index of the row of a test case that the split leaves whole ({@link TestCaseSplitter.Treatment#LEFT_WHOLE}):

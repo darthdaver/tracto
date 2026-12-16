@@ -26,6 +26,7 @@ import star.tracto.data.enums.*;
 import star.tracto.data.exceptions.*;
 import star.tracto.data.records.OraclesDatasetConfig;
 import star.tracto.data.records.RepositoryTrack;
+import star.tracto.lsp.antlr4.Antlr4Utils;
 import star.tracto.preprocessing.builders.*;
 import star.tracto.preprocessing.components.*;
 import star.tracto.preprocessing.components.Type;
@@ -74,15 +75,31 @@ public class TestUtils {
     }
 
     /**
-     * Removes the class qualifying the assertions: {@code Assert.} and {@code Assertions.} of JUnit, {@code MatcherAssert.}
-     * of Hamcrest before {@code assertThat} (also fully qualified, Step 30). The model generates the assertions without
-     * their class. A text replacement (a known defect for {@code Assert.} and {@code Assertions.}: section 6, step 9 of
-     * {@code docs/resume.md}).
+     * Removes the class qualifying the assertions: {@code Assert.} and {@code Assertions.} of JUnit, with their package
+     * when it is written ({@code org.junit.Assert.}, {@code org.junit.jupiter.api.Assertions.}: design item 26, the class
+     * alone left {@code org.junit.assertEquals(…)}), {@code MatcherAssert.} of Hamcrest before {@code assertThat} (also
+     * fully qualified, Step 30). The model generates the assertions without their class. A text replacement (a known
+     * defect for {@code Assert.} and {@code Assertions.}: a class of another package with that name loses its name,
+     * section 6, step 9 of {@code docs/resume.md}).
      */
     static String withoutAssertionClasses(String source) {
-        return source.replaceAll("(?<![a-zA-Z0-9])Assert\\.", "")
-                .replaceAll("(?<![a-zA-Z0-9])Assertions\\.", "")
+        return source.replaceAll("(?<![a-zA-Z0-9])(?:org\\.junit\\.)?Assert\\.", "")
+                .replaceAll("(?<![a-zA-Z0-9])(?:org\\.junit\\.jupiter\\.api\\.)?Assertions\\.", "")
                 .replaceAll("(?<![\\w.])(?:org\\.hamcrest\\.)?MatcherAssert\\.(?=assertThat\\b)", "");
+    }
+
+    /**
+     * Whether a target starts with a JUnit assertion: its first token, as the tokens stage splits a target
+     * ({@link Antlr4Utils#tokenizeSnippet}), is the name of a {@link JUnitAssertionType}. The tokens stage builds no
+     * datapoint for another target, and the census excludes its row ({@link CensusRow#NOT_A_JUNIT_ASSERTION}): both ask
+     * this function (design item 26).
+     *
+     * @param target the text of a target (or of a partial oracle, at inference)
+     * @return whether the first token is the name of a JUnit assertion; {@code false} for a text without token
+     */
+    static boolean startsWithJUnitAssertion(String target) {
+        List<String> tokens = Antlr4Utils.tokenizeSnippet(target);
+        return !tokens.isEmpty() && JUnitAssertionType.isJUnitAssertion(tokens.get(0));
     }
 
     /* The logger for the class. */

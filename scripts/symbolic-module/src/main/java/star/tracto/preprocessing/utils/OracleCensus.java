@@ -39,8 +39,9 @@ import java.util.TreeSet;
  * ({@code TestUtils.processSplitTestClass}), with the index {@link CensusRow#WHOLE_TEST_CASE}. The origin of a row (the
  * helper method its statement was copied from, {@link CensusRow#inlinedFrom}) comes from the origins of the normalized
  * class in memory ({@link OracleOrigins}): a row copied from a helper is kept (the datapoints hide the body of the
- * helper, design item 25). A row with a risk of leak is excluded with its reason and not eligible ({@link #excluded}):
- * a test case left whole, a target that names the test class of its own ({@link OwnTestClass}).
+ * helper, design item 25). A row with a risk of leak, or whose target the tokens stage cannot build, is excluded with
+ * its reason and not eligible ({@link #excluded}): a test case left whole, a target that names the test class of its own
+ * ({@link OwnTestClass}), a target that does not start with a JUnit assertion ({@link TestUtils#startsWithJUnitAssertion}).
  */
 final class OracleCensus {
 
@@ -242,27 +243,37 @@ final class OracleCensus {
         Statement assertion = AssignedAssertions.split(target).map(AssignedAssertions.Split::assertion).orElse(target);
         String printed = TestUtils.renameTestClass(TestUtils.printTarget(assertion), normalizedName,
                 NamingConvention.TEST_SPLIT_CLASS);
-        String excluded = excluded(index, OwnTestClass.namedIn(printed, normalizedName));
+        String excluded = excluded(index, OwnTestClass.namedIn(printed, normalizedName),
+                TestUtils.startsWithJUnitAssertion(printed));
         boolean eligible = inNewTests(newTests, clazz, test) && excluded == null;
         return new CensusRow(clazz, file, test, ordinal, index, printed, AssertionKinds.group(assertion),
                 AssertionKinds.variant(assertion), eligible, excluded, inlinedFrom, null, null, false);
     }
 
     /**
-     * The reason why a row is excluded, the first that applies, or {@code null}: an oracle with a risk of leak is not
-     * generated (its row stays, with the reason). The origin of a row excludes nothing (design item 25: the datapoints
-     * hide the bodies of the methods of the test class that hold an assertion).
+     * The reason why a row is excluded, the first that applies, or {@code null}: an oracle with a risk of leak, or that
+     * the tokens stage cannot build, is not generated (its row stays, with the reason). The origin of a row excludes
+     * nothing (design item 25: the datapoints hide the bodies of the methods of the test class that hold an assertion).
      * <ol>
      *   <li>{@link CensusRow#TEST_CASE_LEFT_WHOLE}: the row of a test case left whole;</li>
-     *   <li>{@link CensusRow#NAMES_OWN_TEST_CLASS}: the target names its own test class ({@link OwnTestClass}).</li>
+     *   <li>{@link CensusRow#NAMES_OWN_TEST_CLASS}: the target names its own test class ({@link OwnTestClass});</li>
+     *   <li>{@link CensusRow#NOT_A_JUNIT_ASSERTION}: the target does not start with the name of a JUnit assertion
+     *   ({@link TestUtils#startsWithJUnitAssertion}, design item 26).</li>
      * </ol>
+     *
+     * @param index                    the index of the row
+     * @param namesOwnTestClass        whether the target the row writes names its own test class
+     * @param startsWithJUnitAssertion whether the target the row writes starts with a JUnit assertion
      */
-    private static String excluded(int index, boolean namesOwnTestClass) {
+    private static String excluded(int index, boolean namesOwnTestClass, boolean startsWithJUnitAssertion) {
         if (index == CensusRow.WHOLE_TEST_CASE) {
             return CensusRow.TEST_CASE_LEFT_WHOLE;
         }
         if (namesOwnTestClass) {
             return CensusRow.NAMES_OWN_TEST_CLASS;
+        }
+        if (!startsWithJUnitAssertion) {
+            return CensusRow.NOT_A_JUNIT_ASSERTION;
         }
         return null;
     }

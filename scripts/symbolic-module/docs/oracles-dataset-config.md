@@ -151,7 +151,7 @@ Read in `TestUtils.processSplitTestClass` and `processInvokedMethods`.
 
 | Value | Meaning |
 |-------|---------|
-| `assertion` | The target is the assertion (with the `Assert.` / `Assertions.` qualifiers removed, and `MatcherAssert.` before the `assertThat` of Hamcrest, Step 30; printed without comments, on one line). With `split = statement`, a split test case whose last statement is not an assertion gets the target `no-assertion-target-placeholder`: the model must learn *whether* an assertion goes here. |
+| `assertion` | The target is the assertion (with the `Assert.` / `Assertions.` qualifiers removed, with their package for `org.junit.Assert.` and `org.junit.jupiter.api.Assertions.`, and `MatcherAssert.` before the `assertThat` of Hamcrest, Step 30; printed without comments, on one line). With `split = statement`, a split test case whose last statement is not an assertion gets the target `no-assertion-target-placeholder`: the model must learn *whether* an assertion goes here. |
 | `statement` | The target is the last statement, whatever it is (qualifiers are not removed). |
 
 A `fail(...)` is a target like any other assertion, as it is written (`fail("negative sum");`). Until Step 14 a target
@@ -376,17 +376,25 @@ normalized class is written as before, with or without it), and the census reads
 computed on the class in memory and the census do not agree on a test case (its name, the number of its rows), every
 row of that test case has `"inlinedFrom": "<unknown>"`.
 
-An assertion with a risk of leak is excluded: it keeps its row, with the reason in `excluded` (otherwise `null`), it is
-not eligible and has no key and no rank, so it is never selected and no datapoint is built for it (in a fine-tuning
-project and in an experiment or validation project alike). When several reasons apply, the first of this order is
-written, and `inlinedFrom` is filled whatever the reason:
+An assertion with a risk of leak, or whose target the tokens stage cannot build, is excluded: it keeps its row, with
+the reason in `excluded` (otherwise `null`), it is not eligible and has no key and no rank, so it is never selected and
+no datapoint is built for it (in a fine-tuning project and in an experiment or validation project alike). When several
+reasons apply, the first of this order is written, and `inlinedFrom` is filled whatever the reason:
 
 1. `test-case-left-whole`: the row of a test case left whole (index `-1`): such a method is a hook that the tests of a
    base class call, not a test (its datapoint could not offer the parameters of the method);
 2. `names-own-test-class`: the assertion names its own test class in code. The rule looks at the target as the row
    prints it: an identifier equal to the name of the test class, or to that name followed by the suffix of a
    normalized, split or split prefix class, counts; the same text inside a string, a character literal, a text block or
-   a comment does not, and neither does a longer identifier that only contains the name.
+   a comment does not, and neither does a longer identifier that only contains the name;
+3. `not-a-junit-assertion`: the first token of the target, as the row prints it and as the tokens stage splits it, is
+   not the name of a JUnit assertion the module knows (`assertEquals`, …, `assertThat`, `fail`): the tokens stage
+   builds no tokens datapoint for such a target (it writes the error "Assertion do not start with JUnit api"; design
+   item 26). For example a Java `assert` statement, a call on `this` or on a variable (`softly.assertThat(…)`), the
+   call of an assertion of another class (`DruidExceptionMatcher.assertThat(…)`, also when the normalization copied it
+   from a helper method of the test class). A JUnit assertion written with its package
+   (`org.junit.Assert.assertEquals(…)`, `org.junit.jupiter.api.Assertions.assertEquals(…)`) is printed without its
+   qualifier, `assertEquals(…)`, and is not excluded.
 
 An assertion copied from a helper method, of unknown origin, or whose text is also in another method of its class is
 not excluded (design item 25, which replaced the three reasons of these cases of the first version of 2026-12-15):
@@ -407,7 +415,7 @@ identifier being `<test>_split_<index>`, or `<test>` for a test case left whole.
 |-----|---------|
 | `selection` | `seed`, `maxRank` (`null` with new tests), `rules` |
 | `assertionsListed`, `assertionsEligible`, `assertionsSelected` | numbers of rows |
-| `assertionsExcluded` | by reason (the two reasons of `excluded` above), the number of excluded rows that would be eligible otherwise (with new tests: the excluded rows of the new tests); `{}` when none |
+| `assertionsExcluded` | by reason (the three reasons of `excluded` above), the number of excluded rows that would be eligible otherwise (with new tests: the excluded rows of the new tests); `{}` when none |
 | `assertionsFromHelperMethods` | the number of rows whose `inlinedFrom` is a signature (copied from a helper method), excluded or not, among the same rows as `assertionsExcluded` (with new tests: the rows of the new tests); `0` when none |
 | `assertionsOfUnknownOrigin` | the number of rows whose `inlinedFrom` is `<unknown>`, counted alike; `0` when none |
 | `groups` | the number of groups of the eligible rows |

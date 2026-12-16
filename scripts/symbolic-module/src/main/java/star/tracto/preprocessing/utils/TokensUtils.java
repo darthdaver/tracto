@@ -426,10 +426,10 @@ public class TokensUtils {
                             List<TokenStep> tokenSteps = new ArrayList<>();
                             // Split the target assertion into tokens
                             List<String> tokens = Antlr4Utils.tokenizeSnippet(targetAssertion);
-                            // Check that the first token is a valid JUnit assertion method
-                            try {
-                                    JUnitAssertionType.fromString(tokens.get(0));
-                            } catch (IllegalArgumentException e) {
+                            // Check that the first token is a valid JUnit assertion method (the census excludes the
+                            // other targets with the same function, design item 26)
+                            if (!TestUtils.startsWithJUnitAssertion(targetAssertion)) {
+                                IllegalArgumentException e = notAJUnitAssertion(tokens);
                                 String message = "Assertion do not start with JUnit api (do not implemented yet): " + targetAssertion + " - " + e.getMessage();
                                 logger.error(message);
                                 clazzDatapointsErrors.get(testPrefix.getNameAsString()).get(targetAssertion).add(message);
@@ -593,6 +593,18 @@ public class TokensUtils {
             logger.error("********************************************************************");
         }
         return new Pair<>(testClazzDatapointsBuilder.build(), clazzDatapointsErrors);
+    }
+
+    /**
+     * The error of a target (or of a partial oracle) that does not start with a JUnit assertion
+     * ({@link TestUtils#startsWithJUnitAssertion}): the exception that {@link JUnitAssertionType#fromString} throws for
+     * its first token, so that the message of the check ends as before design item 26. Without tokens it throws
+     * {@link IndexOutOfBoundsException}, as the check did before.
+     *
+     * @param tokens the tokens of the target ({@link Antlr4Utils#tokenizeSnippet})
+     */
+    private static IllegalArgumentException notAJUnitAssertion(List<String> tokens) {
+        return new IllegalArgumentException("No constant with assertionMethodName " + tokens.get(0) + " found");
     }
 
     private static String getNextToken(
@@ -887,10 +899,10 @@ public class TokensUtils {
                                 }
                                 List<String> tokens = Antlr4Utils.tokenizeSnippet(partialSnippet);
 
-                                // Check that the first token is a valid JUnit assertion method
-                                try {
-                                            JUnitAssertionType.fromString(tokens.get(0));
-                                } catch (IllegalArgumentException e) {
+                                // Check that the first token is a valid JUnit assertion method (with the function of
+                                // the census, design item 26)
+                                if (!TestUtils.startsWithJUnitAssertion(partialSnippet)) {
+                                    IllegalArgumentException e = notAJUnitAssertion(tokens);
                                     String message = "Assertion do not start with JUnit api (do not implemented yet): " + targetAssertion + " - " + e.getMessage();
                                     logger.error(message);
                                     clazzDatapointsErrors.get(testPrefix.getNameAsString()).get(targetAssertion).add(message);
