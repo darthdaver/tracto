@@ -1611,15 +1611,19 @@ public class TokensUtils {
 
     /**
      * The contextual information of a token step, from the references collected at the step (the dataset and the
-     * inference build it with this one function). Every list is written in the order of the keys of the map of the
-     * collector it is filled from ({@code String.compareTo}: the same on every machine and in every locale), the records
-     * of one key in the order of its list (design item 27; before, in the order of the {@code HashMap}, which moved with
-     * any change of the names in it). The maps stay {@code HashMap}s, read by key elsewhere: only this function walks
-     * them in that order. The keys: the simple name of a class at the root of the oracle, otherwise its qualified name
-     * (current classes); the qualified name of a returned class; the qualified name of the declaring class and the name
-     * of a method, or its name alone after the name of the method; the qualified name of the class of a constructor and
-     * its name ({@code ResolvedConstructorDeclaration.getQualifiedName()}); the qualified name of the type and the name of
-     * a field; the qualified name of the enum and the name of a constant.
+     * inference build it with this one function). Every list is in the order of what its records say (design item 27;
+     * before, in the order of the {@code HashMap}s of the collector, which moved with any change of the names in them),
+     * compared with {@code String.compareTo} (the same on every machine and in every locale; a missing value counts as
+     * the empty text): the called methods and constructors by name ({@code identifier}), then by {@code signature}; the
+     * fields by name, then by {@code fullSignature}; the classes by simple name, then by {@code packageIdentifier}; the
+     * enum constants by themselves. The records these values do not tell apart keep the order in which the maps are
+     * walked: in the order of their keys, the records of one key in the order of its list (the sort is stable), so that
+     * the order never depends on a hash. The maps stay {@code HashMap}s, read by key elsewhere. The keys: the simple name
+     * of a class at the root of the oracle, otherwise its qualified name (current classes); the qualified name of a
+     * returned class; the qualified name of the declaring class and the name of a method, or its name alone after the
+     * name of the method; the qualified name of the class of a constructor and its name
+     * ({@code ResolvedConstructorDeclaration.getQualifiedName()}); the qualified name of the type and the name of a
+     * field; the qualified name of the enum and the name of a constant.
      *
      * @param tokenReferences the references collected at the step
      * @param light whether the current classes are left out (the tokens stage always asks for the light information)
@@ -1749,6 +1753,15 @@ public class TokensUtils {
             }
         }
 
+        // The order of what the records say (design item 27); the records it does not tell apart keep the order of the
+        // walk above, in the order of the keys (List.sort is stable)
+        currentClasses.sort(CONTEXT_CLASS_ORDER);
+        returnClasses.sort(CONTEXT_CLASS_ORDER);
+        methods.sort(CONTEXT_CALLABLE_ORDER);
+        constructors.sort(CONTEXT_CALLABLE_ORDER);
+        fields.sort(CONTEXT_FIELD_ORDER);
+        enumConstants.sort(Comparator.comparing(TokensUtils::orderText));
+
         return new TokenStep.ContextualInfo(
                 tokenReferences.contextualInfoType,
                 currentClasses,
@@ -1759,6 +1772,26 @@ public class TokensUtils {
                 enumConstants
         );
     }
+
+    /** A value of a record compared for the order of the lists of the contextual information: a missing value is the empty text. */
+    private static String orderText(String value) {
+        return value == null ? "" : value;
+    }
+
+    /** The order of the called methods and constructors of the contextual information: by name, then by signature. */
+    private static final Comparator<Callable> CONTEXT_CALLABLE_ORDER = Comparator
+            .comparing((Callable callable) -> orderText(callable.identifier()))
+            .thenComparing(callable -> orderText(callable.signature()));
+
+    /** The order of the fields of the contextual information: by name, then by signature. */
+    private static final Comparator<TokenStep.FieldContextualInfo> CONTEXT_FIELD_ORDER = Comparator
+            .comparing((TokenStep.FieldContextualInfo field) -> orderText(field.identifier()))
+            .thenComparing(field -> orderText(field.fullSignature()));
+
+    /** The order of the classes of the contextual information: by simple name, then by package. */
+    private static final Comparator<Clazz> CONTEXT_CLASS_ORDER = Comparator
+            .comparing((Clazz clazz) -> orderText(clazz.identifier()))
+            .thenComparing(clazz -> orderText(clazz.packageIdentifier()));
 
     public static Triplet<TokenIdentifiersCollector, TokenReferencesCollector, Set<String>> updateTokenIdentifiersAndReferences(
             List<Triplet<TokenIdentifiersCollector, TokenReferencesCollector, Set<String>>> tokenIdentifiersStack,

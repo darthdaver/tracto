@@ -28,6 +28,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -191,23 +192,30 @@ class ContextRecordsTest {
         assertEquals(first, second);
     }
 
-    /** The names of the members of the fixture of the order of the lists, in the order in which they are put in the maps. */
-    private static final List<String> NAMES = List.of("zeta", "alpha", "Beta", "b1");
+    /**
+     * The names of the members of the first fixture of the order of the lists, in the order in which they are put in the
+     * maps, each with the package of the classes that declare it (or of its class, its type, its enum).
+     */
+    private static final List<List<String>> NAMES = List.of(List.of("zeta", "a"), List.of("alpha", "d"), List.of("Beta", "c"), List.of("b1", "b"));
 
     /**
-     * Design item 27: every list of the contextual information of a token step is written in the order of the keys of the
-     * map of the collector it is filled from ({@code String.compareTo}: the upper case before the lower case), and the
-     * records of one key in the order of its list. Before, in the order of a {@code HashMap}: for each of the six maps
-     * below, the order of its keys in the map is not the order of the names (checked first). The keys are the ones the
-     * tokens stage writes: the declaring class and the name of a method, the qualified name of the class of a constructor,
-     * the class of the type and the name of a field, the enum and the name of a constant, the qualified name of a returned
-     * class; the simple name of a class at the root of the oracle. Under one key: the two overloads {@code alpha}, the two
-     * constructors of the class {@code alpha}, the two fields {@code alpha} of the type {@code Part} (of two classes), the
-     * two classes {@code alpha} (of two packages). The current classes are written only when the contextual information
-     * is not light; the two calls of the tokens stage ask for the light one.
+     * Design item 27: every list of the contextual information of a token step is in the order of what its records say
+     * ({@code String.compareTo}, the upper case before the lower case): the called methods and constructors by name, then
+     * by signature; the fields by name, then by signature; the classes by simple name, then by package; the enum
+     * constants by themselves. The maps of the collector are walked in the order of their keys first, which keeps the
+     * order of the records these values do not tell apart. The keys are the ones the tokens stage builds (the
+     * declaring class and the name of a method, the class of a constructor and its name, the type and the name of a
+     * field, the enum and the name of a constant, the qualified name of a class), in four packages, so that for each of
+     * the six maps the order of the {@code HashMap}, the order of the keys and the order of the names all differ
+     * (checked first). Under one key: the two overloads {@code alpha} and the two constructors of the class
+     * {@code alpha} (in the order of the source, {@code int} first; by signature {@code T} comes first), the two fields
+     * {@code alpha} of the type {@code T} ({@code public} first; by signature {@code protected} comes first), the two
+     * member classes {@code alpha} of {@code Outer} (the one nested in {@code Inner} first, as the file lists them; by
+     * package {@code com.acme.c.Outer} comes first). The current classes are written only when the contextual
+     * information is not light; the two calls of the tokens stage ask for the light one.
      */
     @Test
-    void theListsOfTheContextualInformationAreInTheOrderOfTheKeys() throws Exception {
+    void theListsOfTheContextualInformationAreInTheOrderOfWhatTheirRecordsSay() throws Exception {
         OrderFixture fixture = new OrderFixture();
         HashMap<String, List<Path>> currentClasses = new HashMap<>();
         HashMap<String, List<Path>> returnClasses = new HashMap<>();
@@ -215,91 +223,136 @@ class ContextRecordsTest {
         HashMap<String, List<MethodUsage>> methods = new HashMap<>();
         HashMap<String, List<ResolvedConstructorDeclaration>> constructors = new HashMap<>();
         HashMap<String, List<EnumConstantDeclaration>> enums = new HashMap<>();
-        for (String name : NAMES) {
-            List<Path> classPaths = new ArrayList<>(List.of(fixture.file("order", name)));
+        for (List<String> member : NAMES) {
+            String name = member.get(0);
+            String packageName = member.get(1);
+            String classKey = name.equals("alpha") ? "com.acme.c.Outer.alpha" : "com.acme." + packageName + "." + name;
+            Path classFile = name.equals("alpha") ? fixture.file("c", "Outer") : fixture.file(packageName, name);
+            currentClasses.put(classKey, List.of(classFile));
+            returnClasses.put(classKey, List.of(classFile));
+            List<Pair<VariableDeclarator, Type>> fieldsOfName = new ArrayList<>(List.of(fixture.field(packageName, "K", name)));
             if (name.equals("alpha")) {
-                classPaths.add(fixture.file("other", name));
+                fieldsOfName.add(fixture.field(packageName, "K2", name));
             }
-            currentClasses.put(name, classPaths);
-            returnClasses.put("com.acme.order." + name, List.of(fixture.file("order", name)));
-            List<Pair<VariableDeclarator, Type>> fieldsOfName = new ArrayList<>(List.of(fixture.field("Holder", name)));
-            if (name.equals("alpha")) {
-                fieldsOfName.add(fixture.field("Other", name));
-            }
-            fields.put("com.acme.order.Part." + name, fieldsOfName);
-            List<MethodUsage> overloads = fixture.methods("Holder", name);
+            fields.put("com.acme." + packageName + ".T." + name, fieldsOfName);
+            List<MethodUsage> overloads = fixture.methods(packageName, "K", name);
             methods.put(overloads.get(0).declaringType().getQualifiedName() + "." + name, overloads);
-            List<ResolvedConstructorDeclaration> constructorsOfClass = fixture.constructors(name);
+            List<ResolvedConstructorDeclaration> constructorsOfClass = fixture.constructors(packageName, name);
             constructors.put(constructorsOfClass.get(0).getQualifiedName(), constructorsOfClass);
-            enums.put("com.acme.order.Mode." + name, List.of(fixture.enumConstant("Mode", name)));
+            enums.put("com.acme." + packageName + ".E." + name, List.of(fixture.enumConstant(packageName, "E", name)));
         }
-        for (HashMap<String, ?> map : List.of(currentClasses, returnClasses, fields, methods, constructors, enums)) {
-            assertNotEquals(new ArrayList<>(new TreeMap<>(map).keySet()), new ArrayList<>(map.keySet()), "the order of the HashMap");
-        }
-        assertEquals(List.of("com.acme.order.Holder.Beta", "com.acme.order.Holder.alpha", "com.acme.order.Holder.b1", "com.acme.order.Holder.zeta"),
+        assertEquals(List.of("com.acme.a.K.zeta", "com.acme.b.K.b1", "com.acme.c.K.Beta", "com.acme.d.K.alpha"),
                 new ArrayList<>(new TreeMap<>(methods).keySet()));
-        assertEquals(List.of("com.acme.order.Beta.Beta", "com.acme.order.alpha.alpha", "com.acme.order.b1.b1", "com.acme.order.zeta.zeta"),
+        assertEquals(List.of("com.acme.a.zeta.zeta", "com.acme.b.b1.b1", "com.acme.c.Beta.Beta", "com.acme.d.alpha.alpha"),
                 new ArrayList<>(new TreeMap<>(constructors).keySet()));
+        Map<String, HashMap<String, ? extends List<?>>> maps = Map.of("currentClasses", currentClasses, "returnClasses", returnClasses,
+                "fields", fields, "invokedMethods", methods, "invokedConstructors", constructors, "enumConstants", enums);
+        Map<String, Map<String, List<?>>> before = new TreeMap<>();
+        maps.forEach((list, map) -> {
+            assertHashKeyAndNameOrdersDiffer(map, list);
+            before.put(list, deepCopy(map));
+        });
         Object collector = referencesCollector(currentClasses, returnClasses, fields, methods, constructors, enums);
 
         TokenStep.ContextualInfo info = contextualInfo(collector, false);
 
+        List<String> classes = List.of("com.acme.c.Beta", "com.acme.c.Outer.alpha", "com.acme.c.Outer.Inner.alpha", "com.acme.b.b1", "com.acme.a.zeta");
         assertAll(
-                () -> assertEquals(List.of("com.acme.order.Beta", "com.acme.order.alpha", "com.acme.other.alpha", "com.acme.order.b1",
-                        "com.acme.order.zeta"), info.currentClasses().stream().map(c -> c.packageIdentifier() + "." + c.identifier()).toList(),
+                () -> assertEquals(classes, info.currentClasses().stream().map(c -> c.packageIdentifier() + "." + c.identifier()).toList(),
                         "currentClasses"),
-                () -> assertEquals(List.of("Beta", "alpha", "b1", "zeta"), info.returnClasses().stream().map(Clazz::identifier).toList(),
+                () -> assertEquals(classes, info.returnClasses().stream().map(c -> c.packageIdentifier() + "." + c.identifier()).toList(),
                         "returnClasses"),
-                () -> assertEquals(List.of("public void Beta()", "public void alpha(int a)", "public void alpha(Part a)", "public void b1()",
+                () -> assertEquals(List.of("public void Beta()", "public void alpha(T a)", "public void alpha(int a)", "public void b1()",
                         "public void zeta()"), info.invokedMethods().stream().map(Callable::signature).toList(), "invokedMethods"),
-                () -> assertEquals(List.of("public Beta()", "public alpha(int a)", "public alpha(Part a)", "public b1()", "public zeta()"),
+                () -> assertEquals(List.of("public Beta()", "public alpha(T a)", "public alpha(int a)", "public b1()", "public zeta()"),
                         info.invokedConstructors().stream().map(Callable::signature).toList(), "invokedConstructors"),
-                () -> assertEquals(List.of("Beta", "alpha = null", "alpha", "b1", "zeta"),
-                        info.fields().stream().map(TokenStep.FieldContextualInfo::declarator).toList(), "fields"),
+                () -> assertEquals(List.of("public T Beta;", "protected T alpha;", "public T alpha;", "public T b1;", "public T zeta;"),
+                        info.fields().stream().map(TokenStep.FieldContextualInfo::fullSignature).toList(), "fields"),
                 () -> assertEquals(List.of("Beta", "alpha", "b1", "zeta"), info.enumConstants(), "enumConstants"));
         // Light: the same lists, without the current classes
         TokenStep.ContextualInfo light = contextualInfo(collector, true);
         assertEquals(List.of(), light.currentClasses());
         assertEquals(new TokenStep.ContextualInfo(info.infoType(), List.of(), info.returnClasses(), info.invokedMethods(),
                 info.invokedConstructors(), info.fields(), info.enumConstants()), light);
-        // The maps of the collector are not changed
-        assertEquals(List.of("zeta", "alpha", "Beta", "b1"), new ArrayList<>(currentClasses.keySet()));
+        // The maps of the collector and their lists are not changed
+        maps.forEach((list, map) -> assertEquals(before.get(list), deepCopy(map), list));
     }
 
     /**
-     * Design item 27: the order is the one of the whole keys, not the one of the names of the records alone: a method
-     * {@code zeta} declared in {@code Base} comes before a method {@code alpha} declared in {@code Holder}, a field
-     * {@code zeta} of the type {@code Part} before a field {@code alpha} of the type {@code Piece}, a returned class
-     * {@code zeta} of the package {@code com.acme.order} before a class {@code alpha} of {@code com.acme.other}.
+     * Design item 27: records that their name and their signature (or package) do not tell apart keep the order of the
+     * keys of their map: the methods {@code size()} of {@code Base} and of {@code Kid} (two records, their bodies
+     * differ), the fields {@code public Tag alpha;} whose types are the classes {@code Tag} of two packages, the
+     * constructors {@code public omega()} of the classes {@code omega} of two packages; in each map the {@code HashMap}
+     * gives the other order. Across classes the name decides, not the key: the method {@code alpha} of {@code Kid} comes
+     * before the method {@code zeta} of {@code Base} (key {@code com.acme.order.Base.zeta} first), the field {@code alpha}
+     * of the type {@code Piece} before the field {@code zeta} of the type {@code Part}, the class
+     * {@code com.acme.other.alpha} before {@code com.acme.order.zeta}.
      */
     @Test
-    void theOrderIsTheOneOfTheWholeKeys() throws Exception {
+    void recordsThatTheirValuesDoNotTellApartKeepTheOrderOfTheKeys() throws Exception {
         OrderFixture fixture = new OrderFixture();
         HashMap<String, List<MethodUsage>> methods = new HashMap<>();
-        methods.put("com.acme.order.Holder.alpha", fixture.methods("Holder", "alpha").subList(0, 1));
-        methods.put("com.acme.order.Base.zeta", fixture.methods("Base", "zeta"));
+        methods.put("com.acme.order.Kid.size", fixture.methods("order", "Kid", "size"));
+        methods.put("com.acme.order.Base.size", fixture.methods("order", "Base", "size"));
+        methods.put("com.acme.order.Base.zeta", fixture.methods("order", "Base", "zeta"));
+        methods.put("com.acme.order.Kid.alpha", fixture.methods("order", "Kid", "alpha"));
         HashMap<String, List<Pair<VariableDeclarator, Type>>> fields = new HashMap<>();
-        fields.put("com.acme.order.Piece.alpha", List.of(fixture.field("Base", "alpha")));
-        fields.put("com.acme.order.Part.zeta", List.of(fixture.field("Holder", "zeta")));
+        fields.put("com.acme.other.Tag.alpha", List.of(fixture.field("other", "Holder", "alpha")));
+        fields.put("com.acme.order.Tag.alpha", List.of(fixture.field("order", "Holder", "alpha")));
+        fields.put("com.acme.order.Part.zeta", List.of(fixture.field("order", "Kid", "zeta")));
+        fields.put("com.acme.order.Piece.alpha", List.of(fixture.field("order", "Base", "alpha")));
+        HashMap<String, List<ResolvedConstructorDeclaration>> constructors = new HashMap<>();
+        constructors.put("com.acme.other.omega.omega", fixture.constructors("other", "omega"));
+        constructors.put("com.acme.order.omega.omega", fixture.constructors("order", "omega"));
         HashMap<String, List<Path>> returnClasses = new HashMap<>();
         returnClasses.put("com.acme.other.alpha", List.of(fixture.file("other", "alpha")));
         returnClasses.put("com.acme.order.zeta", List.of(fixture.file("order", "zeta")));
+        List<String> methodsInTheMap = new ArrayList<>(methods.keySet());
+        assertTrue(methodsInTheMap.indexOf("com.acme.order.Kid.size") < methodsInTheMap.indexOf("com.acme.order.Base.size"), methodsInTheMap.toString());
+        List<String> fieldsInTheMap = new ArrayList<>(fields.keySet());
+        assertTrue(fieldsInTheMap.indexOf("com.acme.other.Tag.alpha") < fieldsInTheMap.indexOf("com.acme.order.Tag.alpha"), fieldsInTheMap.toString());
+        assertEquals(List.of("com.acme.other.omega.omega", "com.acme.order.omega.omega"), new ArrayList<>(constructors.keySet()));
 
         TokenStep.ContextualInfo info = contextualInfo(referencesCollector(new HashMap<>(), returnClasses, fields, methods,
-                new HashMap<>(), new HashMap<>()), true);
+                constructors, new HashMap<>()), true);
 
         assertAll(
-                () -> assertEquals(List.of("public void zeta()", "public void alpha(int a)"),
-                        info.invokedMethods().stream().map(Callable::signature).toList(), "invokedMethods"),
-                () -> assertEquals(List.of("zeta", "alpha"), info.fields().stream().map(TokenStep.FieldContextualInfo::identifier).toList(),
+                () -> assertEquals(List.of("public void alpha(int a)", "public int size() in Base", "public int size() in Kid", "public void zeta()"),
+                        info.invokedMethods().stream().map(m -> m.signature() + (m.body().contains("return 1;") ? " in Base"
+                                : m.body().contains("return 2;") ? " in Kid" : "")).toList(), "invokedMethods"),
+                () -> assertEquals(List.of("public omega() of com.acme.order", "public omega() of com.acme.other"),
+                        info.invokedConstructors().stream().map(c -> c.signature() + (c.body().contains("int order") ? " of com.acme.order"
+                                : c.body().contains("int other") ? " of com.acme.other" : "")).toList(), "invokedConstructors"),
+                () -> assertEquals(List.of("public Piece alpha; com.acme.order.Piece", "public Tag alpha; com.acme.order.Tag",
+                                "public Tag alpha; com.acme.other.Tag", "public Part zeta; com.acme.order.Part"),
+                        info.fields().stream().map(f -> f.fullSignature() + " " + f.clazz().packageIdentifier() + "." + f.clazz().identifier()).toList(),
                         "fields"),
-                () -> assertEquals(List.of("com.acme.order.zeta", "com.acme.other.alpha"),
+                () -> assertEquals(List.of("com.acme.other.alpha", "com.acme.order.zeta"),
                         info.returnClasses().stream().map(c -> c.packageIdentifier() + "." + c.identifier()).toList(), "returnClasses"));
     }
 
+    /** Checks that the order of the keys of a map in the map, their order and the order of their names all differ. */
+    private static void assertHashKeyAndNameOrdersDiffer(HashMap<String, ?> map, String list) {
+        List<String> inTheMap = map.keySet().stream().map(key -> key.substring(key.lastIndexOf('.') + 1)).toList();
+        List<String> byKey = new TreeMap<>(map).keySet().stream().map(key -> key.substring(key.lastIndexOf('.') + 1)).toList();
+        List<String> byName = inTheMap.stream().sorted().toList();
+        assertNotEquals(byKey, inTheMap, list + ": the order of the HashMap is the order of the keys");
+        assertNotEquals(byName, inTheMap, list + ": the order of the HashMap is the order of the names");
+        assertNotEquals(byName, byKey, list + ": the order of the keys is the order of the names");
+    }
+
+    /** A copy of a map of the collector and of its lists. */
+    private static Map<String, List<?>> deepCopy(HashMap<String, ? extends List<?>> map) {
+        Map<String, List<?>> copy = new TreeMap<>();
+        map.forEach((key, value) -> copy.put(key, new ArrayList<>(value)));
+        return copy;
+    }
+
     /**
-     * A repository of classes whose members are named {@code zeta}, {@code alpha}, {@code Beta} and {@code b1}, with the
-     * symbol solver set on it: the members of the maps of the references of a token step.
+     * A repository whose classes hold the members of the maps of the references of a token step, with the symbol solver
+     * set on it: in the packages {@code com.acme.a} to {@code com.acme.d}, the members named {@code zeta}, {@code b1},
+     * {@code Beta} and {@code alpha} (first test); in {@code com.acme.order} and {@code com.acme.other}, the members whose
+     * values tie (second test).
      */
     private final class OrderFixture {
 
@@ -308,56 +361,65 @@ class ContextRecordsTest {
         OrderFixture() throws IOException {
             Path repoRoot = tempDir.resolve("repo");
             sources = repoRoot.resolve("src/main/java/com/acme");
+            for (List<String> member : NAMES) {
+                String name = member.get(0);
+                String packageName = member.get(1);
+                write(packageName, "T", "public class T {\n}\n");
+                write(packageName, "E", "public enum E {\n    " + name + "\n}\n");
+                String overloads = name.equals("alpha")
+                        ? "    public void alpha(int a) {\n    }\n\n    public void alpha(T a) {\n    }\n"
+                        : "    public void " + name + "() {\n    }\n";
+                write(packageName, "K", "public class K {\n    public T " + name + ";\n\n" + overloads + "}\n");
+                String constructors = name.equals("alpha")
+                        ? "    public alpha(int a) {\n    }\n\n    public alpha(T a) {\n    }\n"
+                        : "    public " + name + "() {\n    }\n";
+                write(packageName, name, "public class " + name + " {\n" + constructors + "}\n");
+            }
+            write("d", "K2", "public class K2 {\n    protected T alpha;\n}\n");
+            write("c", "Outer", """
+                    public class Outer {
+                        public static class Inner {
+                            public static class alpha {
+                            }
+                        }
+
+                        public static class alpha {
+                        }
+                    }
+                    """);
+            for (String packageName : List.of("order", "other")) {
+                write(packageName, "Tag", "public class Tag {\n}\n");
+                write(packageName, "Holder", "public class Holder {\n    public Tag alpha;\n}\n");
+                write(packageName, "omega", "public class omega {\n    public omega() {\n        int " + packageName + " = 1;\n    }\n}\n");
+            }
             write("order", "Part", "public class Part {\n}\n");
             write("order", "Piece", "public class Piece {\n}\n");
+            write("order", "zeta", "public class zeta {\n}\n");
+            write("other", "alpha", "public class alpha {\n}\n");
             write("order", "Base", """
                     public class Base {
                         public Piece alpha;
 
                         public void zeta() {
                         }
+
+                        public int size() {
+                            return 1;
+                        }
                     }
                     """);
-            write("order", "Holder", """
-                    public class Holder extends Base {
+            write("order", "Kid", """
+                    public class Kid extends Base {
                         public Part zeta;
-                        public Part alpha = null;
-                        public Part Beta;
-                        public Part b1;
-
-                        public void zeta() {
-                        }
 
                         public void alpha(int a) {
                         }
 
-                        public void alpha(Part a) {
-                        }
-
-                        public void Beta() {
-                        }
-
-                        public void b1() {
+                        public int size() {
+                            return 2;
                         }
                     }
                     """);
-            write("order", "Other", """
-                    public class Other {
-                        public Part alpha;
-                    }
-                    """);
-            write("order", "Mode", """
-                    public enum Mode {
-                        zeta, alpha, Beta, b1
-                    }
-                    """);
-            for (String name : NAMES) {
-                String constructors = name.equals("alpha")
-                        ? "    public alpha(int a) {\n    }\n\n    public alpha(Part a) {\n    }\n"
-                        : "    public " + name + "() {\n    }\n";
-                write("order", name, "public class " + name + " {\n" + constructors + "}\n");
-            }
-            write("other", "alpha", "public class alpha {\n}\n");
             JavaParserUtils.setRepoJavaParser(repoRoot, Files.createDirectories(tempDir.resolve("no-libs")).toString());
         }
 
@@ -370,25 +432,25 @@ class ContextRecordsTest {
             return sources.resolve(packageName).resolve(className + ".java");
         }
 
-        private TypeDeclaration<?> type(String className) throws IOException {
-            return JavaParserUtils.getCompilationUnit(file("order", className)).getType(0);
+        private TypeDeclaration<?> type(String packageName, String className) throws IOException {
+            return JavaParserUtils.getCompilationUnit(file(packageName, className)).getType(0);
         }
 
-        Pair<VariableDeclarator, Type> field(String className, String name) throws IOException {
-            VariableDeclarator variable = type(className).getFieldByName(name).orElseThrow().getVariable(0);
+        Pair<VariableDeclarator, Type> field(String packageName, String className, String name) throws IOException {
+            VariableDeclarator variable = type(packageName, className).getFieldByName(name).orElseThrow().getVariable(0);
             return new Pair<>(variable, variable.getType());
         }
 
-        List<MethodUsage> methods(String className, String name) throws IOException {
-            return type(className).getMethodsByName(name).stream().map(method -> new MethodUsage(method.resolve())).toList();
+        List<MethodUsage> methods(String packageName, String className, String name) throws IOException {
+            return type(packageName, className).getMethodsByName(name).stream().map(method -> new MethodUsage(method.resolve())).toList();
         }
 
-        List<ResolvedConstructorDeclaration> constructors(String className) throws IOException {
-            return type(className).getConstructors().stream().map(ConstructorDeclaration::resolve).toList();
+        List<ResolvedConstructorDeclaration> constructors(String packageName, String className) throws IOException {
+            return type(packageName, className).getConstructors().stream().map(ConstructorDeclaration::resolve).toList();
         }
 
-        EnumConstantDeclaration enumConstant(String enumName, String name) throws IOException {
-            return type(enumName).asEnumDeclaration().getEntries().stream()
+        EnumConstantDeclaration enumConstant(String packageName, String enumName, String name) throws IOException {
+            return type(packageName, enumName).asEnumDeclaration().getEntries().stream()
                     .filter(entry -> entry.getNameAsString().equals(name)).findFirst().orElseThrow();
         }
     }

@@ -91,25 +91,31 @@ and the literals.
 
 *Note of 2026-12-16* (design item 27 of `docs/superpowers/specs/2026-12-11-selection-before-split-design.md`): the lists
 of the dynamic information of a step (`currentClasses`, `returnClasses`, `invokedMethods`, `invokedConstructors`,
-`fields`, `enumConstants`) are written in the order of the keys of the maps the symbolic module fills them from
-(`String.compareTo`: the upper case before the lower case, the same on every machine and in every locale), the records
-of one key in the order of before (`TokensUtils.generateTokenStepContextualInfo`, used by the dataset and by the
-inference). Before, they were in the order of a `HashMap`, which moved when any name in the map changed (62% of the
-datapoints when the generated classes got a shorter name, without any change of content). The key is not always the
-name the record writes:
+`fields`, `enumConstants`) are written in the order of what their records say
+(`TokensUtils.generateTokenStepContextualInfo`, used by the dataset and by the inference), compared with
+`String.compareTo` (the upper case before the lower case, the same on every machine and in every locale; a missing value
+counts as the empty text):
 
-| List | Key of its map | What the written record holds of the key |
-|---|---|---|
-| `currentClasses` | the simple name of the class at the root of the oracle (and after `throw`), its qualified name elsewhere | never written: the tokens stage asks for the light information, without this list (always `[]`) |
-| `returnClasses` | the qualified name of the class (`com.acme.Outer.Inner`) | `identifier` (the simple name) and `packageIdentifier`; not the enclosing classes of a nested class |
-| `invokedMethods` | the qualified name of the declaring class, `.`, the name of the method; the name alone in the step after the name of a method | `identifier` (the name); not the declaring class |
-| `invokedConstructors` | the qualified name of the class, `.`, its simple name (`com.acme.Shape.Shape`): the constructors of a class share one key | `identifier` (the simple name of the class); not its package |
-| `fields` | the qualified name of the type of the field (arrays left out), `.`, the name of the field (`com.acme.Part.alpha`) | `identifier` (the name) and `clazz`, the record of the type (`packageIdentifier`, `identifier`); not the enclosing classes of a nested type |
-| `enumConstants` | the qualified name of the enum, `.`, the name of the constant | the name only |
+| List | Order |
+|---|---|
+| `invokedMethods`, `invokedConstructors` | by `identifier` (the name), then by `signature` |
+| `fields` | by `identifier`, then by `fullSignature` |
+| `returnClasses`, `currentClasses` | by `identifier` (the simple name), then by `packageIdentifier` |
+| `enumConstants` | by the constant |
 
-The order is the one of the whole key as a text: the records of one class (one declaring class, one type of field, one
-enum) are in the order of their names, but a method `zeta` of `com.acme.Base` comes before a method `alpha` of
-`com.acme.Holder`.
+Records that these values do not tell apart (the methods `size()` of a class and of its subclass, the constructors
+`omega()` of two classes `omega` of two packages, ...) keep the order of a walk of the maps the module fills the lists
+from, in the order of their keys, the records of one key in the order of their list: the order never depends on a hash.
+Before, the lists were in the order of those `HashMap`s, which moved when any name in a map changed (62% of the
+datapoints when the generated classes got a shorter name, without any change of content). `currentClasses` is never
+written: the tokens stage asks for the light information, without it (always `[]`, before and after). The keys of the
+maps, which decide only the ties: the qualified name of the declaring class, `.`, the name of a method (the name alone
+in the step after the name of a method); the qualified name of the class of a constructor, `.`, its simple name
+(`com.acme.Shape.Shape`); the qualified name of the type of a field (arrays left out), `.`, its name; the qualified name
+of an enum, `.`, the constant; the qualified name of a class (its simple name at the root of the oracle). A record does
+not hold the declaring class of a method, the package of a constructor nor the enum of a constant; the
+`packageIdentifier` of a class record is its qualified name without its simple name (for a nested class, the qualified
+name of the class that encloses it).
 
 ## Expected type at an argument (proposal, under measurement)
 
