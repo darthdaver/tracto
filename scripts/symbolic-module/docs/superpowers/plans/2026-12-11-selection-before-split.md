@@ -1605,9 +1605,14 @@ the class leaves as `org.junit.assertEquals(…)`.
 **Why:** spec item 28. druid's `RunAllFullyWidgetTest.tearDown()` is `@AfterEach @Override` with assertions and is
 split as a test case.
 
-**Interfaces.** `TestUtils.isTestCase(MethodDeclaration)`: false for a method without a test annotation that has an
-annotation for which `JUnitAnnotationType.isSetUpTearDownAnnotation` is true. `distributeMethods`: such a method
-goes to the set-up and tear-down methods, whatever its other annotations; the test annotation is still asked first.
+**Interfaces.** `JUnitAnnotationType.isLifecycleAnnotation(String)`: true for `Before`, `After`, `BeforeClass`,
+`AfterClass`, `BeforeEach`, `AfterEach`, `BeforeAll`, `AfterAll` only (NOT the existing `isSetUpTearDownAnnotation`,
+which is true for every JUnit annotation that is not a test annotation: corrected on 2026-12-16).
+`TestUtils.isTestCase(MethodDeclaration)`: false for a method without a test annotation that has a life-cycle
+annotation. `distributeMethods`: such a method goes to the set-up and tear-down methods, whatever its other
+annotations; the test annotation is still asked first; the existing branch with `isSetUpTearDownAnnotation` stays.
+An overriding test case with another JUnit annotation (`@Override @Tag("slow") void testX()`,
+`@Override @DisplayName("x") void testY()`, `@Override @Disabled void testZ()`) is classified as before this task.
 
 - [ ] **Step 1: the failing tests.** A fixture class with: `@Test void a()`; `@AfterEach @Override public void
   tearDown() { assertTrue(closed); }`; `@BeforeEach @Override public void setUpTest() { x = 1; }`; `@Override

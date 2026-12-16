@@ -739,10 +739,15 @@ never a test case.
     `@Override`, without a test annotation, for an overriding test case when its name holds `test` or it has an
     assertion; `distributeMethods` asks this before it looks at the set-up and tear-down annotations. So druid's
     `RunAllFullyWidgetTest.tearDown()` (`@AfterEach @Override`, with assertions) is split as a test case (2
-    selected datapoints on the corpus). Now a method with a set-up or tear-down annotation
-    (`JUnitAnnotationType.isSetUpTearDownAnnotation`) and no test annotation is a set-up or tear-down method,
-    whatever its other annotations, its name and its body: `isTestCase` answers no, and `distributeMethods` puts
-    it in the set-up and tear-down methods. A method with a test annotation stays a test case (as today, even
+    selected datapoints on the corpus). Now a method with one of the eight life-cycle annotations of JUnit
+    (`@Before`, `@After`, `@BeforeClass`, `@AfterClass` of JUnit 4; `@BeforeEach`, `@AfterEach`, `@BeforeAll`,
+    `@AfterAll` of JUnit 5: a new `JUnitAnnotationType.isLifecycleAnnotation`) and no test annotation is a set-up
+    or tear-down method, whatever its other annotations, its name and its body: `isTestCase` answers no, and
+    `distributeMethods` puts it in the set-up and tear-down methods. (Corrected on 2026-12-16, before the review of
+    the task: the existing `isSetUpTearDownAnnotation` is true for EVERY JUnit annotation that is not a test
+    annotation, `@Tag`, `@DisplayName`, `@Disabled`, `@Timeout` among them; with it an overriding test case
+    `@Override @Tag("slow") void testX()` would have stopped being a test case. That function and its one use,
+    for the methods without `@Override`, are left as they are.) A method with a test annotation stays a test case (as today, even
     with a second annotation). Its record stays in `setupTearDownMethods`, without body when it holds an assertion
     (item 25); it is no test method of its class for the tokens stage (`TestClassScope` asks `isTestCase`).
 
