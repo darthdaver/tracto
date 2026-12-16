@@ -651,6 +651,9 @@ class GenerationFixture(unittest.TestCase):
         sc.MODULE = self.folder
         self.hashes = {}
         sc.dataset_hashes = self.fake_hashes
+        # the default jar must exist (the stand-in of DatapointHashes does not read it)
+        self.jar = os.path.join(self.folder, sc.DEFAULT_JAR)
+        self.write(self.jar, '')
 
     def tearDown(self):
         sc.MODULE, sc.dataset_hashes = self.module, self.hashes_function
@@ -854,6 +857,41 @@ class RunWithReferenceTest(GenerationFixture):
         self.assertEqual(0, status)
 
 
+class JarTest(GenerationFixture):
+    """Ruling on Task 28: the default jar is the jar Maven builds for the module; a jar that does not exist (given or
+    default) stops the tool before any work, with a message and exit 2, not with a RuntimeError of DatapointHashes."""
+    JAR = 'target/tracto-jar-with-dependencies.jar'
+
+    def test_the_default_jar_is_the_jar_of_the_module(self):
+        self.assertTrue(sc.DEFAULT_JAR.endswith(self.JAR), sc.DEFAULT_JAR)
+        self.assertNotIn('cand5', sc.__doc__ + sc.DEFAULT_JAR)
+
+    def assert_stopped(self, result, jar):
+        status, lines, err = result
+        self.assertEqual((2, []), (status, lines))
+        for text in (jar, '--jar', 'build the module'):
+            self.assertIn(text, err)
+
+    def test_a_missing_default_jar_is_an_error(self):
+        self.generation()
+        os.remove(self.jar)
+        self.assert_stopped(self.main(), os.path.join(self.folder, self.JAR))
+
+    def test_a_missing_given_jar_is_an_error(self):
+        self.generation()
+        self.assert_stopped(self.main('--jar', 'tmp/nowhere.jar'), os.path.join(self.folder, 'tmp/nowhere.jar'))
+        self.assert_stopped(self.main('--jar', '/nowhere/x.jar', '--reference', self.reference()), '/nowhere/x.jar')
+
+    def test_a_given_jar_that_exists_is_taken(self):
+        self.generation()
+        os.remove(self.jar)
+        other = os.path.join(self.folder, 'other.jar')
+        self.write(other, '')
+        status, lines, err = self.main('--jar', other)
+        self.assertEqual((0, ''), (status, err))
+        self.assertIn('PASS 7 L only selected tokens: 2 datapoints, 0 of a row that is not selected', lines)
+
+
 class CensusWithoutOriginTest(unittest.TestCase):
     """Task 23: a census without the field `inlinedFrom` (the module before Task 20) is refused with one line."""
 
@@ -886,6 +924,10 @@ class CensusWithoutOriginTest(unittest.TestCase):
 
     def test_the_exit_status_is_1(self):
         self.census([excluded_row('p.A', 't', 0, 'assertTrue(x);')])
+        # the default jar must exist, or the tool stops before reading the census (ruling on Task 28)
+        jar = os.path.join(self.folder, sc.DEFAULT_JAR)
+        os.makedirs(os.path.dirname(jar), exist_ok=True)
+        open(jar, 'w').close()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             status = sc.main(['selection_check.py', '7', 'L'])

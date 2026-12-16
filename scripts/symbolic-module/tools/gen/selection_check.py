@@ -11,9 +11,11 @@ full generation of the same code; it has no default. Without it every check that
 does not fail, and the others run as with a reference: the line `identifiers <kind>` judges the datapoints here only,
 the line `new tests <kind>` fails on a datapoint of another test and is `SKIP` otherwise (the projects without a full
 run, firebase and druid, are checked this way). A `--reference` that is not a folder is an error: a message, exit 2,
-nothing checked. Prints one line per check, `PASS`, `FAIL`, `EMPTY` (nothing was judged: no selected row, no row with
-a datapoint, no equal datapoint, no datapoint of a new test) or `SKIP`, with its numbers, and exits 1 if one is not
-PASS or SKIP.
+nothing checked. `--jar` is a jar with Jackson for `DatapointHashes.java`, relative to the module or absolute; by
+default the jar Maven builds for the module, `target/tracto-jar-with-dependencies.jar`; a jar that does not exist is an
+error too (a message, exit 2, nothing checked). Prints one line per check, `PASS`, `FAIL`, `EMPTY` (nothing was
+judged: no selected row, no row with a datapoint, no equal datapoint, no datapoint of a new test) or `SKIP`, with its
+numbers, and exits 1 if one is not PASS or SKIP.
 
 Checks (spec "Verification" 3, 4 and 7, and the amendments of the design):
   ranks                    the key, the rank and `selected` of every row are the ones recomputed from the census rows
@@ -76,7 +78,8 @@ import sys
 
 MODULE = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 JAVA = '/Users/usi/repositories/tracto/scripts/utils/resources/sdkman/candidates/java/21.0.6-amzn/bin/java'
-DEFAULT_JAR = 'tmp/gen/ab/cand5.jar'
+# The jar Maven builds for the module (it holds Jackson), relative to the module: the class path of the Java helpers
+DEFAULT_JAR = 'target/tracto-jar-with-dependencies.jar'
 DEFAULT_SEED = 20261211
 DEFAULT_MAX_RANK = 10
 WHOLE = -1
@@ -715,6 +718,16 @@ def _case_of(row):
     return f"{row['class']}#{row['test']}[{row['index']}]"
 
 
+def missing_jar(jar):
+    """The message for a jar (its path as resolved) that is not a file, else None. The Java helpers of the tools
+    (`DatapointHashes.java`, `CandidateLists.java` of `candidates_check.py`) run with it on their class path: the tools
+    ask this before any work."""
+    if os.path.isfile(jar):
+        return None
+    return (f'the jar {jar} does not exist: pass --jar <a jar with Jackson> or build the module (Maven writes '
+            f'{DEFAULT_JAR})')
+
+
 def new_tests_line_without_reference(here_counts, new_tests):
     """(status, text) of the line `new tests` of a kind without a reference: the reference datapoints of a new test
     cannot be counted, so the line is `SKIP` (no reference), but a datapoint of another test, which the generation
@@ -888,7 +901,8 @@ def main(argv):
     parser.add_argument('--reference', help='the output folder of the generation to compare with (no default: without '
                                             'it the checks that compare with a reference print SKIP)')
     parser.add_argument('--new-tests')
-    parser.add_argument('--jar', default=DEFAULT_JAR, help='a jar with Jackson, for DatapointHashes.java')
+    parser.add_argument('--jar', default=DEFAULT_JAR, help=f'a jar with Jackson, for DatapointHashes.java (default: '
+                                                         f'{DEFAULT_JAR}, the jar Maven builds for the module)')
     parser.add_argument('--seed', type=int, default=DEFAULT_SEED, help='the seed of the selection')
     parser.add_argument('--max-rank', type=int, default=DEFAULT_MAX_RANK,
                         help='the max rank of the selection (not used with --new-tests)')
@@ -896,6 +910,10 @@ def main(argv):
     if args.reference is not None and not os.path.isdir(os.path.join(MODULE, args.reference)):
         print(f'selection_check.py: the reference {os.path.join(MODULE, args.reference)} is not a folder (without '
               f'--reference the checks that compare with a reference are skipped)', file=sys.stderr)
+        return 2
+    problem = missing_jar(os.path.join(MODULE, args.jar))
+    if problem:
+        print(f'selection_check.py: {problem}', file=sys.stderr)
         return 2
     return 1 if run(args.id, args.label, args.reference, args.new_tests, args.jar, args.seed, args.max_rank) else 0
 

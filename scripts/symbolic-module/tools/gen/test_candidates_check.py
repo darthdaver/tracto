@@ -647,6 +647,49 @@ LONE_STUB = dict(case_record('shouldSub', ['@Override']),
 HIDDEN_STUB = case_record('shouldSub', ['@Override'])
 
 
+class JarTest(unittest.TestCase):
+    """Ruling on Task 28: the default jar is the jar Maven builds for the module (the constant of selection_check.py);
+    a jar that does not exist (given or default) stops the tool before any work, with a message and exit 2, not with
+    the error of CandidateLists.java."""
+    JAR = 'target/tracto-jar-with-dependencies.jar'
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.module = cc.MODULE
+        for name in ('old', 'new'):
+            os.makedirs(os.path.join(self.folder, name))
+            with open(os.path.join(self.folder, name, 'oracles-datapoints-1-0.json'), 'w', encoding='utf-8') as f:
+                f.write('[]')
+
+    def tearDown(self):
+        cc.MODULE = self.module
+        shutil.rmtree(self.folder)
+
+    def run_tool(self, *options):
+        lines = []
+        status = cc.main(['candidates_check.py', os.path.join(self.folder, 'old'), os.path.join(self.folder, 'new'),
+                          *options], out=lines.append)
+        return status, lines
+
+    def test_the_default_jar_is_the_jar_of_the_module(self):
+        self.assertTrue(cc.DEFAULT_JAR.endswith(self.JAR), cc.DEFAULT_JAR)
+
+    def assert_stopped(self, result, jar):
+        status, lines = result
+        self.assertEqual(2, status)
+        self.assertEqual(1, len(lines), lines)
+        for text in (jar, '--jar', 'build the module'):
+            self.assertIn(text, lines[0])
+
+    def test_a_missing_given_jar_is_an_error(self):
+        jar = os.path.join(self.folder, 'nowhere.jar')
+        self.assert_stopped(self.run_tool('--jar', jar), jar)
+
+    def test_a_missing_default_jar_is_an_error(self):
+        cc.MODULE = self.folder
+        self.assert_stopped(self.run_tool(), os.path.join(self.folder, self.JAR))
+
+
 class WholeToolTest(unittest.TestCase):
     """The tool with CandidateLists.java on two dataset folders."""
 

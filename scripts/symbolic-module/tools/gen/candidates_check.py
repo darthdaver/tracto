@@ -7,6 +7,10 @@ the members of the test class (not content: the candidates are shuffled when a p
 
 Usage: candidates_check.py <old tokens dataset folder> <new tokens dataset folder> [--jar <jar with Jackson>] [--list-other]
 
+`--jar` is a jar with Jackson for `CandidateLists.java`, relative to the module or absolute; by default the jar Maven
+builds for the module, `target/tracto-jar-with-dependencies.jar` (`DEFAULT_JAR` of `selection_check.py`). A jar that
+does not exist stops the tool before any work: a message, exit 2.
+
 A folder holds the `*.json` or `*.json.zst` files of test class records of one project (for example
 `output/raw-tokens-dataset-training/<id>`); a file `x.json.zst` is the file `x.json` of the other folder (one folder
 with both forms of a file is an error). The datasets are never loaded: each file goes as a stream through
@@ -166,7 +170,7 @@ import os
 import subprocess
 import sys
 
-from selection_check import DEFAULT_JAR, JAVA, MODULE, _open_stream
+from selection_check import DEFAULT_JAR, JAVA, MODULE, _open_stream, missing_jar
 
 CANDIDATES = 'nextPossibleProjectTokens'
 GENERATED_SUFFIXES = ('_SplitTestPrefix', '_SplitTest', '_NormalizedTest')
@@ -704,11 +708,17 @@ def main(argv, out=print):
     parser = argparse.ArgumentParser(description='Compares two tokens datasets of one project under the rules of Steps 55 and 56.')
     parser.add_argument('old', help='the old tokens dataset folder')
     parser.add_argument('new', help='the new tokens dataset folder')
-    parser.add_argument('--jar', default=DEFAULT_JAR, help='a jar with Jackson, for CandidateLists.java')
+    parser.add_argument('--jar', default=DEFAULT_JAR, help=f'a jar with Jackson, for CandidateLists.java (default: '
+                                                         f'{DEFAULT_JAR}, the jar Maven builds for the module)')
     parser.add_argument('--list-other', action='store_true',
                         help='list every datapoint and test class with another difference, one line each')
     args = parser.parse_args(argv[1:])
-    return run(args.old, args.new, os.path.join(MODULE, args.jar), out, args.list_other)
+    jar = os.path.join(MODULE, args.jar)
+    problem = missing_jar(jar)
+    if problem:
+        out(f'error: {problem}')
+        return 2
+    return run(args.old, args.new, jar, out, args.list_other)
 
 
 if __name__ == '__main__':
