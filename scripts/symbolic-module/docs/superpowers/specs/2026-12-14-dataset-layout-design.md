@@ -2,7 +2,8 @@
 
 **Status:** approved by the author on 2026-12-14 ("I approve both designs"), approach A and my calls included. The
 structure (one context file per project, one file per test class that holds identifiers) is the author's, of
-2026-12-11. The two questions about the content at the end stay open.
+2026-12-11. The two questions about the content at the end were decided by the author on 2026-12-15 and 2026-12-16
+(see there); the plan is executed after this design is amended for them.
 
 ## Why
 
@@ -180,7 +181,25 @@ How the data classes carry an identifier in place of a description; whether `con
 stage directly or through a small store class; the command-line form of the rebuilding mode; the functions of the
 Python reader beyond the ones named.
 
-## Two questions about the content, found on 2026-12-14, not decided here
+## Two questions about the content, found on 2026-12-14: DECIDED by the author on 2026-12-15 and 2026-12-16
+
+**Decisions (the text below is the state of 2026-12-14, kept for the record).**
+- **An oracle that comes from a helper method** (2026-12-15, part 1, design item 25): the oracles are kept; a
+  method of the test class that holds an assertion is written without body and without Javadoc; the census records
+  the origin of each oracle (`inlinedFrom`). **And (2026-12-16, "I agree with 5"): each datapoint carries the
+  origin of its oracle** (the signature of the helper it was copied from, or nothing when it was written in the
+  test), so that the results can be reported for the two kinds apart and a later experiment on the bodies knows
+  which helper is concerned, without a join with the census.
+- **`testClass.testCases`** (2026-12-16, "I agree with 5"): the published class files do NOT carry it. Reasons:
+  the annotations of the sibling tests can state expected results (`@Test(expected = …)`, `@CsvSource`,
+  `@DisplayName`); several datapoints come from one original test, so the "other tests" include pieces of the
+  test being completed; no prompt needs the list (the module already keeps these methods out of the candidates).
+  The census still lists every test case and oracle of a class.
+- What this changes in THIS design is worked out at the start of part 2, before its plan is executed: goal 2
+  ("today's form can be rebuilt byte for byte") must name the two differences; the checking tools that read the
+  names of the test methods of a class from `testCases` need another source; the place of the origin in a
+  datapoint and in the two datasets.
+
 
 - **An oracle that comes from a helper method.** The normalization moves the assertions of a helper into the test,
   and they become oracles; the helper stays described with its body, in the test class and in the context. On the
