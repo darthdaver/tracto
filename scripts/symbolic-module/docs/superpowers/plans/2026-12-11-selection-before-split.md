@@ -1659,11 +1659,15 @@ function changes; the maps stay `HashMap` (they are read elsewhere by key).
   `src/main/java/star/tracto/data/enums/JUnitAssertionType.java` and fails when the tuple and the enum differ.
 - The line `excluded` reports the rows of each reason, and fails on a row with another value, on an excluded row
   that is eligible or selected, on a row whose reason is not the one computed.
-- `--reference` is required (the default was the folder of the first run, removed on 2026-12-16): without it the
-  tool stops with a usage message, exit 2. `DEFAULT_REFERENCE` goes away.
+- `--reference` has no default any more (the default was the folder of the first run, removed on 2026-12-16;
+  `DEFAULT_REFERENCE` goes away). Without `--reference` every check that compares with a reference prints
+  `SKIP (no reference)` and is not a failure; the checks that read the generation alone (the census lines, among
+  them `excluded` and `origins`) run as today. firebase and druid have no full run to compare with and are
+  checked this way. A `--reference` folder that does not exist is an error (exit 2, a message), not a skip.
 
 - [ ] **Step 1:** the failing tests (a census with the three reasons; a row with the wrong reason; a selected
-  excluded row; the enum test; the missing `--reference`). **Step 2:** run. **Step 3:** implement.
+  excluded row; the enum test; a run without `--reference`: the lines of the reference SKIP, exit 0 when the
+  others pass; a `--reference` that does not exist: exit 2). **Step 2:** run. **Step 3:** implement.
 - [ ] **Step 4:** `test_selection_check.py`, `test_candidates_check.py`, `test_new_tests.py` (project Python
   `/Users/usi/repositories/tracto/.venv/bin/python`, `JAVA_HOME` = JDK 21): all pass. One real run, output in the
   report: `selection_check.py 963617 sel5-on --reference tmp/gen/ab/sel5-off/963617/output` (a census of the code
