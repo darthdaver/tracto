@@ -859,7 +859,8 @@ their datapoint could not offer the parameters of the method). Nothing else.
   annotations (`@DisplayName`, `@CsvSource`, `@Test(expected = …)`). A prompt has no use for that list; whether the
   published data keep it goes with the layout of part 2.
 - druid's `RunAllFullyWidgetTest.tearDown()` is `@AfterEach @Override` and holds assertions: the module takes it
-  for an overriding test case and splits it (2 selected datapoints). Older behaviour, seen in this pass.
+  for an overriding test case and splits it (2 selected datapoints). Older behaviour, seen in this pass. Corrected on
+  2026-12-16 (the next section, point 3).
 
 **Checked on the corpus** (the pass of 2026-12-15 with the jar of commit 978d7a75; the commits after it change
 comments, tests, tools and documents only). The runs before are those of the jar with the new names (`sel4.jar`).
@@ -894,6 +895,135 @@ The oracles stage: 87 s against 85 s in all. The twelve runs gave, file for file
 code (only the folder name inside the statistics differs): with the constant identity hash the generation is
 reproducible.
 
+
+### Three rules of 2026-12-16: oracles that are not JUnit assertions, the order of the lists, set-up and tear-down methods (written for the paper)
+
+Three points left open by the report on the leaks were decided by the author on 2026-12-16 and built the same day
+(design items 26 to 28 of `docs/superpowers/specs/2026-12-11-selection-before-split-design.md`). The numbers are of
+the 40 projects of the corpus (38 projects, firebase-admin-java, apache/druid); "before" is the code of the section
+above.
+
+**1. An oracle that does not start with a JUnit assertion is skipped, and the reason is recorded.**
+
+For the module an assertion is a Java `assert` statement or a call whose method NAME is the name of a JUnit
+assertion, whatever it is called on. The tokens stage, however, builds the token steps of an oracle only when its
+first token is one of the 20 names it knows (`assertEquals`, …, `assertThat`, `fail`); for any other oracle it
+writes an error and no datapoint. Until now the selection did not know this: such an oracle could be selected, and
+the training example was lost with its place in the selection.
+
+| First token of the oracle | Oracles | What it is |
+|---|---|---|
+| `TestEvent` | 436 | firebase: `TestEvent.assertEquals(…)`, a helper of the project with the name of a JUnit assertion |
+| `DruidExceptionMatcher` | 72 | druid: `DruidExceptionMatcher.assertThat(…)` |
+| `this` | 7 | `this.assertThat(() -> …, cause)`: a method of the test class |
+| `ThrowableMatcher` | 7 | druid: a chain on a matcher that ends with a method named like a JUnit assertion, `ThrowableMatcher.of(…).expectMessageContains(…).assertThat(e)` |
+| `org` | 7 | a JUnit assertion written with its package: repaired, see below |
+| `assert` | 6 | Java `assert` statements |
+| `ImmutableDruidDataSourceTestUtils` | 4 | a utility class of druid |
+| `softly`, `snapshot` | 3 | a call on a variable (`softly.assertThat(…)`, `snapshot.assertAll(…)`) |
+| `final`, `SegmentPublishResult` | 2 | a declaration `final … e = assertThrows(…)`; `SegmentPublishResult.fail("test")`, a call of the class under test |
+| **Total** | **544 of 74,816 (0.73%)** | 8 projects; 450 are copies from a helper method; 107 were eligible, 45 selected |
+
+- The rule: a row of the census is excluded with the reason `not-a-junit-assertion` when the first token of its
+  oracle is not one of the 20 names. The first token is taken by the same function in the census and in the tokens
+  stage, so the two cannot disagree. The reasons are now three, the first that applies being written:
+  `test-case-left-whole`, `names-own-test-class`, `not-a-junit-assertion`.
+- The seven oracles written with their package (`org.junit.Assert.assertEquals(…)`,
+  `org.junit.jupiter.api.Assertions.assertTrue(…)`) are JUnit assertions. The module removes the class of an
+  assertion with a text replacement, which left `org.junit.assertEquals(…)`: no Java, and no datapoint. The
+  replacement now takes the package with the class. The seven are ordinary oracles again; the four of them that
+  are in the 38 projects get their tokens datapoint in the full runs (the other three are in druid and firebase,
+  and are not selected).
+- After the change: 537 oracles carry the new reason (0.72%); 101 of them were eligible (0.18% of the eligible
+  ones) and 41 were selected. Eligible oracles 57,608 → 57,500; selected 6,529 → 6,491. 14 of the 1,220 groups
+  vanish: they held nothing but such oracles (`assert <comparison>`, `assertThat(<lambda>, <name>)`, the 56
+  `DruidExceptionMatcher` oracles of one shape, …), so most of the 41 had no other oracle of their kind to take
+  their place; 7 other oracles are newly selected.
+- What it buys: with the selection the tokens stage no longer refuses any selected oracle for this cause (45
+  before, 0 now), and a class whose only selected oracles were of this kind no longer leaves an empty entry in the
+  datasets (3 class entries with no datapoint are gone).
+- Limits. The rule reads the text: a call without qualifier to a method of the test class or of a static import
+  that merely has the name of a JUnit assertion stays an oracle (as before). JUnit 3 forms
+  (`junit.framework.Assert.assertEquals(…)`, `TestCase.assertEquals(…)`, `super.assertEquals(…)`) and a call with
+  explicit type arguments (`Assert.<T>assertEquals(…)`) are excluded: none in the corpus. The repair assumes that
+  the package written before the assertion is the JUnit of the class (true for the seven).
+
+**2. The lists of the context of a token step are in the order of their names.**
+
+A token step lists the methods, constructors, fields, enum constants and classes the next token can refer to. The
+lists were written in the order of a hash table. When the generated classes got a shorter name (2026-12-15), the
+records of 62% of the datapoints came out in another order although nothing in them had changed. The order is now
+defined on what a record says, so that it can be checked on the dataset itself: methods and constructors by name,
+then by signature; fields by name, then by their declaration; classes by simple name, then by package; enum
+constants by name (`String.compareTo`, the same on every machine). Records that these values do not tell apart
+(the same method of two classes) keep a fixed order too. The candidates of a step are not touched.
+
+- Checked on the full runs of the 38 projects: 10,209 of the 10,210 datapoints of before are equal to the new ones
+  but for the order of these lists (each list holds the same records the same number of times; the one other
+  datapoint differs by the repaired text of point 1), and every one of the 875,658 lists of the new datasets is in
+  the new order. Lists whose order changed: 76,156 of methods, 27,522 of fields, 13,690 of constructors, 1,921 of
+  enum constants, 155 of classes.
+- Cost in time: none measurable (tokens stage of the 38 full runs: 2,669 s before, 2,647 s now).
+- For the prompt: a prompt builder that fills these lists into a budget of tokens in their order would now keep
+  the alphabetically first names when it cuts. The order to show is a choice of the prompt (as agreed on
+  2026-12-14, the lists can be shuffled or ranked there), not of the dataset.
+- Not covered: the two lists of methods in the record of a TEST class (helpers; set-up and tear-down methods) are
+  still in a hash order (fixed for a given class). To settle with the new layout (part 2).
+
+**3. A set-up or tear-down method is never taken for a test.**
+
+A method with `@Override` and no test annotation is an overriding test case for the module when its name holds
+`test` or it has an assertion (the test annotation is on the method it overrides). This was asked before looking
+at the life-cycle annotations, so druid's `RunAllFullyWidgetTest.tearDown()` (`@AfterEach @Override`, with
+assertions) was split like a test: 7 oracles, 2 of them selected. Now a method with one of the eight life-cycle
+annotations of JUnit (`@Before`, `@After`, `@BeforeClass`, `@AfterClass`, `@BeforeEach`, `@AfterEach`,
+`@BeforeAll`, `@AfterAll`) and no test annotation is a set-up or tear-down method, whatever its name and its body.
+
+- Two corrections made while it was built, both found by the reviews. (a) The module's own function "is a set-up
+  or tear-down annotation" answers yes for every JUnit annotation that is not a test annotation (`@Tag`,
+  `@DisplayName`, `@Disabled`, …); used for this rule it would have turned an overriding test with `@Tag` into a
+  non-test, silently. The rule names the eight annotations. (b) When a method stops being a test case, the test
+  cases after it in its class get a smaller ordinal, and the random key of an oracle includes that ordinal: in
+  such a class the choice among the oracles can change although no oracle changed. Accepted (a key without the
+  ordinal would change every key of every project); the check lists these classes.
+- On the corpus: the 7 oracles of that method are gone from the census (74,816 → 74,809), and the 29 other
+  oracles of its class have another key. No other class is concerned.
+- A side effect that is also a correction: an overriding set-up method that was NOT taken for a test (a plain
+  `@BeforeEach @Override setUp()`) was described as a helper; it is now in the set-up and tear-down methods of its
+  class record. On the corpus: 9 such methods in 7 classes (1 in the full runs of the 38 projects, 8 in druid's
+  selected run).
+- Limits. The rule reads the method's own annotations: an overriding `setUp()` or `tearDown()` without annotation
+  (JUnit 3, or the annotation only on the overridden method) that holds an assertion is still taken for a test
+  (none in the corpus besides the method above, which has its annotation). To count in the final run.
+
+**Checked on the corpus** (the pass of 2026-12-16 with the jar of commit 58c9742b; the commits after it change
+tools, documents and comments only). "Before" is the pass of 2026-12-15.
+
+| Check | Result |
+|---|---|
+| The census, 40 projects | 74,809 rows (the 7 of the tear-down method gone, no new row); the oracle text changed for the 7 repaired rows only; the reason of every row is the one the rule gives (none 74,131; own class 114; not a JUnit assertion 537; left whole 27); every oracle whose eligibility, key, rank or selection changed is in one of the 33 groups the round touches; 32 of 40 projects have every row unchanged |
+| Statistics of the 40 selected runs | no target mismatch; the excluded oracles of the statistics equal a recount of the census; no class failure that was not there before |
+| Full runs, 38 projects | the datasets as in point 2; 4 new datapoints (the repaired oracles); generated files (normalized and split classes) byte-identical; the oracles datasets differ in 3 files: the repaired texts (2 projects) and one set-up method moved between the two lists (1 project) |
+| Selected runs, 40 projects | 37 datasets (three projects have no eligible oracle), 6,438 datapoints paired with those of before: 6,435 equal but for the order of the lists, every list in the new order (633,138 read). The 3 others, read: the repaired text (1), and druid's `tearDown()`, now described as a tear-down method without body in two datapoints of its class. Of one side only, 12 datapoints and 12 class entries: the repaired oracles, the oracles of the tear-down method, the oracles that entered or left the selection in the groups the round touches, and class entries without any datapoint, which are no longer written |
+| A selected run against the full run of the same code | 35 projects with something to compare: 3,417 selected oracles and 3,401 tokens datapoints the same, 0 different; 16 selected oracles have no tokens datapoint in either run (36 before: the 20 of point 1 are no longer selected) |
+| The permanent checks on each dataset alone | 75 datasets (38 full runs, 10,214 datapoints; 37 selected runs, 6,448 datapoints): no body of the own test class that holds an assertion, no own test method offered: 0 everywhere |
+| The text of the oracle in a method body the datapoint shows | full runs: 0 in a method of the own test class, 14 in a method of another class (the same 14 as before); selected runs: 0 and 9 (the same 9). Variables of the prefix declared with an assertion: as before (605 records in the full runs, 1,179 in the selected runs; none holds the oracle of its datapoint) |
+| Regression corpus (1,302 oracles) | the status of every oracle unchanged; every datapoint equal but for the order of the lists (90,408 lists, all in the new order); new expected results accepted |
+| Tests | 815 Java tests (791 before the round); the tools: 121 + 156 + 4 |
+
+Selected oracles without a tokens datapoint, after this round (the table of 2026-12-15 above, again):
+
+| | Selected | Oracle datapoints | Tokens datapoints | Not a JUnit assertion call | No candidate for a token, or another error |
+|---|---|---|---|---|---|
+| The 38 projects | 3,417 | 3,417 | 3,401 | 0 | 16 |
+| firebase-admin-java | 174 | 174 | 174 | 0 | 0 |
+| apache/druid | 2,900 | 2,897 | 2,873 | 0 | 24 |
+
+So 43 of 6,491 selected oracles (0.66%) give no training example, against 87 of 6,530 (1.3%) before: 3 fail in the
+oracles stage (druid's stack overflow, which part 3 removes) and 40 in the tokens stage (no candidate for a token,
+or another error); none for the cause of point 1. druid has one more than before in the last column: one of the
+oracles newly selected in its place fails there. Time of druid's selected run: tokens stage 6,028 s (6,331 s
+before).
 
 ### Third-party content in the datasets
 
