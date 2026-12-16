@@ -232,8 +232,9 @@ jar of design items 26-28 of part 1, with its outputs `tmp/gen/ab/sel6-off` and 
   `ProcessingBuffersSetTest` have their datapoints. The regression corpus of the tokens stage: no oracle worse.
 - [ ] **Step 3 (the two projects of the first pass):** membrane/api-gateway and vespa-engine/vespa with the
   selection: whether both stages end; with the jar before (a run with it), whether their overflow was this cycle.
-  Their clones and logs of the first run were removed on 2026-12-16: clone both again at the commits of the target
-  list (`resources/issta2027-targets.csv`), with their dependencies, by the runner (`tools/gen/generate.py`, a
+  Their clones and logs of the first run were removed on 2026-12-16: clone both again at the commits of the list of
+  the run (`tmp/gen/issta2027/run-order.csv`: membrane/api-gateway 94601618 at e6f79841, vespa-engine/vespa
+  3313842 at fa6d435a), with their dependencies, by the runner (`tools/gen/generate.py`, a
   small run folder of its own, `--keep-repos`), then use the clones as the corpus clones are used.
 - [ ] **Step 3b (no carriage return, Task 4):** `cr_check.py` on every output of the new jar (38 full runs, 40
   selected runs): 0 everywhere. Against the outputs of the jar before: every generated file and every dataset
