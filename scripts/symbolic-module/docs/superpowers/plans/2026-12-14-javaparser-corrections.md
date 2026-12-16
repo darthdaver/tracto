@@ -164,7 +164,10 @@ the default hash, 0 with `-XX:hashCode=2`.
   hash against constant hash; in the two rounds before, the 33 projects were identical): 3261777, class
   `MalformedEncapsulationKeyTest`, a method list holds `anyMatch(IntPredicate)` with one hash and
   `anyMatch(LongPredicate)` with the other; drools 94602013, class `ExprConstraintDescrVisitorTest`, another method
-  list differs. Outputs kept in `tmp/gen/ab/sel3-on` and `tmp/gen/ab/sel3-on-default`.
+  list differs. The outputs of those runs were removed on 2026-12-16 with every output of the earlier runs (the
+  author's decision: a sterile environment before the new run); the two cases are found again by this step's own
+  runs under the default hash (the default hash differs from run to run: repeat the two projects a few times if
+  the first run shows no difference).
 - [ ] **Step 5:** the two texts for upstream (a comment on issue 3433; a new issue for `getFunctionalMethod`), in
   `docs/fixes/` next to a note of this step; given to the author, who decides whether and from which account they
   are posted.
