@@ -1609,6 +1609,22 @@ public class TokensUtils {
         }
     }
 
+    /**
+     * The contextual information of a token step, from the references collected at the step (the dataset and the
+     * inference build it with this one function). Every list is written in the order of the keys of the map of the
+     * collector it is filled from ({@code String.compareTo}: the same on every machine and in every locale), the records
+     * of one key in the order of its list (design item 27; before, in the order of the {@code HashMap}, which moved with
+     * any change of the names in it). The maps stay {@code HashMap}s, read by key elsewhere: only this function walks
+     * them in that order. The keys: the simple name of a class at the root of the oracle, otherwise its qualified name
+     * (current classes); the qualified name of a returned class; the qualified name of the declaring class and the name
+     * of a method, or its name alone after the name of the method; the qualified name of the class of a constructor and
+     * its name ({@code ResolvedConstructorDeclaration.getQualifiedName()}); the qualified name of the type and the name of
+     * a field; the qualified name of the enum and the name of a constant.
+     *
+     * @param tokenReferences the references collected at the step
+     * @param light whether the current classes are left out (the tokens stage always asks for the light information)
+     * @return the contextual information of the step
+     */
     public static TokenStep.ContextualInfo generateTokenStepContextualInfo(TokenReferencesCollector tokenReferences, boolean light) {
         List<Clazz> currentClasses = new ArrayList<>();
         List<Clazz> returnClasses = new ArrayList<>();
@@ -1618,7 +1634,7 @@ public class TokensUtils {
         List<String> enumConstants = new ArrayList<>();
 
         if (!light) {
-            for (Map.Entry<String, List<Path>> entry : tokenReferences.currentClasses.entrySet()) {
+            for (Map.Entry<String, List<Path>> entry : new TreeMap<>(tokenReferences.currentClasses).entrySet()) {
                 String classNameKey = entry.getKey();
                 String className = simpleClassName(classNameKey);
                 List<Path> classPaths = entry.getValue();
@@ -1642,7 +1658,7 @@ public class TokensUtils {
             }
         }
 
-        for (Map.Entry<String,List<Path>> entry: tokenReferences.returnClasses.entrySet()) {
+        for (Map.Entry<String,List<Path>> entry: new TreeMap<>(tokenReferences.returnClasses).entrySet()) {
             String classNameKey = entry.getKey();
             String className = simpleClassName(classNameKey);
             List<Path> classPaths = entry.getValue();
@@ -1665,19 +1681,19 @@ public class TokensUtils {
             }
         }
 
-        for (List<MethodUsage> methodsUsage : tokenReferences.methods.values()) {
+        for (List<MethodUsage> methodsUsage : new TreeMap<>(tokenReferences.methods).values()) {
             for (MethodUsage method : methodsUsage) {
                 methods.add(contextCallableRecord(method));
             }
         }
 
-        for (List<ResolvedConstructorDeclaration> constructorDeclarations : tokenReferences.constructors.values()) {
+        for (List<ResolvedConstructorDeclaration> constructorDeclarations : new TreeMap<>(tokenReferences.constructors).values()) {
             for (ResolvedConstructorDeclaration constructor : constructorDeclarations) {
                 constructors.add(contextCallableRecord(constructor));
             }
         }
 
-        for (List<Pair<VariableDeclarator,Type>> fieldPairs : tokenReferences.fields.values()) {
+        for (List<Pair<VariableDeclarator,Type>> fieldPairs : new TreeMap<>(tokenReferences.fields).values()) {
             for (Pair<VariableDeclarator,Type> field : fieldPairs) {
                 VariableDeclarator variableDeclarator = field.getValue0();
                 Type fieldType = field.getValue1();
@@ -1727,7 +1743,7 @@ public class TokensUtils {
             }
         }
 
-        for (List<EnumConstantDeclaration> enumConstantDeclarations : tokenReferences.enums.values()) {
+        for (List<EnumConstantDeclaration> enumConstantDeclarations : new TreeMap<>(tokenReferences.enums).values()) {
             for (EnumConstantDeclaration enumConstant : enumConstantDeclarations) {
                 enumConstants.add(enumConstant.getNameAsString());
             }
