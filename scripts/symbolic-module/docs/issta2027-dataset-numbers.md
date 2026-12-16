@@ -736,6 +736,154 @@ of the checks 128 + 66 + 4, the runner 121, the walk 21 + 34 + 18 + 27, the reso
 - 338 of the 8,855 datapoints of the 33 projects have the text of their target in a method body of their context:
   assertions that the normalization inlines from a helper method that stays described. Open.
 
+### Leaks through the test class (2026-12-15; written for the paper)
+
+The author asked on 2026-12-15 to keep track of everything of this round for the paper. This subsection says what
+was measured, on what, which options were weighed, what was chosen and why, and what is left. All the numbers are
+of the corpus of the checks: 38 projects (33 + 5), firebase-admin-java and apache/druid; 74,816 oracles in 2,808
+test classes and 18,553 test cases. Of the 40 projects, 21 are experiment or validation projects (only the oracles
+of their new tests are used) and 19 fine-tuning projects (up to 10 oracles per group). The final run must measure
+the same on the 1,558 projects.
+
+**What can show an oracle to the model.** A datapoint is a test prefix and one oracle to generate, with a record of
+the test class, a record of the focal class and, for each token of the oracle, the context of that token (the
+methods and fields the model may read). The oracle must not be readable in any of these. Four ways it was:
+
+| Way | How many | Status |
+|---|---|---|
+| The oracle names its own test class (`assertEquals(FooTest.CONSTANT, x)`): writing it needs the class, which holds the other tests | 114 of 74,816 oracles (0.15%) | skipped since 2026-12-14, with the reason in the census |
+| The oracle is a copy of an assertion of a helper method of the test class, and the helper is described | 22,811 (30.5%) | this subsection |
+| The oracle is written in the test and also, with the same text, in another method of the class that is described (a test whose `@Test` is commented out, a helper with the same check) | 291 (0.39%); 61 of 10,210 datapoints of the full runs of the 38 projects | this subsection |
+| The record of the test class lists every split test case with its body, the oracle included; a prefix that calls another test carries that test's body; the methods of a class nested in the test class were not filtered | every datapoint for the first; rare for the other two | this subsection |
+
+**Where the copies come from.** The normalization replaces a call to a helper method of the test class with a copy
+of the helper's body (the author's design: without it the oracles of a helper would never be datapoints, and a test
+that only calls helpers would give none). The helper stays in the class, and the datasets described it with its
+body. Measured:
+
+| | Value |
+|---|---|
+| Oracles that are copies of a helper statement | 22,811 of 74,816 (30.5%) |
+| Projects with such oracles | 18 of 40 |
+| Helper methods they come from | 385 |
+| Test cases with at least one such oracle | 1,694 of 18,553; all their oracles are copies in 1,055 |
+| Distinct variants among them | 801 (28 oracles per variant; the oracles written in the tests: 15,424 variants for 52,005 oracles, 3.4 per variant) |
+| The five helpers with most copies | 53% of the copies; one helper of druid: 3,933 copies |
+| Among the 6,530 oracles selected before this round | 784 (12%) |
+
+By project (the ten with most): apache/druid 12,674 of 51,479 (24.6%, 293 helpers); firebase/firebase-admin-java
+9,461 of 13,081 (72.3%, 38 helpers); datasharingframework/dsf 177 of 1,824; zxing/zxing 156 of 195 (80%);
+opengeospatial/geoapi 54 of 327; liquibase/liquibase-hibernate 44 of 110; apache/incubator-kie-drools 41 of 159;
+stargate/data-api 38 of 137; orbinson/aem-dictionary-translator 30 of 226; gruelbox/transaction-outbox 26 of 39.
+
+**How the copies are found.** Comparing texts is not enough: of a first count of 21,597 copies only 3,434 (16%) had
+the text of a statement of their helper, even with every variable name ignored, because the normalization rewrites
+the copy (the helper writes `Assert.assertEquals(…)`, the normalized test `assertEquals(…)`; variables are
+renamed). So the normalization itself records the origin: every statement of the copy of a helper's body carries
+the signature of the helper (in memory; the innermost helper for a helper called by a helper), and the census
+writes it for each oracle (`inlinedFrom`). A statement that belongs to an argument of the call is not a copy: a
+lambda the test passes to a helper, or `check(assertThrows(…))`, is the test's own text (136 oracles). The record
+was checked against a second, independent one (an instrumented copy of the module that writes a comment on each
+copied statement and reads it back in the census): 22,811 on both sides, the same oracle by oracle, in the 40
+projects. My first counts were too low and are superseded: 338 datapoints (texts only, 14 December), 21,597 and
+22,772 (two earlier versions of the instrumented copy, which missed the statements that carry a comment).
+
+**The three options, and the choice.**
+
+| Option | What it costs |
+|---|---|
+| A. Skip the oracles that are copies (and the 291 with a duplicate text). Built and measured first | eligible oracles 57,609 → 44,428; selected 6,530 → 5,903. Fine-tuning projects: 5,232 → 4,655 selected (-11%; many groups have no other oracle to take the place), 56 of 1,221 groups disappear. Experiment and validation projects: 1,298 → 1,248 (all 50 in firebase-admin-java, 174 → 124). 1,055 test cases give no datapoint |
+| B. Keep them; never write the body or the Javadoc of a method of the test class that holds an assertion | the model no longer reads the body of 694 of the 7,088 methods of the test classes that are not annotated tests (9.8%; in 398 of 2,808 classes; 26% of the text of these bodies) |
+| C. Keep them; hide only the helper an oracle is copied from, for that datapoint | other helpers with the same or a similar assertion stay readable; the record of the class is shared by the datapoints of a class, so the code that builds the prompt would have to hide per datapoint |
+
+The author chose B on 2026-12-15 ("Skipping all the oracles that imply the visibility of a helper […] seems to be
+a drastic choice"). Reasons recorded in the discussion:
+
+- The oracles of helpers are real oracles; the copy gives a test that behaves the same with the oracle visible.
+  Skipping them loses a kind of oracle (the checks a project groups in helpers), not only a number.
+- Their weight is smaller than 30%: they are repetitive, and the ranking already brings them to 12% of the selected
+  oracles.
+- The experiments will compare prompts with and without the bodies of the context. A body that holds assertions
+  does not measure whether context helps but whether the answer is readable: leaving these bodies out makes that
+  comparison cleaner. The rule is one sentence: test code that holds assertions is never shown (the other tests are
+  left out altogether, a helper with assertions is shown by its signature).
+- Every helper an oracle is copied from holds an assertion (385 of 385), so B hides all of them without needing the
+  origin; the origin stays recorded to report the results in two groups.
+- No Javadoc is generated for a hidden method: a summary of a helper that asserts is the oracle in words, and it
+  would put a text that depends on a model into the dataset. The Javadoc the developer wrote for such a method is
+  hidden too.
+
+**What is hidden, exactly** (spec item 25). For the datapoints of a test class, in every run and at inference: the
+record of a method or constructor declared in that class (any of its forms) or in a type nested in it is written
+without body and without Javadoc when it is a test method, or holds a call named like a JUnit assertion or an
+`assert` statement. Its name, signature, parameters and return type stay, and it stays a candidate (an oracle can
+call it). The places: the record of the test class (every test case; the helpers and set-up methods that hold an
+assertion), the methods called by the test prefix, the context of each token. In the context the test methods stay
+left out altogether, now also those of a type nested in the test class.
+
+**What is skipped, with its reason in the census** (`excluded`): an oracle that names its own test class
+(`names-own-test-class`, 114), and a method with only `@Override` that the split leaves whole
+(`test-case-left-whole`, 27 of 74,816: hooks such as `checkCreated(resource)` that the tests of a base class call;
+their datapoint could not offer the parameters of the method). Nothing else.
+
+**Limits, stated.**
+
+- The model starts every oracle with a JUnit assertion: in a class that has a fitting helper a developer would call
+  the helper, the model cannot. The oracles of helpers are evaluated as the assertions the helper holds.
+- An oracle copied from a helper is often one of many copies, and the earlier copies are in its prefix (one test of
+  druid calls a helper more than 400 times). The limit of 10 per group bounds this in the training set; in the
+  evaluation `inlinedFrom` lets the results be given for the oracles written in the tests and for the copies
+  separately (firebase-admin-java: 47 of its 174 evaluation oracles are copies).
+- The rule covers the test class and the types nested in it. A method of a base class of the test class, or of
+  another test class, that holds an assertion is written with its body when a prefix uses it; no oracle is a copy
+  of such a method. On the full runs of the 38 projects, 14 of 10,210 datapoints have the text of their oracle in a
+  method of another class (JUnit's own `assertEquals(int, int)` for the oracle `assertEquals(expected, actual)`, a
+  utility class, a base class). They are kept; the scan of the final datasets lists them.
+- A helper called inside a `try` that the normalization flattens is not copied (older behaviour): its assertions
+  are not oracles.
+- The record of the test class writes each field with its initializer. A field initialized with a lambda or an
+  anonymous class that holds an assertion would show it: 0 of the 7,924 fields of the 2,808 test classes of the
+  corpus (4,453 have an initializer). Left as it is; the scan of the final datasets counts them.
+- A token step lists the variables in scope at the oracle with their declaration. A local variable of the prefix
+  declared with an assertion (`AssertionError e = assertThrows(…)`) is therefore written there too: it is a line of
+  the prefix, which the datapoint shows by design, never the oracle to generate (counts in the table below).
+- In the record of the test class, the stub the split leaves for a test case that overrides one of the superclass
+  (`@Override`, one printing statement) is a test method too and has no body.
+- The origin of an oracle is in the census (`inlinedFrom`); the datapoint itself gets the field with the new
+  layout of the output (part 2).
+- In the methods called by a test prefix, 56 records of the 38 full runs belong to other classes and keep a body
+  that holds an assertion (a utility class of the tests, a base class): the rule does not cover them.
+- A full run without a selection still builds the datapoint of a test case left whole; the final datasets are made
+  with a selection.
+- The list `testCases` of the class record still names the sibling split tests, with their signatures and
+  annotations (`@DisplayName`, `@CsvSource`, `@Test(expected = …)`). A prompt has no use for that list; whether the
+  published data keep it goes with the layout of part 2.
+- druid's `RunAllFullyWidgetTest.tearDown()` is `@AfterEach @Override` and holds assertions: the module takes it
+  for an overriding test case and splits it (2 selected datapoints). Older behaviour, seen in this pass.
+
+**Checked on the corpus** (the pass of 2026-12-15 with the jar of commit 978d7a75; the commits after it change
+comments, tests, tools and documents only). The runs before are those of the jar with the new names (`sel4.jar`).
+
+| Check | Result |
+|---|---|
+| The census, 40 projects | the same 74,816 oracles as before; the origin of each equal to the independent record (22,811 copies, 0 of unknown origin); skipped 141 (114 + 27). Eligible 57,608, selected 6,529 (6,530 before: the hook of geoapi); 39 of 40 projects have the same key, rank and selection for every oracle |
+| Normalized and split files | byte-identical to the runs before: the 38 full runs and the 40 selected runs |
+| Datasets against the runs before, datapoint by datapoint (a comparison tool written for this) | every difference is a body, with its Javadoc, hidden by the rule: full runs 76 of 76 datasets, selected runs 75 of 75 (geoapi apart: its selection changed), regression corpus 9 of 9. No candidate changed, no record was removed, nothing else differs, and no record that should lose its body kept it |
+| Full runs, 38 projects | tokens datasets: 1,678 of 10,210 datapoints (16.4%) had such a body in the context of their token steps (20,638 method records over the steps, 5 in class records of the context). Class records: 10,348 test cases, 121 helper methods and 19 set-up methods that hold an assertion, 13 stubs of the split. Methods called by a prefix: 290 records in 154 datapoints |
+| Selected runs, 40 projects | tokens datasets: 1,561 of 6,198 datapoints (25.2%); druid alone 1,145 of 2,871 (39.9%) |
+| The text of the oracle in a method body the datapoint shows (scan of the tokens datasets) | full runs: 355 datapoints before, 14 now: 0 in a method of the own test class, 14 in a method of another class (the limit above), none new. Selected runs (37 datasets, 6,442 datapoints; three projects have no eligible oracle): 0 in a method of the own test class or in a method called by the prefix; 9 in a method of another class, all in one project (7 times the oracle `assertEquals(expected, actual);`, a line of JUnit's own `assertEquals`; twice `fail(e.getMessage());`, a line of a method of a test utility class) |
+| The helpers the oracles are copied from | 385 helpers, 385 hold an assertion, so each is written without body and without Javadoc. The permanent check, run on every dataset of the pass alone (38 full runs, 10,210 datapoints; 37 selected runs, 6,442 datapoints): no body of a test case or with an assertion in a record of the test class, no such body among the methods called by a prefix, none in the token steps (0 in 0 datapoints, 75 of 75 datasets); the other permanent checks of the own test class (its test methods never offered, its generated names never shown) also at 0 |
+| A selected run against the full run of the same code | 35 projects with something to compare: 3,433 selected oracles and 3,397 tokens datapoints the same, 0 different (36 selected oracles have no tokens datapoint in either run); the oracles of the new tests all generated, none of another test |
+| Regression corpus (1,302 oracles) | the status of every oracle unchanged; 201 datapoints differ by hidden bodies only; new expected results accepted |
+| Fields and variables whose initializer holds an assertion (the datasets write them with their initializer) | in the records of the test classes: 0. In the token steps, which list the variables in scope with their declaration: full runs 605 records in 105 datapoints (62 distinct declarations), every one a local variable declared in the datapoint's own prefix, which the prefix shows anyway (for example `AssertionError e = assertThrows(…)`); selected runs 1,174 records in 205 datapoints (120 distinct), the same, but for 2 fields of a production class of druid (a Java `assert` statement inside an anonymous comparator; 12 datapoints). None holds the text of the oracle of its datapoint. (Counted with any call named `assert…` or `fail`, or an `assert` statement; the check tool, which knows the JUnit names only, counts 600 and 1,084 records.) |
+| Tests | 791 Java tests (741 before the round); the tools: 153 + 88 + 4 |
+
+Cost in time, not yet measured cleanly: on the 38 full runs the tokens stage took 2,669 s in all against 2,380 s
+(+12%; per project +6% to +20%), and druid's 6,331 s against 4,964 s, but the machine was busy with other runs
+this time. The new code asks, for every method record of every token step, whether the method belongs to the test
+class. To measure on a quiet machine before the final run, and to remove if it is real.
+
+
 ### Third-party content in the datasets
 
 The contextual information of a datapoint includes code and documentation that is not of the repository: the javadoc
