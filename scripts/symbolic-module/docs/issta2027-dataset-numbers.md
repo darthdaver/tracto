@@ -1025,6 +1025,120 @@ or another error); none for the cause of point 1. druid has one more than before
 oracles newly selected in its place fails there. Time of druid's selected run: tokens stage 6,028 s (6,331 s
 before).
 
+### Part 3: two corrections of JavaParser, no carriage return, classes without a package (2026-12-16/17; written for the paper)
+
+Design: `docs/superpowers/specs/2026-12-14-javaparser-corrections-design.md`; what the module carries and the two
+texts written for the JavaParser project: `docs/fixes/javaparser-corrections.md`. "Before" is the code of the
+section above (jar `sel6.jar`); the corpus is the same 40 projects.
+
+**1. Two classes of JavaParser 3.28.2 are replaced by corrected copies.** JavaParser 3.28.2 was the newest
+release when this part was designed (14 December 2026); neither defect is corrected upstream. Version 3.29.0
+came out on 15 December: the samples of the first defect still overflow on it; it is not adopted for the final
+run (it changes by design how names are resolved in every project: a name is no longer found through another
+file's static imports; adopting it is its own change, with its own comparison on the corpus).
+
+| | The comparison that never ends | The answer that depends on the run |
+|---|---|---|
+| Class | `ResolvedReferenceType` | `FunctionalInterfaceLogic` |
+| Defect | for a type variable whose bound has the erasure of the type compared (`<T extends Collection<X>> m(Collection<T>)`; `T extends Comparable<T>` passed where `Comparable<String>` is expected), two methods call each other until the stack is full (upstream issue 3433, open since 2021) | the abstract methods of an interface are put in a hash set of objects without `hashCode`; the first is compared with the others; depending on the order, another answer or an exception |
+| Effect on the dataset | the oracles of the test case are lost: 3 selected oracles of apache/druid (`ProcessingBuffersSetTest`), which the correction gives back: every one of druid's 2,900 selected oracles now has its datapoint. The stack overflows of membrane/api-gateway and vespa-engine/vespa, the two projects that stopped in the first run, are NOT this defect (see "Three other comparisons that never end" below) | an oracle generated in one run and lost in another; measured on JavaParser alone: for `java.util.List`, 2 exceptions in 2,000 questions; the exception can be reached in some order for 31 of the 272 public interfaces of `java.base`; for an interface that redeclares an inherited method the answer itself changed (`Function.apply` 53 times, the interface's own `apply` 47 times of 100) |
+| Correction | a comparison of a type with a bound that is already in progress on the thread answers "no"; the entry is a link of a chain, and leaving a comparison is one assignment, which cannot fail | the methods in a fixed order; every method tried as the candidate; among several that qualify, the one declared nearest to the interface |
+| "Only what failed changes" | a comparison that ended gives the same answer: on 66,227 resolved calls of druid `processing` the answers of the correction and of 3.28.2 are the same but for the calls that overflowed | on the 272 public interfaces of `java.base` (and on 370 interfaces of the JDK sources as the module reads them) one answer for every order of the methods, equal to the one answer 3.28.2 gives where it does not throw (105 functional, 167 not) |
+
+- Known limits of the second correction (each pinned by a test, with the answer of `javac`): JavaParser has no
+  rule for a return type that is a subtype of another, and the copy does not add one. An interface that redeclares
+  an inherited method with a more specific return type next to an unrelated parent that declares it with `Object`
+  is answered "not functional" (it is functional); two generic parents with differently bounded `f(T)` are answered
+  "functional" (they are not); between two unrelated parents at the same distance the method is chosen by name. In
+  all of them 3.28.2 gave an answer that depended on the order, or an exception.
+- One dependence on the identity hash is left in JavaParser, outside the copies: `getAllMethods` can keep either of
+  two methods that it takes for equal (the example of JLS 9.8). And a THIRD defect of JavaParser was found by the
+  check under two identity hashes (below): the methods a type declares are held in a hash set of objects without
+  `hashCode`, and overloads whose printed signature is the same are taken for duplicates, the first in the order
+  of the set being kept. AssertJ's `Assertions.assertThat` has four such overloads (`<T>`, `<T extends
+  Throwable>`, `<T extends Comparable<? super T>>`, `<T extends AssertDelegateTarget>`), and the bound of the one
+  kept is not checked against the argument. So which overload `assertThat(x)` gets depends on the order of the
+  set; with the constant hash of the runs it is the first declared (right for a plain object; wrong on every run
+  for an exception or a comparable value, and in a class that implements `WithAssertions`: the call that follows,
+  `.hasMessage(…)`, is then not resolved and its description is missing from the context of the prefix). No oracle
+  is lost by it on the corpus. Described, not corrected (the choice of an overload is the core of the resolution:
+  a correction needs its own design); on the 40 clones a text search finds 134 such chains on an exception in 4
+  projects and `WithAssertions` in 19 files of one project. To count in the final run.
+- **Three other comparisons that never end, traced and not corrected.** The stack overflows that remain are
+  three different cycles of JavaParser 3.28.2; none goes through the corrected method (no frame of it in any
+  trace), none depends on the identity hash, and each has a minimal sample that overflows on plain JavaParser and
+  compiles with `javac`:
+
+  | | Where it was met | What triggers it | Upstream |
+  |---|---|---|---|
+  | M | membrane, `URLParamUtilTest` (the call `Request.get("/foo")`) | a file with a static `.*` import of a class that does not declare the name, before a static `.*` import of its own nested enum: the search for the name goes round the two imports (JavaParser's own guard forgets its history) | issue 5106, corrected in 3.29.0 |
+  | V | vespa, `RoutingStatusApiHandlerTest` | `for (var x : List.of(x, y))` where `x` is also a field: the `x` inside the list is taken for the loop variable, whose type is the type of the list | none found |
+  | W | a source file of druid (no test case of the corpus) | two different type variables, each bounded by `Comparable<? super itself>`, compared with each other | none found |
+
+  Measured cost: on the 42 projects, 3 of about 9,900 selected oracles (membrane 3 of 1,345; vespa 0 of 2,047;
+  druid 0 of 2,900; the other 39 projects 0); in the full runs of membrane and vespa, 6 test cases of 22,139
+  datapoints. A sweep of every method call of membrane's 1,039 test files (71,111 calls) meets cycle M 45 times;
+  of 134 test files of vespa (10,641 calls), cycle V 3 times. One guard per cycle, in the style of the first
+  correction, was tried outside the pipeline: the lost test cases are then processed and no other answer of
+  the 114,333 calls swept changes. Not adopted: it would add two more copied classes of the library (one of them
+  on the path of every name the module resolves) for a gain under 0.05% of the oracles, and upstream has removed
+  M another way. Each such case is in the log and in the statistics of the run (a selected oracle without a
+  datapoint), so the final run counts them.
+- Found on the way, each of which would have cost the final run silently:
+  - The assembled jar held JavaParser's ORIGINAL classes, not the copies, while every test was green (the tests
+    run on the compiled classes, the run on the jar). The module now has its own assembly descriptor; a tool
+    checks the jar; and the program itself stops at its start unless the two classes it loaded are the copies,
+    JavaParser is 3.28.2 and the line separator is `\n`.
+  - The first version of the second correction chose between two qualifying methods by the alphabetical order
+    of their qualified names: for an interface of a package after `java.` it returned the overridden method of
+    `java.util.function.Function`, and a lambda that resolves today no longer did. Found by the task review with a
+    hand-built case; `java.base` holds no such interface.
+  - The check "the same datasets under two identity hashes" as planned compared the constant hash with the JVM's
+    default one. The default hash is the same at every start of the JVM (a fixed seed): it is one other order, not
+    a random one. The check now uses `-XX:hashCode=0`, which changes at each start.
+
+**2. No carriage return in a generated file or in a text of a dataset.**
+
+- Generated files: JavaParser decides the line ending of a file by counting while it reads; when a Windows line
+  ending is cut by its first read (the 4,096th character), the file counts as mixed and is written with another
+  line ending. Every generated class is now written with Unix line endings. On the corpus: 50 of 8,932 generated
+  files change, all of one project with Windows sources, by their line endings only.
+- Texts: the Javadoc of a method is the only text a record takes as it stands in a source; with Windows line
+  endings it carried its carriage returns into the datasets. This was far more common than the one project first
+  measured, because the Javadoc of LIBRARY sources is shown too: in the full runs of the 38 projects, 2,615 of
+  10,214 tokens datapoints (25.6%; 16 projects) and 1,466 of 10,256 oracle datapoints (13 projects) held at least
+  one such text. Now none: a tool (`tools/gen/cr_check.py`) reads every generated file, dataset, census and
+  statistics file of a run (9,424 files on the corpus: 0 carriage returns).
+- Limit: the other texts are printed by JavaParser with the line separator of the platform. The datasets are
+  generated on macOS or Linux; the program refuses to start elsewhere.
+
+**3. A class without a package.** The package of a class was cut from its qualified name at the last dot; for a
+class declared without `package` this threw, and a test class or a focal class without a package failed whole in
+the oracles stage (in the tokens stage such a class lost its token step, or a field of that type was dropped
+without a message). Its package is now the empty text. On the 42 clones on the machine (the corpus, membrane,
+vespa): 26 of 27,307 Java files under `src/test` (0.1%), in 8 projects, have no package line.
+Limit: for such a class the other classes without a package are not offered as candidates (the collection of the
+classes "of the same package" needs a package declaration): an oracle that names one gives no token steps. To count
+in the final run.
+
+**Checked on the corpus** (passes of 2026-12-17: the corrections with the jar of commit cd5a5cc8; the final jar,
+with the check at the start, of commit eb4bfb52):
+
+| Check | Result |
+|---|---|
+| The census, 40 projects | identical in every row: part 3 changes no oracle of the census and no selection |
+| Full runs, 38 projects | oracle datapoints: 8,790 of 10,256 identical, 1,466 equal once the carriage returns of the texts of before are removed, 0 other; tokens datapoints: 7,599 of 10,214 identical, 2,615 equal once they are removed, 0 other. The two corrected classes change no datapoint of these projects under the constant hash |
+| Selected runs | the 39 projects without druid (36 with a dataset): oracle datapoints: 3,317 of 3,591 identical, 274 equal once the carriage returns are removed, 0 other; tokens datapoints: 3,021 of 3,575 identical, 554 equal once they are removed, 0 other; no datapoint more or less. Druid (2,900 selected oracles): oracle datapoints 2,892 of 2,897 identical, 5 equal once the carriage returns are removed, 0 other; tokens datapoints 2,865 of 2,873 identical, 8 equal once they are removed, 0 other; and 3 NEW datapoints in each dataset: the three oracles of `ProcessingBuffersSetTest` that the stack overflow lost before (`assertNotNull(holder3.get())`, `assertNotNull(holder2.get().getBouncer())`, `assertNotNull(holder3.get().getBufferPool())`). With the correction every selected oracle of druid has its datapoint (2,900 of 2,900; 2,897 before) |
+| Generated files (normalized and split classes), 8,932 | 8,882 identical, 50 with other line endings only |
+| The permanent checks on each dataset alone; the text scan | 75 datasets (38 full runs, 10,214 datapoints; 37 selected runs, 6,451 datapoints): 0 everywhere; the oracle text in a method of the own test class: 0; in a method of another class: the same 14 and 9 as before |
+| Carriage returns | 0 in the 9,424 files of the 77 output folders of the 38 projects and firebase, and 0 in the 3,749 files of druid's |
+| The final jar against the jar of the corrections | the 38 projects without and with the selection, and firebase: 77 runs, 9,119 output files (census, both datasets, generated files), all identical byte for byte. The program started with JavaParser's original classes first on the class path stops at once, with a message that names the class and what to do |
+| The two projects that stopped in the first run | both end, before and after part 3 (since the round that catches the error per test case, a stack overflow costs one test case, not the project). Selected runs: membrane 1,345 selected oracles, 1,342 datapoints, the same 3 lost before and after (`URLParamUtilTest`); vespa 2,047 of 2,047. Full runs: membrane 7,642 datapoints, vespa 14,497, before and after; the same 6 test cases lost to a stack overflow (membrane 5, all of `URLParamUtilTest`; vespa 1, `RoutingStatusApiHandlerTest`). The correction changes nothing in these two projects: their overflows are three other defects of JavaParser, traced below |
+| Two identity hashes | each of the 38 projects with the selection, once under the constant hash and once under a hash that changes at each start (`-XX:hashCode=0`): 37 projects give the same files (2,027 files: census, both datasets, generated files); in the 38th (drools) 4 of 129 datapoints differ, in the list of the methods their prefix calls: all four by the third defect above (reproduced outside the pipeline: under the changing hash the call after `assertThat(x)` fails 6 to 13 times of 40; under the constant hash never). The runs keep the constant hash, under which every run gives the same files |
+| Regression corpus (1,302 oracles) | the status of every oracle unchanged; 1,251 datapoints identical, 51 equal once the carriage returns are removed; new expected results accepted |
+| Tests | 866 Java tests (815 before part 3); the tools: 156 + 121 + 4, and 20 + 23 for the two new ones |
+| Time | tokens stage of the 38 full runs: 2,647 s before, 2,667 s with the corrections (+0.8%) |
+
 ### Third-party content in the datasets
 
 The contextual information of a datapoint includes code and documentation that is not of the repository: the javadoc

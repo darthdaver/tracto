@@ -330,7 +330,12 @@ examples to start from.
      results independent of the code, but the corpus check took 448 s with it (456 s with `hashCode=3`) against 323 s
      for the check of Step 54 (one run each). A difference of the invoked methods in a later comparison, on a statement
      whose error lists "Equivalent types are", is checked by running both jars with `-XX:hashCode=2`
-     (`tmp/ab/hash-*`, `tmp/ab/compare-*`, `tmp/ab/hash-check-*.json`);
+     (`tmp/ab/hash-*`, `tmp/ab/compare-*`, `tmp/ab/hash-check-*.json`).
+     **Since 2026-12-17 (part 3 of the second run):** the runs use the constant identity hash; the cause in
+     `FunctionalInterfaceLogic` is corrected in a copy of the class that the module carries, and the program checks at
+     its start that it runs on the copies. Under two identity hashes 37 of 38 projects give the same files; what is
+     left (overloads taken for duplicates, AssertJ's `assertThat`) and three stack overflows of JavaParser that are
+     described and not corrected: `docs/fixes/javaparser-corrections.md`;
    - ~~the members of an anonymous class are not offered after a variable of that class~~ (`var counter = new Object() {
      int count; int twice() { … } };` then `counter.` ▸ `twice`, `count`: "Unexpected token", a lost target; found by the
      test of Step 52): **Step 54 done** (`docs/fixes/step-54-anonymous-class-members.md`; asked by the author before

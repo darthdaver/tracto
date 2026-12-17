@@ -165,3 +165,29 @@ two-hash tool and the size of its sample.
   dataset", not only in the Javadoc; A3 added (a test first).
 - My calls, for the author to check: the protections stay (constant hash, the catch); the corrections are checked
   by "only the failing calls change"; the two first-pass projects are run again as part of this work.
+
+## Outcome (2026-12-17)
+
+What the checks on real projects showed, against the goals above. Numbers and evidence:
+`docs/issta2027-dataset-numbers.md`, section "Part 3"; the notes for the reader of the code:
+`docs/fixes/javaparser-corrections.md`.
+
+- **The comparison that never ends (item 1).** Corrected for apache/druid: its three lost oracles have their
+  datapoints (2,900 of 2,900 selected). **The stack overflows of membrane/api-gateway and vespa-engine/vespa are not
+  this defect.** They were "not yet traced to this line" when this design was written; traced now, they are two
+  other cycles of JavaParser (static imports that go round, upstream issue 5106; a `var` loop variable named like a
+  field), and a third was found in a source file of druid. The same six test cases of the two projects are lost
+  before and after. These three cycles are described with minimal samples and left: 3 of about 9,900 selected oracles
+  on the 42 projects; a guard for each was tried outside the pipeline and would need two more copied classes.
+- **The answer that depends on the identity hash (item 2).** Corrected. Under two identity hashes 37 of 38
+  projects give the same files; 4 of the 129 datapoints of the 38th differ by a THIRD defect of JavaParser
+  (overloads with the same printed signature taken for duplicates: AssertJ's `assertThat`), described and left.
+  The runs keep the constant identity hash, under which every run gives the same files.
+- **Nothing else changes.** The census of the 40 projects is identical; every datapoint of the 38 full runs and of
+  the 40 selected runs is identical or equal once the carriage returns are removed; the only new datapoints are
+  druid's three.
+- **JavaParser 3.29.0** came out on 2026-12-15, the day after this design ("the newest release" above was true on
+  the 14th). Not adopted: the samples of item 1 still overflow on it, and it changes by design how names are
+  resolved; an upgrade is its own change.
+- My calls of 2026-12-17, for the author to check: the three other cycles and the overload defect are left as known
+  limits with their measured cost; the module stays on 3.28.2 for the final run.

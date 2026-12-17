@@ -274,6 +274,10 @@ task is `tmp/gen/ab/jp2.jar`, and Task 6 ends with its outputs compared byte for
 
 ### Task 6: The checks on real projects, and the upstream texts (controller)
 
+(Done on 2026-12-17 with the final jar. Result against the expectation of step 3 below: druid's three oracles
+are back; the six test cases of membrane and vespa are NOT: their overflows are other cycles of JavaParser, traced
+and left as known limits. See "Outcome" at the end of the design.)
+
 (Changed on 2026-12-16. The corpus is 38 projects, firebase and druid; the jar before is `tmp/gen/ab/sel6.jar`, the
 jar of design items 26-28 of part 1, with its outputs `tmp/gen/ab/sel6-off` and `sel6-on`; the kept clones are in
 `tmp/gen/corpus-clones`; where a step below says "the 33 projects", read the 38.)
