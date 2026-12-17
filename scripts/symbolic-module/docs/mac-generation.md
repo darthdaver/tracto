@@ -96,6 +96,20 @@ the module, not macOS: **Step 51** (`docs/fixes/step-51-imported-package-order.m
 (`-j 2`), `check` 316 s (`-j 4`, 1,853 s CPU). Step 51 accepted with the author's OK on 2026-11-24:
 the expected results are those of its check on the Mac.
 
+Two checks on the jar, to run after every build of the jar that is used for a run, and again when a corrected copy of
+a JavaParser class is added under `src/main/java/com/github/javaparser`:
+
+- `python3 tools/gen/jar_copies_check.py target/tracto-jar-with-dependencies.jar` (from the module, after
+  `mvn clean package`): every class file of the copies is in the jar once, with the bytes of the build, and no class
+  file of the original is left next to it. It must print only PASS.
+- `tools/gen/two_hash_check.sh <id> <jar> <label> <config> [<new-tests file>]`: runs one project twice, with the
+  constant identity hash (`-XX:hashCode=2`) and with the default one, and compares the census, the datasets, `test-normalize`
+  and `test-split` with `cmp`. It must end with `PASS`; a difference means the result still depends on JVM identity
+  hashes (the folders `tmp/gen/ab/<label>-h2` and `-default` are left for inspection).
+
+The jar is assembled with `src/assembly/jar-with-dependencies.xml` (the built-in descriptor, plus the exclusion of the
+JavaParser class files that the module copies): a new copy needs its lines there, or the first check fails.
+
 ## C. Make the runner work on macOS
 
 `tools/gen/generate.py` reads Linux-only files for its memory control: `memory_limit()` and `memory_used()` use the
