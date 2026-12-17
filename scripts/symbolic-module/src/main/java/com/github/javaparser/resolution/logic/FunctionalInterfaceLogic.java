@@ -85,27 +85,90 @@ public final class FunctionalInterfaceLogic {
         // We need to find all abstract methods
         // Remove methods inherited by Object:
         // TRACTO: no upstream issue yet; reported with docs/fixes of this work (changed lines, up to the end of this
-        // method, and the field ABSTRACT_METHODS_ORDER below).
+        // block: the rest of this method and the members added after it, up to the end of functionalMethod).
         // 3.28.2 collected the abstract methods in a HashSet of MethodUsage (no hashCode of its own: identity hash)
         // and compared only the first method in the order of the set with the others, in that order. So the answer
         // depended on the run: a method of the same signature could reach the case of isReturnTypeSubstituable that
         // is not implemented, and throw, before a method of another signature answered "not functional"
         // (java.util.List: Iterable.iterator(), returning Iterator<T>, against List.iterator(), returning
-        // Iterator<E>); and a method that qualifies was found only when it came first. Here the methods are in a
-        // fixed order and each is a candidate, in that order (JLS 9.8: a method of the set whose signature matches
-        // every other and whose return type is substitutable for every other); the answer is the first candidate
-        // that qualifies. A comparison of return types that throws an UnsupportedOperationException leaves its
-        // candidate undecided. If no candidate qualifies, the answer is "not functional" when a comparison of some
-        // candidate failed (3.28.2 answers so in the orders that start with that candidate and the method it failed
-        // against); otherwise every candidate is undecided, every order of 3.28.2 throws, and so does this method.
-        // So an answer that 3.28.2 gave in every order is unchanged; where its answer depended on the order, the
-        // answer is one that 3.28.2 gives in an order that does not throw.
+        // Iterator<E>); and a method that qualifies was found only when it came first. functionalMethod gives the
+        // same answer for every order of the methods it is given. What it cannot change: getAllMethods
+        // (AbstractTypeDeclaration, not copied) keeps one of two inherited methods with the same signature and
+        // return type, and which one still follows the order of a hash set (JLS 9.8's Baz extends
+        // Foo<Integer, Integer>: Foo.m(T) in some runs, Foo.m(N) in others).
+        return functionalMethod(typeDeclaration, typeDeclaration.getAllMethods());
+    }
+    // The abstract methods in a fixed order (ABSTRACT_METHODS_ORDER), each a candidate in that order (JLS 9.8: a
+    // method of the set whose signature matches every other and whose return type is substitutable for every
+    // other). A comparison of return types that throws an UnsupportedOperationException leaves its candidate
+    // undecided. If candidates qualify, the answer is one of them (nearest). If none does, the answer is "not
+    // functional" when a comparison of some candidate failed (3.28.2 answers so in the orders that start with that
+    // candidate and the method it failed against); otherwise every candidate is undecided, every order of 3.28.2
+    // throws, and so does this method. So where 3.28.2 answered "functional", "not functional" or an exception in
+    // every order, so does this method; where it depended on the order, the answer is one that 3.28.2 gives in an
+    // order that does not throw.
+    private record OrderedMethod(MethodUsage method, String qualifiedSignature, String signature, String returnType) {
+        OrderedMethod(MethodUsage method) {
+            this(method, method.getDeclaration().getQualifiedSignature(), method.getSignature(),
+                    method.returnType().describe());
+        }
+    }
+    // The fixed order, on keys computed once per method: the qualified signature of the declaration (its declaring
+    // type and declared parameter types), then the signature and the return type of the MethodUsage.
+    private static final Comparator<OrderedMethod> ABSTRACT_METHODS_ORDER = Comparator.comparing(
+                    OrderedMethod::qualifiedSignature)
+            .thenComparing(OrderedMethod::signature)
+            .thenComparing(OrderedMethod::returnType);
+    // Among several qualifying methods (a method and the methods it overrides, which getAllMethods keeps when their
+    // return types are written with other type variables: UnaryOp<T> extends Function<T, T> { T apply(T t); }), the
+    // one declared nearest to the type: the type itself, then its ancestors by the length of the longest chain of
+    // direct supertypes that leads to them (getAllAncestors() is depth first, not by distance), so a method comes
+    // before every method it overrides (JLS 9.8 takes the methods that are members of the type); then the fixed
+    // order.
+    private static MethodUsage nearest(ResolvedReferenceTypeDeclaration typeDeclaration, List<MethodUsage> qualified) {
+        if (qualified.size() == 1) {
+            return qualified.get(0);
+        }
+        Map<String, Integer> depths = new TreeMap<>();
+        depths(typeDeclaration, 0, depths, new ArrayList<>());
+        MethodUsage nearest = null;
+        int nearestDepth = Integer.MAX_VALUE;
+        for (MethodUsage method : qualified) {
+            int depth = depths.getOrDefault(method.declaringType().getId(), Integer.MAX_VALUE);
+            if (nearest == null || depth < nearestDepth) {
+                nearest = method;
+                nearestDepth = depth;
+            }
+        }
+        return nearest;
+    }
+    // The length of the longest chain of direct supertypes from the type of the question to each of its ancestors
+    // (path: the chain being followed, against a cycle in invalid code).
+    private static void depths(
+            ResolvedReferenceTypeDeclaration type, int depth, Map<String, Integer> depths, List<String> path) {
+        String id = type.getId();
+        Integer known = depths.get(id);
+        if ((known != null && known >= depth) || path.contains(id)) {
+            return;
+        }
+        depths.put(id, depth);
+        path.add(id);
+        for (var ancestor : type.getAncestors(true)) {
+            ancestor.getTypeDeclaration().ifPresent(declaration -> depths(declaration, depth + 1, depths, path));
+        }
+        path.remove(path.size() - 1);
+    }
+    // The part of getFunctionalMethod after getAllMethods(): its answer does not depend on the order of allMethods.
+    private static Optional<MethodUsage> functionalMethod(
+            ResolvedReferenceTypeDeclaration typeDeclaration, Collection<MethodUsage> allMethods) {
         List<MethodUsage> // Remove methods inherited by Object:
                 // Consider the case of Comparator which define equals. It would be considered a functional method.
-                methods = typeDeclaration.getAllMethods().stream()
+                methods = allMethods.stream()
                         .filter(m -> m.getDeclaration().isAbstract())
                         .filter(m -> !isPublicMemberOfObject(m))
+                        .map(OrderedMethod::new)
                         .sorted(ABSTRACT_METHODS_ORDER)
+                        .map(OrderedMethod::method)
                         .collect(Collectors.toList());
         // TODO a functional interface can have multiple subsignature method with a return-type-substitutable
         // see https://docs.oracle.com/javase/specs/jls/se8/html/jls-9.html#jls-9.8
@@ -114,6 +177,7 @@ public final class FunctionalInterfaceLogic {
         }
         UnsupportedOperationException notImplemented = null;
         boolean aComparisonFailed = false;
+        List<MethodUsage> qualified = new ArrayList<>();
         for (int candidate = 0; candidate < methods.size(); candidate++) {
             MethodUsage methodUsage = methods.get(candidate);
             boolean failed = false;
@@ -139,27 +203,20 @@ public final class FunctionalInterfaceLogic {
                 }
             }
             if (!failed && !undecided) {
-                return Optional.of(methodUsage);
+                qualified.add(methodUsage);
             }
             aComparisonFailed |= failed;
+        }
+        if (!qualified.isEmpty()) {
+            return Optional.of(nearest(typeDeclaration, qualified));
         }
         if (aComparisonFailed) {
             return Optional.empty();
         }
         throw notImplemented;
-        // TRACTO: end of the correction in this method
+        // TRACTO: end of the correction (the rest of getFunctionalMethod and the members after it)
     }
 
-    // TRACTO: no upstream issue yet; reported with docs/fixes of this work: the fixed order of the abstract methods
-    // in getFunctionalMethod. The qualified signature of the declaration, then the qualified name of the declaring
-    // type, then the signature and the return type of the MethodUsage (the same declaration inherited through
-    // different type arguments). No identity hash, no order of a hash set.
-    private static final Comparator<MethodUsage> ABSTRACT_METHODS_ORDER = Comparator.comparing(
-                    (MethodUsage m) -> m.getDeclaration().getQualifiedSignature())
-            .thenComparing(m -> m.declaringType().getQualifiedName(), Comparator.nullsFirst(Comparator.naturalOrder()))
-            .thenComparing(MethodUsage::getSignature)
-            .thenComparing(m -> m.returnType().describe());
-    // TRACTO: end of the field added for this correction
     public static boolean isFunctionalInterfaceType(ResolvedType type) {
         if (type.isReferenceType()) {
             Optional<ResolvedReferenceTypeDeclaration> optionalTypeDeclaration =
