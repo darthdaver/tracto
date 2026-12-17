@@ -254,52 +254,57 @@
    "date": "2026-12-16T19:16:24",
    "jar_sha256": "b7e1a46f8f7e8524d2b346c50ec4672f1faa91b8560b0f4c527fd28388eda546",
    "reason": "Design item 27 (2026-12-16): the lists of the contextual information of a token step are written in the order of the name and the signature of their records. sel6.jar against sel5.jar: the status of the 1,302 oracles unchanged; every datapoint equal but for the order of these lists (each list the same records; 90,408 lists read, all in the new order; SortedLists.java on the nine projects)."
+  },
+  {
+   "date": "2026-12-17T13:35:39",
+   "jar_sha256": "786fef1244808d81d7b455ae5620f938afb80f5754b70e0e5cbc413b5f598729",
+   "reason": "Part 3, design item A2 (2026-12-17): no carriage return in a text of a dataset (the Javadoc of sources with Windows line endings). jp2.jar against sel6.jar: the status of the 1,302 oracles unchanged; 51 datapoints (crawler 9, cryptofs 11, esapi 19, ffmpeg 12) equal once the carriage returns of the texts of before are removed, the others identical (Part3Compare.java on the nine projects); the two corrected JavaParser classes change no oracle of the corpus."
   }
  ],
  "oracles": {
   "crawler": {
    "BasicURLNormalizerTest_SplitTest|testBasicNormalizerExceptionCaught_split_0|assertNull(normalizer.filter(weirdUrl), \"normalizing: \" + weirdUrl);": {
-    "digest": "2b68cb6e96b16b96",
+    "digest": "851ac190e8515e4c",
     "missing": [],
     "status": "complete"
    },
    "BasicURLNormalizerTest_SplitTest|testBasicNormalizer_split_0|assertEquals(expectedNormalizedUrl, normalizer.filter(weirdUrl), \"normalizing: \" + weirdUrl);": {
-    "digest": "4c6ee20af30f123f",
+    "digest": "d43d359ea145cedd",
     "missing": [],
     "status": "complete"
    },
    "BasicURLNormalizerTest_SplitTest|testHostToUnicode_split_0|assertEquals(normal, normalizer.filter(weird), \"normalizing: \" + weird);": {
-    "digest": "854869e46e819207",
+    "digest": "07ae807bc080b1d4",
     "missing": [],
     "status": "complete"
    },
    "BasicURLNormalizerTest_SplitTest|testHostToUnicode_split_1|assertEquals(normal2, normalizer.filter(weird2), \"normalizing: \" + weird2);": {
-    "digest": "40656cf2a0d9e449",
+    "digest": "1cb67e6eac55616a",
     "missing": [],
     "status": "complete"
    },
    "BasicURLNormalizerTest_SplitTest|testNoIdnNormalization_split_0|assertEquals(normal, normalizer.filter(weird), \"normalizing: \" + weird);": {
-    "digest": "7be2aad1a553ca20",
+    "digest": "9739409355eb1c1b",
     "missing": [],
     "status": "complete"
    },
    "BasicURLNormalizerTest_SplitTest|testQueryParameters_split_0|assertEquals(urlNorm, normalizer.filter(url), \"normalizing: \" + url);": {
-    "digest": "964a19c636951e1b",
+    "digest": "2970cfabf07b58f5",
     "missing": [],
     "status": "complete"
    },
    "BasicURLNormalizerTest_SplitTest|testRemoveSessionQueryParameters_split_0|assertEquals(normal, normalizer.filter(weird), \"normalizing: \" + weird);": {
-    "digest": "c3cf70a4a354a4da",
+    "digest": "49f2c97c6df37338",
     "missing": [],
     "status": "complete"
    },
    "BasicURLNormalizerTest_SplitTest|testRemoveSessionQueryParameters_split_1|assertEquals(normal2, normalizer.filter(weird2), \"normalizing: \" + weird2);": {
-    "digest": "a8f12fd8c84c36c6",
+    "digest": "3a7befe964f18c88",
     "missing": [],
     "status": "complete"
    },
    "BasicURLNormalizerTest_SplitTest|testRemoveSessionQueryParameters_split_2|assertEquals(normal3, normalizer.filter(weird3), \"normalizing: \" + weird3);": {
-    "digest": "bba4d771325d9f5d",
+    "digest": "362aff3a55169013",
     "missing": [],
     "status": "complete"
    },
@@ -766,17 +771,17 @@
     "status": "complete"
    },
    "CleartextFileChannelTest_SplitTest|testMapThrowsUnsupportedOperationException_split_0|assertThrows(UnsupportedOperationException.class, () -> inTest.map(MapMode.PRIVATE, 3727L, 3727L));": {
-    "digest": "f532136b5f8bb2d3",
+    "digest": "b955edd8bd3acfda",
     "missing": [],
     "status": "complete"
    },
    "CleartextFileChannelTest_SplitTest|testSize_split_0|assertEquals(100, inTest.size());": {
-    "digest": "aaf3cdfd53638661",
+    "digest": "2a9f2aa1b4de463c",
     "missing": [],
     "status": "complete"
    },
    "CryptoDosFileAttributeViewTest_SplitTest|testNameIsDos_split_0|assertEquals(\"dos\", inTest.name());": {
-    "digest": "89391bd0550f05a7",
+    "digest": "3caae1e33c73787e",
     "missing": [],
     "status": "complete"
    },
@@ -806,12 +811,12 @@
     "status": "complete"
    },
    "CryptoPosixFileAttributesTest_SplitTest|testGetPermissionsReadOnly_split_0|assertArrayEquals(EnumSet.of(OWNER_READ, GROUP_READ, OTHERS_READ, OWNER_EXECUTE, GROUP_EXECUTE, OTHERS_EXECUTE).toArray(), attrs.permissions().toArray());": {
-    "digest": "8e72b4342205ff02",
+    "digest": "fbe71262911a4cfe",
     "missing": [],
     "status": "complete"
    },
    "CryptoPosixFileAttributesTest_SplitTest|testGetPermissions_split_0|assertArrayEquals(delegatePermissions.toArray(), attrs.permissions().toArray());": {
-    "digest": "729a4327a89fe3a9",
+    "digest": "3e4c8647ad27f0dd",
     "missing": [],
     "status": "complete"
    },
@@ -831,17 +836,17 @@
     "status": "complete"
    },
    "DirectoryStreamFactoryTest_SplitTest|testCiphertextDirStreamFilter_split_0|assertEquals(expected, actual);": {
-    "digest": "fcc6312039d0a5e7",
+    "digest": "ff40a9c967b18567",
     "missing": [],
     "status": "complete"
    },
    "DirectoryStreamFactoryTest_SplitTest|testNewDirectoryStreamAfterClosedThrowsClosedFileSystemException_split_0|assertThrows(ClosedFileSystemException.class, () -> inTest.newDirectoryStream(path, filter));": {
-    "digest": "59a3fbf89903999b",
+    "digest": "93718a4d1a5f5d09",
     "missing": [],
     "status": "complete"
    },
    "DirectoryStreamFactoryTest_SplitTest|testNewDirectoryStreamCreatesDirectoryStream_split_0|assertNotNull(directoryStream);": {
-    "digest": "fae0dbe838fdf756",
+    "digest": "f6370e20f26d0aab",
     "missing": [],
     "status": "complete"
    },
@@ -1046,17 +1051,17 @@
     "status": "complete"
    },
    "ReadonlyFlagTest_SplitTest|testAssertWritable_split_0|assertThrows(ReadOnlyFileSystemException.class, () -> inTest.assertWritable());": {
-    "digest": "ec9d1ec14cb4ca32",
+    "digest": "0c1dba901d0d736f",
     "missing": [],
     "status": "complete"
    },
    "ReadonlyFlagTest_SplitTest|testAssertWritable_split_1|assertDoesNotThrow(() -> inTest.assertWritable());": {
-    "digest": "5e718ec883d8cff0",
+    "digest": "c90a42a0614237de",
     "missing": [],
     "status": "complete"
    },
    "ReadonlyFlagTest_SplitTest|testIsSet_split_0|assertEquals(readonly, result);": {
-    "digest": "66c109f4b193d611",
+    "digest": "7cf0a3ce75823d86",
     "missing": [],
     "status": "complete"
    },
@@ -3005,97 +3010,97 @@
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testAllLevelEnablement_split_0|assertTrue(testLogger.isFatalEnabled());": {
-    "digest": "a19b3097f5374432",
+    "digest": "14a7ff5f78163991",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testAllLevelEnablement_split_1|assertTrue(testLogger.isErrorEnabled());": {
-    "digest": "984204895b65337f",
+    "digest": "71d4dd0e6b846e95",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testAllLevelEnablement_split_2|assertTrue(testLogger.isWarningEnabled());": {
-    "digest": "e801f0ec8826c88f",
+    "digest": "9a2799ec4dc4091c",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testAllLevelEnablement_split_3|assertTrue(testLogger.isInfoEnabled());": {
-    "digest": "3cefa85cd7edf35b",
+    "digest": "e7a8d562c9b21bd0",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testAllLevelEnablement_split_4|assertTrue(testLogger.isDebugEnabled());": {
-    "digest": "d573d7f42879edeb",
+    "digest": "d90cc7e89bcba128",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testAllLevelEnablement_split_5|assertTrue(testLogger.isTraceEnabled());": {
-    "digest": "82416ca98ed270c6",
+    "digest": "c200424e394da630",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testLevelEnablement_split_0|assertTrue(testLogger.isFatalEnabled());": {
-    "digest": "a19b3097f5374432",
+    "digest": "14a7ff5f78163991",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testLevelEnablement_split_1|assertTrue(testLogger.isErrorEnabled());": {
-    "digest": "984204895b65337f",
+    "digest": "71d4dd0e6b846e95",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testLevelEnablement_split_2|assertTrue(testLogger.isWarningEnabled());": {
-    "digest": "e801f0ec8826c88f",
+    "digest": "9a2799ec4dc4091c",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testLevelEnablement_split_3|assertTrue(testLogger.isInfoEnabled());": {
-    "digest": "3cefa85cd7edf35b",
+    "digest": "e7a8d562c9b21bd0",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testLevelEnablement_split_4|assertFalse(testLogger.isDebugEnabled());": {
-    "digest": "b7b732730a87f801",
+    "digest": "a779779caa343475",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testLevelEnablement_split_5|assertFalse(testLogger.isTraceEnabled());": {
-    "digest": "75cfe295bbff2ffa",
+    "digest": "c76cc20e86c037b0",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testLevelEnablement_split_6|assertEquals(Logger.INFO, testLogger.getESAPILevel());": {
-    "digest": "b8637d29d1cb66b4",
+    "digest": "9fb9faf5a49488ec",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testOffLevelEnablement_split_0|assertFalse(testLogger.isFatalEnabled());": {
-    "digest": "441af59d004dbb11",
+    "digest": "61b3d3e37a69ac9c",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testOffLevelEnablement_split_1|assertFalse(testLogger.isErrorEnabled());": {
-    "digest": "2e60c6896f43079d",
+    "digest": "26545320f7411e5d",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testOffLevelEnablement_split_2|assertFalse(testLogger.isWarningEnabled());": {
-    "digest": "a0c6cd1c7fb97987",
+    "digest": "94bba19a5d92147a",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testOffLevelEnablement_split_3|assertFalse(testLogger.isInfoEnabled());": {
-    "digest": "19030dc27ec655cc",
+    "digest": "5e16e3d19f238838",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testOffLevelEnablement_split_4|assertFalse(testLogger.isDebugEnabled());": {
-    "digest": "b7b732730a87f801",
+    "digest": "a779779caa343475",
     "missing": [],
     "status": "complete"
    },
    "Slf4JLoggerTest_SplitTest|testOffLevelEnablement_split_5|assertFalse(testLogger.isTraceEnabled());": {
-    "digest": "75cfe295bbff2ffa",
+    "digest": "c76cc20e86c037b0",
     "missing": [],
     "status": "complete"
    },
@@ -3117,62 +3122,62 @@
   },
   "ffmpeg": {
    "FFmpegExecutorTest_SplitTest|testFilter_split_0|assertEquals(FFmpegJob.State.FINISHED, job.getState());": {
-    "digest": "39c6b1f07b8c10a8",
+    "digest": "6655c620d9626864",
     "missing": [],
     "status": "complete"
    },
    "FFmpegExecutorTest_SplitTest|testMetaTags_split_0|assertEquals(FFmpegJob.State.FINISHED, job.getState());": {
-    "digest": "d33cd84681b61c9b",
+    "digest": "3b5bce4dcd16af47",
     "missing": [],
     "status": "complete"
    },
    "FFmpegExecutorTest_SplitTest|testNormal_split_0|assertEquals(FFmpegJob.State.FINISHED, job.getState());": {
-    "digest": "4e67515034be91e0",
+    "digest": "8aba7b97958bb3d0",
     "missing": [],
     "status": "complete"
    },
    "FFmpegExecutorTest_SplitTest|testProgress_split_0|assertFalse(in.hasError());": {
-    "digest": "b31b73a8bc5736cd",
+    "digest": "caa77c4d9b1af0b7",
     "missing": [],
     "status": "complete"
    },
    "FFmpegExecutorTest_SplitTest|testProgress_split_1|assertEquals(FFmpegJob.State.FINISHED, job.getState());": {
-    "digest": "ffb438da790ac1ea",
+    "digest": "665cb0c1289f5ea1",
     "missing": [],
     "status": "complete"
    },
    "FFmpegExecutorTest_SplitTest|testProgress_split_2|assertThat(progesses, hasSize(greaterThanOrEqualTo(2)));": {
-    "digest": "40ef870a02c33cbf",
+    "digest": "ab7ec34c064db130",
     "missing": [],
     "status": "complete"
    },
    "FFmpegExecutorTest_SplitTest|testProgress_split_3|assertThat(progesses.get(0).status, is(Progress.Status.CONTINUE));": {
-    "digest": "e9cb402a638b0662",
+    "digest": "601d335d142dca49",
     "missing": [],
     "status": "complete"
    },
    "FFmpegExecutorTest_SplitTest|testProgress_split_4|assertThat(progesses.get(progesses.size() - 1).status, is(Progress.Status.END));": {
-    "digest": "8a669e922bddfe99",
+    "digest": "90edc9a0c0678740",
     "missing": [],
     "status": "complete"
    },
    "FFmpegExecutorTest_SplitTest|testStdout_split_0|assertEquals(0, p.waitFor());": {
-    "digest": "66df51f45d44e926",
+    "digest": "a1969172c267045d",
     "missing": [],
     "status": "complete"
    },
    "FFmpegExecutorTest_SplitTest|testStdout_split_1|assertEquals(254976, out.getCount());": {
-    "digest": "5a225fd4df437533",
+    "digest": "565d586c74f3b272",
     "missing": [],
     "status": "complete"
    },
    "FFmpegExecutorTest_SplitTest|testTwoPass_split_0|assertFalse(in.hasError());": {
-    "digest": "b31b73a8bc5736cd",
+    "digest": "caa77c4d9b1af0b7",
     "missing": [],
     "status": "complete"
    },
    "FFmpegExecutorTest_SplitTest|testTwoPass_split_1|assertEquals(FFmpegJob.State.FINISHED, job.getState());": {
-    "digest": "575bcfb2f36d3389",
+    "digest": "6645dfd7ef58008e",
     "missing": [],
     "status": "complete"
    },
