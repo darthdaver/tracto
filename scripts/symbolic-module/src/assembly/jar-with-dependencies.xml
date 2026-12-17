@@ -1,9 +1,11 @@
 <!--
-  Same as Maven's built-in jar-with-dependencies (jar, no base directory, everything unpacked at /, runtime scope),
-  with one difference: the dependencies are unpacked WITHOUT the class files of the JavaParser classes that this module
-  copies and corrects under src/main/java/com/github/javaparser. With the built-in descriptor the jar kept JavaParser's
-  own class instead of the copy. A new copy under src/main/java/com/github/javaparser needs its lines in the excludes
-  below (the class and its $ classes, by exact names); tools/gen/jar_copies_check.py fails otherwise.
+  Maven's built-in jar-with-dependencies (jar, no base directory, everything unpacked at /, runtime scope), with two
+  differences. (1) The module's own artifact is a dependency set of its own, placed FIRST: the archiver keeps the first
+  entry when a path appears twice, so the module's copies of JavaParser classes (src/main/java/com/github/javaparser)
+  win by order alone. (2) The dependencies are unpacked WITHOUT the class files of those copies (by exact names), so that
+  the jar does not depend on that rule of the archiver. A new copy under src/main/java/com/github/javaparser needs its
+  lines in the excludes below (the class and its $ classes); without them the jar would usually still be right, but the
+  second safeguard is gone. tools/gen/jar_copies_check.py judges the jar.
 -->
 <assembly xmlns="http://maven.apache.org/ASSEMBLY/2.1.0"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"

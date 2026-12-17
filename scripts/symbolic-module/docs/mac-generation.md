@@ -103,12 +103,18 @@ a JavaParser class is added under `src/main/java/com/github/javaparser`:
   `mvn clean package`): every class file of the copies is in the jar once, with the bytes of the build, and no class
   file of the original is left next to it. It must print only PASS.
 - `tools/gen/two_hash_check.sh <id> <jar> <label> <config> [<new-tests file>]`: runs one project twice, with the
-  constant identity hash (`-XX:hashCode=2`) and with the default one, and compares the census, the datasets, `test-normalize`
-  and `test-split` with `cmp`. It must end with `PASS`; a difference means the result still depends on JVM identity
-  hashes (the folders `tmp/gen/ab/<label>-h2` and `-default` are left for inspection).
+  constant identity hash (`-XX:hashCode=2`) and with the default one, and compares the census, the datasets,
+  `test-normalize` and `test-split` with `cmp`. It needs a kept clone of the project (`tmp/gen/corpus-clones/<id>`, or
+  the folder in `CLONES`), and each label can be used once: the folders `tmp/gen/ab/<label>-h2` and `-default` are left
+  for inspection and must not exist (the script exits 2 before any run otherwise). It ends with `PASS` only when the
+  census was compared and every file compared is equal. A difference shows that the two runs are not the same; the
+  identity hash is the likely cause, not the only one.
 
-The jar is assembled with `src/assembly/jar-with-dependencies.xml` (the built-in descriptor, plus the exclusion of the
-JavaParser class files that the module copies): a new copy needs its lines there, or the first check fails.
+The jar is assembled with `src/assembly/jar-with-dependencies.xml`, which differs from Maven's built-in descriptor in two
+ways: the module's own artifact is unpacked first (the archiver keeps the first entry when a path appears twice, so the
+copies win by order alone), and the dependencies are unpacked without the class files of the copies (so that the jar does
+not depend on that rule of the archiver). A new copy needs its exclude lines there; without them the jar would usually
+still be right, but only by the archiver's rule; `jar_copies_check.py` judges the jar either way.
 
 ## C. Make the runner work on macOS
 

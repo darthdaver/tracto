@@ -24,7 +24,8 @@ class JarCopiesCheckTest(unittest.TestCase):
         self.m2 = os.path.join(self.dir, 'm2')
         os.makedirs(os.path.join(self.sources, 'resolution', 'types'))
         os.makedirs(os.path.join(self.classes, os.path.dirname(BASE)))
-        os.makedirs(self.m2)
+        self.m2jars = os.path.join(self.m2, 'javaparser-core', '3.28.2')
+        os.makedirs(self.m2jars)
         self.source('Foo.java')
         self.build('Foo.class', b'outer-copy')
         self.build('Foo$1.class', b'inner-copy')
@@ -48,10 +49,11 @@ class JarCopiesCheckTest(unittest.TestCase):
                     z.writestr(entry, content)
         return path
 
-    def run_check(self, jar, sources=None):
+    def run_check(self, jar, sources=None, m2=None):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            code = jc.main([jar, '--classes', self.classes, '--sources', sources or self.sources, '--m2', self.m2])
+            code = jc.main([jar, '--classes', self.classes, '--sources', sources or self.sources,
+                            '--m2', m2 or self.m2, '--javaparser-version', '3.28.2'])
         return code, out.getvalue()
 
     def good(self):
@@ -94,14 +96,14 @@ class JarCopiesCheckTest(unittest.TestCase):
 
     def test_fail_when_an_inner_class_of_the_original_has_no_counterpart_in_the_build(self):
         self.jar([(BASE + '.class', b'o'), (BASE + '$1.class', b'o'), (BASE + '$Inner.class', b'o')],
-                 name='javaparser-core-3.28.2.jar', folder=self.m2)
+                 name='javaparser-core-3.28.2.jar', folder=self.m2jars)
         code, out = self.run_check(self.jar(self.good()))
         self.assertEqual(1, code)
         self.assertIn(BASE + '$Inner.class', out)
         self.assertIn('javaparser-core-3.28.2.jar', out)
 
     def test_pass_when_the_original_has_only_classes_the_build_has(self):
-        self.jar([(BASE + '.class', b'o'), (BASE + '$1.class', b'o')], name='javaparser-core-3.28.2.jar', folder=self.m2)
+        self.jar([(BASE + '.class', b'o'), (BASE + '$1.class', b'o')], name='javaparser-core-3.28.2.jar', folder=self.m2jars)
         code, out = self.run_check(self.jar(self.good()))
         self.assertEqual(0, code, out)
 
@@ -117,6 +119,53 @@ class JarCopiesCheckTest(unittest.TestCase):
 
     def test_exit_2_with_no_jar(self):
         code, out = self.run_check(os.path.join(self.dir, 'missing.jar'))
+        self.assertEqual(2, code)
+
+    def test_fail_when_a_nested_class_of_the_original_is_left_in_the_jar_without_m2(self):
+        code, out = self.run_check(self.jar(self.good() + [(BASE + '$Stale.class', b'original')]),
+                                   m2=os.path.join(self.dir, 'no-m2'))
+        self.assertEqual(1, code)
+        self.assertIn(BASE + '$Stale.class', out)
+        self.assertIn('the build does not produce it', out)
+        self.assertIn('skipped', out)
+
+    def test_the_originals_of_other_versions_are_not_read(self):
+        other = os.path.join(self.m2, 'javaparser-core', '3.1.0')
+        os.makedirs(other)
+        self.jar([(BASE + '$Old.class', b'o')], name='javaparser-core-3.1.0.jar', folder=other)
+        code, out = self.run_check(self.jar(self.good()))
+        self.assertEqual(0, code, out)
+
+    def test_a_line_says_when_the_originals_are_absent_and_it_is_not_a_failure(self):
+        code, out = self.run_check(self.jar(self.good()), m2=os.path.join(self.dir, 'no-m2'))
+        self.assertEqual(0, code, out)
+        self.assertIn('not found', out)
+        self.assertIn('skipped', out)
+
+    def test_the_version_comes_from_the_pom(self):
+        pom = os.path.join(self.dir, 'pom.xml')
+        with open(pom, 'w') as f:
+            f.write('<project xmlns="http://maven.apache.org/POM/4.0.0"><properties><jp>3.28.2</jp></properties>'
+                    '<dependencies><dependency><groupId>x</groupId><version>1</version></dependency>'
+                    '<dependency><groupId>com.github.javaparser</groupId><artifactId>a</artifactId>'
+                    '<version>${jp}</version></dependency></dependencies></project>')
+        self.assertEqual('3.28.2', jc.pom_javaparser_version(pom))
+        self.assertIsNone(jc.pom_javaparser_version(os.path.join(self.dir, 'absent.xml')))
+
+    def test_fail_when_the_main_class_is_missing_from_the_jar(self):
+        code, out = self.run_check(self.jar([(BASE + '$1.class', b'inner-copy')]))
+        self.assertEqual(1, code)
+        self.assertIn('missing from the jar: ' + BASE + '.class', out)
+
+    def test_exit_2_when_the_sources_path_has_no_java_folder(self):
+        folder = os.path.join(self.dir, 'plain', 'sources')
+        os.makedirs(folder)
+        code, out = self.run_check(self.jar(self.good()), sources=folder)
+        self.assertEqual(2, code)
+        self.assertIn('/java/', out)
+
+    def test_exit_2_with_no_sources_folder(self):
+        code, out = self.run_check(self.jar(self.good()), sources=os.path.join(self.dir, 'nothing'))
         self.assertEqual(2, code)
 
 

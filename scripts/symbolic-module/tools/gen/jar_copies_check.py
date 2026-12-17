@@ -3,12 +3,14 @@
 
 Usage: jar_copies_check.py <jar> [--classes target/classes] [--sources src/main/java/com/github/javaparser]
                            [--m2 ~/.m2/repository/com/github/javaparser]
+                           [--pom pom.xml] [--javaparser-version <version>]
 
 For every `.java` file under `--sources` (the path after `/java/` is the class name, e.g. com/github/javaparser/...),
 the entries `<name>.class` and `<name>$*.class` of the jar must be present once each and have the bytes of the file
 of the same path under `--classes` (a copy that was not compiled, an entry the jar lacks, an entry twice, an entry
 with other bytes, an entry the build did not produce: FAIL). Every entry of that family in a jar under `--m2` (the
-JavaParser jars of the Maven repository) that the build does not produce is named too: it is a class file of the
+JavaParser jars of the Maven repository, only the version of the `--pom` dependency, or `--javaparser-version`; when
+the folder or the jars of that version are absent a line says so and that check is skipped, not failed) that the build does not produce is named too: it is a class file of the
 original that would be loaded next to the copy. Paths are relative to the current folder (run it from the module).
 Prints one PASS or FAIL line per copied class and exits 0 only when all pass; exit 2 on a usage error or when it
 checked nothing.
@@ -18,12 +20,42 @@ import collections
 import os
 import sys
 import warnings
+import xml.etree.ElementTree as ET
 import zipfile
 
 
 def family(names, base):
     """The entries of the class `base` (`base.class`, `base$....class`) among `names`."""
     return [n for n in names if n == base + '.class' or (n.startswith(base + '$') and n.endswith('.class'))]
+
+
+def pom_javaparser_version(pom):
+    """The version of the first com.github.javaparser dependency of the pom (a ${property} is resolved), or None."""
+    try:
+        root = ET.parse(pom).getroot()
+    except (OSError, ET.ParseError):
+        return None
+    ns = root.tag[:root.tag.index('}') + 1] if root.tag.startswith('{') else ''
+    props = {c.tag.replace(ns, ''): (c.text or '').strip() for c in root.findall(ns + 'properties/*')}
+    for d in root.iter(ns + 'dependency'):
+        if (d.findtext(ns + 'groupId') or '').strip() == 'com.github.javaparser':
+            v = (d.findtext(ns + 'version') or '').strip()
+            if v.startswith('${') and v.endswith('}'):
+                v = props.get(v[2:-1])
+            return v or None
+    return None
+
+
+def original_jars(m2, version):
+    """The jars of the JavaParser artifacts of that version under the Maven repository folder (no sources, no javadoc)."""
+    found = []
+    for folder, _, files in os.walk(m2):
+        if os.path.basename(folder) != version:
+            continue
+        for f in sorted(files):
+            if f.endswith('.jar') and not f.endswith(('-sources.jar', '-javadoc.jar', '-tests.jar')):
+                found.append(os.path.join(folder, f))
+    return found
 
 
 def source_classes(sources):
@@ -60,6 +92,8 @@ def main(argv):
     p.add_argument('--classes', default='target/classes')
     p.add_argument('--sources', default='src/main/java/com/github/javaparser')
     p.add_argument('--m2', default=os.path.expanduser('~/.m2/repository/com/github/javaparser'))
+    p.add_argument('--pom', default='pom.xml')
+    p.add_argument('--javaparser-version', default=None)
     try:
         a = p.parse_args(argv)
     except SystemExit:
@@ -85,12 +119,13 @@ def main(argv):
             for n in jar_names:
                 contents[n] = z.read(n)  # the last of equal names; twice is a FAIL anyway
     originals = []  # (jar name, entries of the original)
-    if os.path.isdir(a.m2):
-        for folder, _, files in os.walk(a.m2):
-            for f in sorted(files):
-                if f.endswith('.jar'):
-                    with zipfile.ZipFile(os.path.join(folder, f)) as z:
-                        originals.append((f, z.namelist()))
+    version = a.javaparser_version or pom_javaparser_version(a.pom)
+    paths = original_jars(a.m2, version) if version and os.path.isdir(a.m2) else []
+    for path in paths:
+        with zipfile.ZipFile(path) as z:
+            originals.append((os.path.basename(path), z.namelist()))
+    if not originals:
+        print('the originals of %s not found (JavaParser version %s): that check is skipped' % (a.m2, version))
     failed = False
     for base in bases:
         built = built_entries(a.classes, base)
