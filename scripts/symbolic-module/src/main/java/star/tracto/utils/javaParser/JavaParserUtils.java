@@ -521,7 +521,24 @@ public class JavaParserUtils {
     }
 
     /**
-     * Gets the Javadoc comment of a given class.
+     * A text with LF line endings: every CRLF and every lone CR become LF (design items A1 and A2 of 2026-12-16). The
+     * module writes no carriage return, whatever the line endings of a source: the generated Java files
+     * ({@link star.tracto.utils.FilesUtils#writeJavaFile}) and the texts of the records taken raw from a source (the
+     * Javadoc comments) pass through it. A text without CR is returned as it is.
+     *
+     * @param text a text, or {@code null}
+     * @return the text with LF line endings, or {@code null} for {@code null}
+     */
+    public static String withoutCarriageReturns(String text) {
+        if (text == null || text.indexOf('\r') < 0) {
+            return text;
+        }
+        return text.replace("\r\n", "\n").replace('\r', '\n');
+    }
+
+    /**
+     * Gets the Javadoc comment of a given class. The raw text of the comment is taken with LF line endings
+     * ({@link #withoutCarriageReturns}).
      *
      * @param jpClass a JavaParser class
      * @return the class Javadoc comment, in Javadoc format, surrounded by
@@ -531,12 +548,14 @@ public class JavaParserUtils {
     public static String getClassJavadoc(TypeDeclaration<?> jpClass) {
         Optional<JavadocComment> optionalJavadocComment = jpClass.getJavadocComment();
         return optionalJavadocComment
-                .map(javadocComment -> "/**" + javadocComment.getContent() + "*/")
+                .map(javadocComment -> "/**" + withoutCarriageReturns(javadocComment.getContent()) + "*/")
                 .orElseGet(() -> getJavadocByPattern(jpClass));
     }
 
     /**
-     * Gets the Javadoc comment of a given method.
+     * Gets the Javadoc comment of a given method. The raw text of the comment is taken with LF line endings
+     * ({@link #withoutCarriageReturns}): before, the Javadoc of a source with CRLF line endings kept its CR in the
+     * records.
      *
      * @param jpCallable a JavaParser method
      * @return the method/constructor Javadoc comment, in Javadoc format,
@@ -545,7 +564,7 @@ public class JavaParserUtils {
     public static String getCallableJavadoc(CallableDeclaration<?> jpCallable) {
         Optional<JavadocComment> optionalJavadocComment = jpCallable.getJavadocComment();
         return optionalJavadocComment
-                .map(javadocComment -> "    /**" + javadocComment.getContent().replaceAll("@exception ", "@throws ") + "*/")
+                .map(javadocComment -> "    /**" + withoutCarriageReturns(javadocComment.getContent()).replaceAll("@exception ", "@throws ") + "*/")
                 .orElseGet(() -> getJavadocByPattern(jpCallable));
     }
 
@@ -568,7 +587,9 @@ public class JavaParserUtils {
      * method should ONLY be called by
      * {@link JavaParserUtils#getCallableJavadoc(CallableDeclaration)} or
      * {@link JavaParserUtils#getClassJavadoc(TypeDeclaration)} (e.g. after
-     * attempting to recover the Javadoc using the JavaParser API).
+     * attempting to recover the Javadoc using the JavaParser API). The text taken from the printed declaration has LF
+     * line endings ({@link #withoutCarriageReturns}): the printer of a unit writes CRLF once the whole unit of a CRLF
+     * source has been printed.
      *
      * @param jpBody a Java class or method
      * @return the matched Javadoc comment surrounded by
@@ -579,7 +600,7 @@ public class JavaParserUtils {
         String input = jpBody.toString();
         Matcher matcher = javadocPattern.matcher(input);
         if (matcher.find()) {
-            String content = matcher.group(1);
+            String content = withoutCarriageReturns(matcher.group(1));
             if (jpBody instanceof TypeDeclaration<?>) {
                 // class javadoc format
                 return "/**" + content + "*/";
@@ -592,7 +613,8 @@ public class JavaParserUtils {
     }
 
     /**
-     * Gets the Javadoc comment of a method from it's string representation, using a regex.
+     * Gets the Javadoc comment of a method from it's string representation, using a regex. The text taken has LF line
+     * endings ({@link #withoutCarriageReturns}).
      *
      * @return the matched Javadoc comment surrounded by
      * "&#47;&#42;&#42; ... &#42;&#42;&#47;" for compatibility with the XText
@@ -601,7 +623,7 @@ public class JavaParserUtils {
     public static String getJavadocByPattern(String input) {
         Matcher matcher = javadocPattern.matcher(input);
         if (matcher.find()) {
-            String content = matcher.group(1);
+            String content = withoutCarriageReturns(matcher.group(1));
             return "/**" + content + "*/";
         }
         return "";

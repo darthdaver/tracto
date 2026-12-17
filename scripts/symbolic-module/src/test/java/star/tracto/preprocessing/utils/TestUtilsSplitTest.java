@@ -2,8 +2,10 @@ package star.tracto.preprocessing.utils;
 
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
+import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.stmt.BlockStmt;
+import com.github.javaparser.utils.LineSeparator;
 import org.javatuples.Pair;
 import org.javatuples.Triplet;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +19,7 @@ import star.tracto.data.enums.NumAssertionsMatchStrategyType;
 import star.tracto.data.enums.SplitStrategyType;
 import star.tracto.data.enums.TryCatchFinallyStrategyType;
 import star.tracto.data.records.OraclesDatasetConfig;
+import star.tracto.utils.javaParser.JavaParserUtils;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -25,8 +28,10 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -1397,5 +1402,147 @@ class TestUtilsSplitTest {
         assertTrue(normalized.contains("Consumer<CalcTest_NormalizedTest>"), normalized);
         assertTrue(split.contains("Consumer<CalcTest_SplitTest>"), split);
         assertTrue(prefix.contains("Consumer<CalcTest_SplitTestPrefix>"), prefix);
+    }
+
+    /**
+     * A test class with every text whose line endings the printer writes: the Javadoc of the class and of a method, a
+     * block comment, a line comment, a text block, two test cases (the normalization inlines the helper).
+     */
+    private static final String LINE_ENDINGS_TEST = """
+            package com.acme;
+
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.*;
+
+            /**
+             * The tests of the line endings.
+             */
+            public class EndingsTest {
+                /**
+                 * Doubles a value.
+                 */
+                private int twice(int v) {
+                    /* a block
+                       comment */
+                    return 2 * v;
+                }
+
+                @Test
+                public void testTwice() {
+                    // a line comment
+                    int value = twice(2);
+                    assertEquals(4, value);
+                    assertTrue(value > 0);
+                }
+
+                @Test
+                public void testText() {
+                    String text = \"""
+                            first
+                              second
+                            \""";
+                    assertNotNull(text);
+                    assertEquals(2, text.lines().count());
+                }
+            }
+            """;
+
+    /**
+     * The number of characters JavaParser 3.28.2 asks first from the reader that counts the line endings
+     * ({@code LineEndingProcessingProvider.read}, called by {@code AbstractCharStream.fillBuff} with the size of its
+     * buffer, {@code AbstractCharStream.DEFAULT_BUF_SIZE}, at the start of every parse). The reader forgets the previous
+     * character at each call, so a CRLF whose CR is its last character is counted as a CR and a LF, not as a CRLF.
+     */
+    private static final int FIRST_READ = 4096;
+
+    /**
+     * The files generated from a source with CRLF line endings (design item A1 of 2026-12-16): the normalized class,
+     * the split class and the prefix class hold no carriage return, and they are, byte for byte, the files generated
+     * from the same source with LF line endings; so is every other Java file the stages write (the reports). Before,
+     * they had the line endings JavaParser detected in the text it read, CRLF for this source.
+     */
+    @Test
+    void theFilesGeneratedFromASourceWithCrlfLineEndingsHaveLfLineEndings() throws IOException {
+        String crlf = LINE_ENDINGS_TEST.replace("\n", "\r\n");
+        assertTrue(crlf.length() < FIRST_READ, "the source is read at once: " + crlf.length());
+
+        GeneratedFiles fromLf = generatedFiles(tempDir.resolve("lf"), LINE_ENDINGS_TEST, LineSeparator.LF);
+        GeneratedFiles fromCrlf = generatedFiles(tempDir.resolve("crlf"), crlf, LineSeparator.CRLF);
+
+        fromCrlf.assertNoCarriageReturn();
+        assertEquals(fromLf.texts(), fromCrlf.texts());
+    }
+
+    /**
+     * The same for a source whose text puts a CR at the last character of the first read of JavaParser
+     * ({@link #FIRST_READ}): JavaParser takes its line endings as mixed (checked first, so that the fixture keeps
+     * hitting the boundary), and the generated files are again the files of the source with LF line endings. Before,
+     * the printer then wrote the line separator of the platform, so the line endings of a generated file depended on
+     * where the reads fell in the text.
+     */
+    @Test
+    void theFilesGeneratedFromASourceWithCrlfLineEndingsDoNotDependOnWhereJavaParserReadsTheText() throws IOException {
+        String crlf = withCarriageReturnAtTheEndOfTheFirstRead();
+        assertEquals('\r', crlf.charAt(FIRST_READ - 1));
+        assertEquals('\n', crlf.charAt(FIRST_READ));
+
+        GeneratedFiles fromLf = generatedFiles(tempDir.resolve("lf"), crlf.replace("\r\n", "\n"), LineSeparator.LF);
+        GeneratedFiles fromCrlf = generatedFiles(tempDir.resolve("crlf"), crlf, LineSeparator.MIXED);
+
+        fromCrlf.assertNoCarriageReturn();
+        assertEquals(fromLf.texts(), fromCrlf.texts());
+    }
+
+    /**
+     * {@link #LINE_ENDINGS_TEST} with CRLF line endings and a field whose line ends with a CR at index
+     * {@code FIRST_READ - 1}, followed by its LF at index {@code FIRST_READ}.
+     */
+    private static String withCarriageReturnAtTheEndOfTheFirstRead() {
+        String classLine = "public class EndingsTest {\n";
+        int fieldStart = LINE_ENDINGS_TEST.indexOf(classLine) + classLine.length();
+        String head = LINE_ENDINGS_TEST.substring(0, fieldStart).replace("\n", "\r\n");
+        String declaration = "    private static final String PADDING = \"";
+        String end = "\";";
+        int padding = FIRST_READ - 1 - head.length() - declaration.length() - end.length();
+        return head + declaration + "x".repeat(padding) + end + "\r\n"
+                + LINE_ENDINGS_TEST.substring(fieldStart).replace("\n", "\r\n");
+    }
+
+    /**
+     * The texts of the Java files generated by the normalization and the split of a test class: the normalized, split
+     * and prefix classes written into the repository, then every Java file written into the output folder (the
+     * copies and the reports), by path relative to it.
+     */
+    private record GeneratedFiles(Map<String, String> texts) {
+        void assertNoCarriageReturn() {
+            assertTrue(texts.size() >= 5, texts.keySet().toString());
+            texts.forEach((name, text) -> assertEquals(-1, text.indexOf('\r'), name));
+        }
+    }
+
+    /**
+     * Normalizes and splits the test class {@code com.acme.EndingsTest} with the given source in a repository of its
+     * own under the given folder; the line endings JavaParser detects in the source are checked first.
+     */
+    private static GeneratedFiles generatedFiles(Path folder, String source, LineSeparator detected) throws IOException {
+        FixtureRepo own = new FixtureRepo(folder);
+        Path original = own.writeTestClass("com/acme/EndingsTest.java", source);
+        own.refreshParser();
+        assertEquals(detected, JavaParserUtils.getCompilationUnit(original).getData(Node.LINE_SEPARATOR_KEY));
+
+        Path normalizedFile = TestUtils.normalizeTest(FixtureRepo.CONFIG, own.root, original, own.output, Optional.empty()).getValue0();
+        own.refreshParser();
+        Pair<Path, Path> split = TestUtils.splitTest(FixtureRepo.CONFIG, own.root, normalizedFile, own.output);
+
+        Map<String, String> texts = new LinkedHashMap<>();
+        for (Path file : List.of(normalizedFile, split.getValue0(), split.getValue1())) {
+            texts.put(own.root.relativize(file).toString(), Files.readString(file));
+        }
+        try (Stream<Path> files = Files.walk(own.output)) {
+            for (Path file : files.filter(f -> f.toString().endsWith(".java")).sorted().toList()) {
+                texts.put(own.output.relativize(file).toString(), Files.readString(file));
+            }
+        }
+        return new GeneratedFiles(texts);
     }
 }

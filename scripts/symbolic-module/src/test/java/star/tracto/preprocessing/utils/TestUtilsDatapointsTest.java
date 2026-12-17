@@ -1,5 +1,7 @@
 package star.tracto.preprocessing.utils;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jdk8.Jdk8Module;
 import com.github.javaparser.StaticJavaParser;
 import org.javatuples.Pair;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,7 +23,9 @@ import star.tracto.utils.javaParser.JavaParserUtils;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -765,6 +769,150 @@ class TestUtilsDatapointsTest {
                 """);
 
         assertEquals(List.of("testAdd_split_0", "testAdd_split_1"), datapoints.stream().map(d -> d.testPrefix().identifier()).toList());
+    }
+
+    /** A focal class with the texts whose line endings matter: a Javadoc (class, method), a block comment, a text block. */
+    private static final String LINE_ENDINGS_FOCAL_CLASS = """
+            package com.acme;
+
+            /**
+             * A calculator.
+             */
+            public class Calc {
+                /**
+                 * Adds two values.
+                 *
+                 * @param a the first value
+                 * @param b the second value
+                 * @return the sum
+                 */
+                public int add(int a, int b) {
+                    return a + b;
+                }
+
+                public String describe(int value) {
+                    /* the description
+                       of a value */
+                    String text = \"""
+                            value:
+                              %d
+                            \""";
+                    return text.formatted(value);
+                }
+            }
+            """;
+
+    /** A test class calling the two methods, with a helper that has a Javadoc. */
+    private static final String LINE_ENDINGS_TEST_CLASS = """
+            package com.acme;
+
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.*;
+
+            public class CalcTest {
+                /**
+                 * Describes a sum.
+                 */
+                private String sumOf(Calc calc) {
+                    return calc.describe(calc.add(1, 2));
+                }
+
+                @Test
+                public void testDescribe() {
+                    Calc calc = new Calc();
+                    int sum = calc.add(1, 2);
+                    String text = calc.describe(sum);
+                    assertNotNull(text);
+                    assertEquals(text, sumOf(calc));
+                }
+            }
+            """;
+
+    /**
+     * The Javadoc in the records of a source with CRLF line endings (design item A2 of 2026-12-16): the Javadoc of a
+     * method of the focal class, in the record of the focal class and in the invoked methods of a test prefix, and the
+     * Javadoc of a helper of the test class hold no carriage return and are the texts of the same source with LF line
+     * endings. Before, the raw text of the comment kept its CRLF.
+     */
+    @Test
+    void theJavadocOfARecordOfASourceWithCrlfLineEndingsHasNoCarriageReturn() throws IOException {
+        TestClazzDatapoints<OracleDatapoint> fromLf = lineEndingsDatapoints(tempDir.resolve("lf"), "\n");
+        TestClazzDatapoints<OracleDatapoint> fromCrlf = lineEndingsDatapoints(tempDir.resolve("crlf"), "\r\n");
+
+        Map<String, String> javadocs = new LinkedHashMap<>();
+        javadocs.put("focal class: add", callable(fromCrlf.focalClass().methods(), "add").javadoc());
+        javadocs.put("invoked: add", callable(fromCrlf.datapoints().get(0).testPrefix().invokedMethods(), "add").javadoc());
+        javadocs.put("test class: sumOf", callable(fromCrlf.testClass().auxiliaryMethods(), "sumOf").javadoc());
+        Map<String, String> lfJavadocs = new LinkedHashMap<>();
+        lfJavadocs.put("focal class: add", callable(fromLf.focalClass().methods(), "add").javadoc());
+        lfJavadocs.put("invoked: add", callable(fromLf.datapoints().get(0).testPrefix().invokedMethods(), "add").javadoc());
+        lfJavadocs.put("test class: sumOf", callable(fromLf.testClass().auxiliaryMethods(), "sumOf").javadoc());
+
+        javadocs.forEach((where, javadoc) -> assertEquals(-1, javadoc.indexOf('\r'), where + ": " + javadoc));
+        assertEquals(lfJavadocs, javadocs);
+        assertTrue(javadocs.get("focal class: add").contains("Adds two values."), javadocs.toString());
+        assertTrue(javadocs.get("test class: sumOf").contains("Describes a sum."), javadocs.toString());
+    }
+
+    /**
+     * The body in the records of a source with CRLF line endings: a method whose body holds a block comment and a text
+     * block, in the record of the focal class and in the invoked methods of a test prefix, holds no carriage return
+     * and is the body of the same source with LF line endings (the body is printed by the module, the printer writes
+     * the line endings of the comment and of the text block).
+     */
+    @Test
+    void theBodyOfARecordOfASourceWithCrlfLineEndingsHasNoCarriageReturn() throws IOException {
+        TestClazzDatapoints<OracleDatapoint> fromLf = lineEndingsDatapoints(tempDir.resolve("lf"), "\n");
+        TestClazzDatapoints<OracleDatapoint> fromCrlf = lineEndingsDatapoints(tempDir.resolve("crlf"), "\r\n");
+
+        for (Callable describe : List.of(callable(fromCrlf.focalClass().methods(), "describe"),
+                callable(fromCrlf.datapoints().get(0).testPrefix().invokedMethods(), "describe"))) {
+            assertEquals(-1, describe.body().indexOf('\r'), describe.body());
+            assertTrue(describe.body().contains("/* the description"), describe.body());
+            assertTrue(describe.body().contains("value:"), describe.body());
+            assertEquals(callable(fromLf.focalClass().methods(), "describe").body(), describe.body());
+        }
+    }
+
+    /**
+     * The whole datapoints of a source with CRLF line endings (the test class and the focal class): written as JSON,
+     * as the oracles stage writes them, they hold no escaped carriage return, and they equal the datapoints of the same
+     * source with LF line endings, every text of every record included.
+     */
+    @Test
+    void theDatapointsOfASourceWithCrlfLineEndingsAreThoseOfTheSourceWithLfLineEndings() throws IOException {
+        TestClazzDatapoints<OracleDatapoint> fromLf = lineEndingsDatapoints(tempDir.resolve("lf"), "\n");
+        TestClazzDatapoints<OracleDatapoint> fromCrlf = lineEndingsDatapoints(tempDir.resolve("crlf"), "\r\n");
+
+        String json = new ObjectMapper().registerModule(new Jdk8Module()).writeValueAsString(fromCrlf);
+        assertFalse(json.contains("\\r"), json);
+        assertEquals(fromLf, fromCrlf);
+    }
+
+    /**
+     * Writes {@link #LINE_ENDINGS_FOCAL_CLASS} and {@link #LINE_ENDINGS_TEST_CLASS} with the given line ending into a
+     * repository of its own under the given folder, and builds the datapoints of the test class.
+     */
+    private static TestClazzDatapoints<OracleDatapoint> lineEndingsDatapoints(Path folder, String lineEnding) throws IOException {
+        FixtureRepo own = new FixtureRepo(folder);
+        Path focalFile = own.writeSourceClass("com/acme/Calc.java", LINE_ENDINGS_FOCAL_CLASS.replace("\n", lineEnding));
+        Path testFile = own.writeTestClass("com/acme/CalcTest.java", LINE_ENDINGS_TEST_CLASS.replace("\n", lineEnding));
+        own.refreshParser();
+        Path normalizedFile = TestUtils.normalizeTest(FixtureRepo.CONFIG, own.root, testFile, own.output, Optional.empty()).getValue0();
+        own.refreshParser();
+        Pair<Path, Path> splitFiles = TestUtils.splitTest(FixtureRepo.CONFIG, own.root, normalizedFile, own.output);
+        own.refreshParser();
+        TestClazzDatapoints<OracleDatapoint> datapoints = TestUtils.processSplitTestClass(FixtureRepo.CONFIG, splitFiles.getValue0(),
+                splitFiles.getValue1(), focalFile, own.root).getValue0();
+        assertFalse(datapoints.datapoints().isEmpty(), "no datapoint");
+        return datapoints;
+    }
+
+    /** The record of the method or constructor with the given name in a list of records. */
+    private static Callable callable(List<Callable> records, String identifier) {
+        List<Callable> found = records.stream().filter(record -> record.identifier().equals(identifier)).toList();
+        assertEquals(1, found.size(), identifier + " in " + records.stream().map(Callable::identifier).toList());
+        return found.get(0);
     }
 
     private List<OracleDatapoint> datapoints(OraclesDatasetConfig config, String testMembers) throws IOException {

@@ -6,6 +6,7 @@ import com.github.javaparser.Problem;
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.Modifier;
 import com.github.javaparser.ast.CompilationUnit;
+import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.Parameter;
@@ -14,6 +15,7 @@ import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.ast.stmt.Statement;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
+import com.github.javaparser.utils.LineSeparator;
 import org.javatuples.Pair;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -621,6 +623,97 @@ class JavaParserUtilsTest {
 
             assertEquals(expected, new ArrayList<>(classes.keySet()), folder);
         }
+    }
+
+    /**
+     * The one function for the generated files and the texts of the records: a CRLF and a lone CR become LF, a text
+     * with LF only is unchanged, {@code null} stays {@code null}.
+     */
+    @Test
+    void withoutCarriageReturnsMakesEveryLineEndingALf() {
+        assertEquals("a\nb\nc\n", JavaParserUtils.withoutCarriageReturns("a\r\nb\rc\n"));
+        assertNull(JavaParserUtils.withoutCarriageReturns(null));
+        // a lone CR followed by a CRLF are two line endings
+        assertEquals("a\n\nb", JavaParserUtils.withoutCarriageReturns("a\r\r\nb"));
+        assertEquals("\n", JavaParserUtils.withoutCarriageReturns("\r"));
+        assertEquals("a\nb\n", JavaParserUtils.withoutCarriageReturns("a\nb\n"));
+        assertEquals("", JavaParserUtils.withoutCarriageReturns(""));
+    }
+
+    /** A class with a Javadoc, and a method with one. */
+    private static final String JAVADOC_CLASS = """
+            /**
+             * A shape.
+             */
+            class Shape {
+                /**
+                 * The area.
+                 *
+                 * @exception IllegalStateException when empty
+                 */
+                double area() {
+                    return 0;
+                }
+            }
+            """;
+
+    /**
+     * The Javadoc of a class and of a method of a source with CRLF line endings (design item A2 of 2026-12-16): the
+     * raw text of the comment is taken with LF line endings, otherwise as before (the same text as from the source with
+     * LF line endings, {@code @exception} written {@code @throws}).
+     */
+    @Test
+    void theJavadocOfAClassAndOfAMethodOfASourceWithCrlfLineEndingsHasNoCarriageReturn() throws IOException {
+        CompilationUnit lf = parse(JAVADOC_CLASS);
+        CompilationUnit crlf = parse(JAVADOC_CLASS.replace("\n", "\r\n"));
+        assertEquals(LineSeparator.CRLF, crlf.getData(Node.LINE_SEPARATOR_KEY));
+
+        String classJavadoc = JavaParserUtils.getClassJavadoc(crlf.getClassByName("Shape").orElseThrow());
+        String methodJavadoc = JavaParserUtils.getCallableJavadoc(method(crlf, "area"));
+
+        assertEquals("/**\n * A shape.\n */", classJavadoc);
+        assertEquals(JavaParserUtils.getClassJavadoc(lf.getClassByName("Shape").orElseThrow()), classJavadoc);
+        assertEquals("    /**\n     * The area.\n     *\n     * @throws IllegalStateException when empty\n     */", methodJavadoc);
+        assertEquals(JavaParserUtils.getCallableJavadoc(method(lf, "area")), methodJavadoc);
+    }
+
+    /**
+     * The Javadoc taken by the pattern from a text (the description of a resolved declaration without a declaration
+     * node): a CRLF and a lone CR of the text are taken as LF.
+     */
+    @Test
+    void theJavadocTakenByThePatternFromATextHasNoCarriageReturn() {
+        assertEquals("/** a\n * b\n */", JavaParserUtils.getJavadocByPattern("x /** a\r\n * b\r */ y"));
+    }
+
+    /**
+     * The Javadoc taken by the pattern from the printed declaration, when it has no Javadoc comment of its own. The
+     * printed declaration has CRLF line endings once the unit of a CRLF source has been printed (the printer of a unit
+     * keeps the line endings of its last print of the whole unit): the text taken has LF line endings, and is the one
+     * taken from the source with LF line endings.
+     */
+    @Test
+    void theJavadocTakenByThePatternFromThePrintedDeclarationHasNoCarriageReturn() throws IOException {
+        String source = """
+                class Shape {
+                    double area() {
+                        /** the area,
+                            not computed */
+                        return 0;
+                    }
+                }
+                """;
+        CompilationUnit lf = parse(source);
+        CompilationUnit crlf = parse(source.replace("\n", "\r\n"));
+        String printedUnit = crlf.toString();
+        assertTrue(printedUnit.contains("\r\n"), printedUnit);
+        assertTrue(method(crlf, "area").toString().contains("\r\n"), "the printer of the unit writes CRLF");
+
+        String javadoc = JavaParserUtils.getCallableJavadoc(method(crlf, "area"));
+
+        assertEquals(-1, javadoc.indexOf('\r'), javadoc);
+        assertTrue(javadoc.contains("the area,"), javadoc);
+        assertEquals(JavaParserUtils.getCallableJavadoc(method(lf, "area")), javadoc);
     }
 
     /** Writes the given class as {@code com/acme/Bytes.java} of the repository, and configures the parser on it. */

@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import star.tracto.preprocessing.components.OracleDatapoint;
 import star.tracto.preprocessing.components.TestClazzDatapoints;
+import star.tracto.utils.javaParser.JavaParserUtils;
 
 import java.io.BufferedWriter;
 import java.io.FileWriter;
@@ -215,7 +216,13 @@ public class FilesUtils {
     }
 
     /**
-     * Writes an object representing a compilation unit to a Java file.
+     * Writes an object representing a compilation unit to a Java file, with LF line endings whatever the line endings
+     * of its source (design item A1 of 2026-12-16): the printed text passes through
+     * {@link JavaParserUtils#withoutCarriageReturns}, nothing else of it changes. JavaParser prints a unit with the
+     * line endings it detected when it read the text, which depend on where its reads fall in a text with CRLF line
+     * endings ({@code LineEndingProcessingProvider}), or with the line separator of the platform when it takes them
+     * as mixed. Every Java file the module generates (the normalized class, the split class, the prefix class, the
+     * reports of the test cases with errors or discarded) is written here.
      *
      * @param path the path to the file
      * @throws Error if an error occurs while writing the file
@@ -223,7 +230,7 @@ public class FilesUtils {
     public static void writeJavaFile(Path path, CompilationUnit cu) {
         createFile(path);
         try {
-            Files.write(path, cu.toString().getBytes());
+            Files.write(path, JavaParserUtils.withoutCarriageReturns(cu.toString()).getBytes());
         } catch (IOException e) {
             throw new Error("Error when writing to file " + path, e);
         }
