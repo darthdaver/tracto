@@ -439,6 +439,74 @@ class OraclesDatasetSelectionTest {
         assertEquals(0, statistics.get("targetMismatches").size());
     }
 
+    /**
+     * Design item A3 of the JavaParser corrections: a test class and its focal class declared without a {@code package}
+     * (the default package) are processed as the classes of a package, with a selection and in a full run: the census
+     * has the rows of the test class, its datapoints are written (the first calls a method of the focal class), and the
+     * records of the test class and of the focal class have the empty package and the name of their class. Before, the
+     * record of such a class took its package as its qualified name up to the last dot, which the name does not have
+     * ({@code substring(0, -1)}): the class failed as a whole and gave no datapoint.
+     */
+    @Test
+    void aTestClassAndAFocalClassWithoutAPackageGiveTheirDatapoints() throws IOException {
+        ExtraFiles counter = repo -> {
+            write(repo, "src/main/java/Counter.java", """
+                    public class Counter {
+                        public int value() {
+                            return 3;
+                        }
+                    }
+                    """);
+            write(repo, "src/test/java/CounterTest.java", """
+                    import org.junit.jupiter.api.Test;
+                    import static org.junit.jupiter.api.Assertions.*;
+
+                    public class CounterTest {
+                        @Test
+                        public void testValue() {
+                            Counter counter = new Counter();
+                            assertEquals(3, counter.value());
+                            assertNotNull(counter);
+                        }
+                    }
+                    """);
+        };
+        Run run = run("run", config("all", 1000), Optional.empty(), counter);
+        Run full = run("full", COMMITTED_CONFIG, Optional.empty(), counter);
+
+        // The census: the rows of the class, named without a package
+        Map<String, JsonNode> rows = new LinkedHashMap<>();
+        readCensus(run).stream().filter(row -> row.get("class").asText().equals("CounterTest"))
+                .forEach(row -> rows.put(name(row), row));
+        Set<String> both = Set.of("CounterTest#testValue_split_0", "CounterTest#testValue_split_1");
+        assertEquals(both, rows.keySet());
+        assertEquals("assertEquals(3, counter.value());", rows.get("CounterTest#testValue_split_0").get("target").asText());
+        assertEquals("assertNotNull(counter);", rows.get("CounterTest#testValue_split_1").get("target").asText());
+        for (JsonNode row : rows.values()) {
+            assertTrue(row.get("selected").asBoolean(), row.toString());
+        }
+        JsonNode statistics = readJson(run.statistics());
+        assertFalse(statistics.get("classFailures").has("/src/test/java/CounterTest.java"), statistics.get("classFailures").toString());
+        assertEquals(0, statistics.get("selectedWithoutDatapoint").size(), statistics.get("selectedWithoutDatapoint").toString());
+        assertEquals(0, statistics.get("targetMismatches").size(), statistics.get("targetMismatches").toString());
+        // The datapoints, with a selection and in a full run, the same; the records of the classes
+        for (Run generated : List.of(run, full)) {
+            assertEquals(both, datapointNames(generated).stream().filter(name -> name.startsWith("CounterTest#")).collect(Collectors.toSet()));
+            JsonNode entry = entries(generated).get("CounterTest");
+            assertNotNull(entry, "No entry of CounterTest in the dataset");
+            assertEquals("", entry.get("testClass").get("packageIdentifier").asText());
+            assertEquals("CounterTest_SplitTest", entry.get("testClass").get("identifier").asText());
+            assertEquals("", entry.get("focalClass").get("packageIdentifier").asText());
+            assertEquals("Counter", entry.get("focalClass").get("identifier").asText());
+            List<String> focalMethods = new ArrayList<>();
+            entry.get("focalClass").get("methods").forEach(method -> focalMethods.add(method.get("identifier").asText()));
+            assertEquals(List.of("value"), focalMethods);
+        }
+        for (String name : both) {
+            assertEquals(datapoints(full).get(name).toString(), datapoints(run).get(name).toString(), name);
+        }
+    }
+
     @Test
     void aTestCaseLeftWholeThatIsNotSelectedGivesNoDatapointAndIsNamed() throws IOException {
         Path newTests = Files.writeString(tempDir.resolve("new-tests.txt"), "com.acme.ShapeTest#testArea\n");
@@ -877,6 +945,25 @@ class OraclesDatasetSelectionTest {
             }
         }
         return testClasses;
+    }
+
+    /** The entries of the dataset (test class, focal class, datapoints) by qualified name of the test class, as {@link #testClasses}. */
+    private static Map<String, JsonNode> entries(Run run) throws IOException {
+        Map<String, JsonNode> entries = new LinkedHashMap<>();
+        Path dataset = run.output().resolve("raw-oracles-dataset-training/fixture");
+        List<Path> files;
+        try (Stream<Path> list = Files.list(dataset)) {
+            files = list.sorted().collect(Collectors.toList());
+        }
+        for (Path file : files) {
+            for (JsonNode entry : readJson(file)) {
+                JsonNode clazz = entry.get("testClass");
+                String pkg = clazz.get("packageIdentifier").asText();
+                String simple = clazz.get("identifier").asText().replace("_SplitTest", "");
+                entries.put(pkg.isEmpty() ? simple : pkg + "." + simple, entry);
+            }
+        }
+        return entries;
     }
 
     private static Set<String> datapointNames(Run run) throws IOException {

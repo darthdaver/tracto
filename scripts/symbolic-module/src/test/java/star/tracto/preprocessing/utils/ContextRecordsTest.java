@@ -193,6 +193,73 @@ class ContextRecordsTest {
     }
 
     /**
+     * Design item A3 of the JavaParser corrections: in the class lists of a token step, the record of a class declared
+     * without a {@code package} (the default package) has the empty package and the name of the class. Before, the record
+     * took the package as the qualified name of the class up to its last dot, which the name does not have
+     * ({@code substring(0, -1)}): the exception left the contextual information, and the token step was lost.
+     */
+    @Test
+    void inTheClassListsTheRecordOfAClassWithoutAPackageHasTheEmptyPackage() throws Exception {
+        Path part = writeClassWithoutPackage("Part", """
+                public class Part {
+                    public int size() {
+                        return 1;
+                    }
+                }
+                """);
+        HashMap<String, List<Path>> returnClasses = new HashMap<>(Map.of("Part", List.of(part)));
+
+        TokenStep.ContextualInfo info = contextualInfo(referencesCollector(new HashMap<>(returnClasses), returnClasses,
+                new HashMap<>(), new HashMap<>(), new HashMap<>(), new HashMap<>()), false);
+
+        for (List<Clazz> classes : List.of(info.currentClasses(), info.returnClasses())) {
+            assertEquals(1, classes.size(), classes.toString());
+            assertEquals("", classes.get(0).packageIdentifier());
+            assertEquals("Part", classes.get(0).identifier());
+            assertEquals(List.of("size"), classes.get(0).methods().stream().map(Callable::identifier).toList());
+        }
+    }
+
+    /**
+     * Design item A3 of the JavaParser corrections: a field whose type is a class declared without a {@code package} has
+     * its record in the fields list of a token step, with the record of that class (the empty package, the name of the
+     * class). Before, building the record of the class threw ({@code substring(0, -1)}), the exception was caught and the
+     * field was left out of the list without a word in the dataset.
+     */
+    @Test
+    void aFieldWhoseTypeIsAClassWithoutAPackageHasItsRecord() throws Exception {
+        writeClassWithoutPackage("Part", """
+                public class Part {
+                }
+                """);
+        Path holder = writeClassWithoutPackage("Holder", """
+                public class Holder {
+                    public Part part;
+                }
+                """);
+        VariableDeclarator part = JavaParserUtils.getCompilationUnit(holder).getType(0).getFieldByName("part").orElseThrow().getVariable(0);
+        HashMap<String, List<Pair<VariableDeclarator, Type>>> fields = new HashMap<>(Map.of("Part.part", List.of(new Pair<>(part, part.getType()))));
+
+        TokenStep.ContextualInfo info = contextualInfo(referencesCollector(new HashMap<>(), new HashMap<>(), fields,
+                new HashMap<>(), new HashMap<>(), new HashMap<>()), true);
+
+        assertEquals(1, info.fields().size(), info.fields().toString());
+        TokenStep.FieldContextualInfo field = info.fields().get(0);
+        assertEquals("part", field.identifier());
+        assertEquals("public Part part;", field.fullSignature());
+        assertEquals("", field.clazz().packageIdentifier());
+        assertEquals("Part", field.clazz().identifier());
+    }
+
+    /** Writes a class without a {@code package} in {@code src/main/java} of the repository and configures the parser on it again. */
+    private Path writeClassWithoutPackage(String className, String source) throws IOException {
+        Path repoRoot = tempDir.resolve("repo");
+        Path classFile = Files.writeString(Files.createDirectories(repoRoot.resolve("src/main/java")).resolve(className + ".java"), source);
+        JavaParserUtils.setRepoJavaParser(repoRoot, tempDir.resolve("no-libs").toString());
+        return classFile;
+    }
+
+    /**
      * The names of the members of the first fixture of the order of the lists, in the order in which they are put in the
      * maps, each with the package of the classes that declare it (or of its class, its type, its enum).
      */

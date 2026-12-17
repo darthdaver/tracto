@@ -350,18 +350,22 @@ public class JavaParserUtils {
 
     /**
      * Returns the package name of a class from a {@link TypeDeclaration} (wrapped in an {@link Optional} or an empty
-     * optional if the fully qualified name of the type declaration cannot be retrieved.
+     * optional if the fully qualified name of the type declaration cannot be retrieved): its fully qualified name without
+     * its last part. A top-level class declared without a {@code package} (the default package) has a name without a dot,
+     * and the empty package (design item A3 of the JavaParser corrections: before, {@code substring(0, -1)} threw). A
+     * member class gets the qualified name of the class that declares it.
      * @param typeDeclaration a JavaParser type declaration representing a Java class
-     * @return the package name of the class as a string (wrapped in  an {@link Optional}), or an empty optional if the
-     * fully qualified name of the type declaration cannot be retrieved
-     * @throws IllegalStateException if the fully qualified name of the type declaration cannot be retrieved
+     * @return the package name of the class as a string (wrapped in  an {@link Optional}), the empty string for a class
+     * of the default package, or an empty optional if the fully qualified name of the type declaration cannot be
+     * retrieved
      */
     public static Optional<String> getPackageNameFromTypeDeclaration(TypeDeclaration typeDeclaration) {
         Optional<String> fullyQualifiedName = typeDeclaration.getFullyQualifiedName();
         if (fullyQualifiedName.isEmpty()) {
             return Optional.empty();
         }
-        return Optional.of(fullyQualifiedName.get().substring(0, fullyQualifiedName.get().lastIndexOf('.')));
+        int lastDot = fullyQualifiedName.get().lastIndexOf('.');
+        return Optional.of(lastDot < 0 ? "" : fullyQualifiedName.get().substring(0, lastDot));
     }
 
     public static List<String> getExceptionsAsString(List<ReferenceType> exceptions) {

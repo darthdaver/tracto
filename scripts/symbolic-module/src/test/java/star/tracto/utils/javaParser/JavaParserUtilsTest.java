@@ -10,6 +10,7 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.Parameter;
+import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.NameExpr;
@@ -714,6 +715,41 @@ class JavaParserUtilsTest {
         assertEquals(-1, javadoc.indexOf('\r'), javadoc);
         assertTrue(javadoc.contains("the area,"), javadoc);
         assertEquals(JavaParserUtils.getCallableJavadoc(method(lf, "area")), javadoc);
+    }
+
+    /**
+     * Design item A3 of the JavaParser corrections: the package of a class is its qualified name without its last part,
+     * and a top-level class declared without a {@code package} (the default package) has the empty package; before,
+     * {@code substring(0, -1)} threw on its name, which has no dot. A member class gets the qualified name of the class
+     * that declares it, in a package as in the default package (as before: the records of the token steps name a member
+     * class so), and a local class, which has no qualified name, no package (as before).
+     */
+    @Test
+    void theClassesOfTheDefaultPackageHaveTheEmptyPackage() throws IOException {
+        String classes = """
+                class C {
+                    static class D {
+                    }
+
+                    void m() {
+                        class L {
+                        }
+                    }
+                }
+                """;
+        CompilationUnit named = parse("package a.b;\n\n" + classes);
+        CompilationUnit unnamed = parse(classes);
+
+        assertEquals(Optional.of("a.b"), JavaParserUtils.getPackageNameFromTypeDeclaration(type(named, "C")));
+        assertEquals(Optional.of("a.b.C"), JavaParserUtils.getPackageNameFromTypeDeclaration(type(named, "D")));
+        assertEquals(Optional.empty(), JavaParserUtils.getPackageNameFromTypeDeclaration(type(named, "L")));
+        assertEquals(Optional.of(""), JavaParserUtils.getPackageNameFromTypeDeclaration(type(unnamed, "C")));
+        assertEquals(Optional.of("C"), JavaParserUtils.getPackageNameFromTypeDeclaration(type(unnamed, "D")));
+        assertEquals(Optional.empty(), JavaParserUtils.getPackageNameFromTypeDeclaration(type(unnamed, "L")));
+    }
+
+    private static TypeDeclaration<?> type(CompilationUnit cu, String name) {
+        return cu.findFirst(TypeDeclaration.class, t -> t.getNameAsString().equals(name)).orElseThrow();
     }
 
     /** Writes the given class as {@code com/acme/Bytes.java} of the repository, and configures the parser on it. */
