@@ -11,9 +11,10 @@
 # side only is a difference). The statistics-* folders are not compared (their files hold the label in absolute
 # paths). Prints the options of the two sides, one line per file that differs and one summary line per folder (files
 # compared, files equal); exit 0 only when all files compared are equal and the census was among them, 1 otherwise,
-# 2 on a usage error or when a stage of a run failed. An empty dataset folder on both sides is allowed and said on its
-# line (a project without eligible oracle has a census and no dataset), except raw-tokens-dataset-training: empty on
-# both sides it is allowed only when raw-oracles-dataset-training is empty on both sides too, otherwise FAIL.
+# 2 on a usage error, when the options of the second side hold hashCode=2 (checked before any run), or when a stage
+# of a run failed. An empty dataset folder on both sides is allowed and said on its line (a project without eligible
+# oracle has a census and no dataset), except raw-tokens-dataset-training: empty on both sides it is allowed only when
+# raw-oracles-dataset-training is empty on both sides too, otherwise FAIL.
 if [ $# -lt 4 ] || [ $# -gt 5 ]; then
     echo "usage: two_hash_check.sh <id> <jar> <label> <config> [<new-tests file>]" >&2
     exit 2
@@ -26,6 +27,10 @@ SELECTION_AB=${TWO_HASH_TEST_SELECTION_AB:-$M/tools/gen/selection_ab.sh}
 AB_DIR=${TWO_HASH_TEST_AB_DIR:-$M/tmp/gen/ab}
 H2_OPTS="-XX:+UnlockExperimentalVMOptions -XX:hashCode=2"
 OTHER_OPTS="${TWO_HASH_OTHER:--XX:+UnlockExperimentalVMOptions -XX:hashCode=0}"
+# The second side must not use the constant identity hash of the first: the check would compare it with itself
+for o in ${=OTHER_OPTS}; do
+    [[ $o == *hashCode=2 ]] && { echo "TWO_HASH_OTHER gives $o, the constant identity hash of the first side: the two sides must use different identity hashes" >&2; exit 2; }
+done
 export JAVA_HOME=/Users/usi/repositories/tracto/scripts/utils/resources/sdkman/candidates/java/21.0.6-amzn
 [ -n "$newtests" ] && newtests=${newtests:A}
 for l in $label-h2 $label-other; do
