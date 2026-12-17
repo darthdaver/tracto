@@ -12,6 +12,7 @@ import com.github.javaparser.symbolsolver.reflectionmodel.ReflectionInterfaceDec
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import star.tracto.StartupChecks;
 
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodHandleDesc;
@@ -572,7 +573,7 @@ class FunctionalMethodTest {
     /** The class under test is the module's copy (it declares the field the correction added). */
     @Test
     void theCopyOfFunctionalInterfaceLogicIsTheClassUnderTest() {
-        assertDoesNotThrow(() -> FunctionalInterfaceLogic.class.getDeclaredField("ABSTRACT_METHODS_ORDER"),
+        assertDoesNotThrow(() -> FunctionalInterfaceLogic.class.getDeclaredField(StartupChecks.FUNCTIONAL_INTERFACE_LOGIC_FIELD),
                 "the tests are not running against the module's copy of FunctionalInterfaceLogic");
     }
 }

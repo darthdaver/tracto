@@ -18,7 +18,7 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU Lesser General Public License for more details.
  */
-// Copy of JavaParser 3.28.2, changed by the Tracto project: see the lines marked TRACTO
+// Copy of JavaParser 3.28.2, changed by the Tracto project on 2026-12-17: see the lines marked TRACTO
 package com.github.javaparser.resolution.types;
 
 import com.github.javaparser.ast.AccessSpecifier;
@@ -549,27 +549,30 @@ public abstract class ResolvedReferenceType
             boolean hasTypeParameter = boundType.isReferenceType()
                     && !boundType.asReferenceType().typeParametersMap.isEmpty();
             // TRACTO: upstream issue https://github.com/javaparser/javaparser/issues/3433 (changed lines, up to the
-            // end of this method, and the field BOUND_COMPARISONS_IN_PROGRESS below).
+            // end of this method, and the field BOUND_COMPARISONS_IN_PROGRESS and its two classes below).
             // Comparing this type with the bound of the type variable can reach, through
             // compareConsideringTypeParameters, the same comparison again, without end (Collection<T> with
             // T extends Collection<X>; Comparable<X> with T extends Comparable<T>). The same pair (this identical,
             // bound equal) met again inside its own comparison is answered false. A comparison that ends never
-            // meets the same pair inside itself, so its answer is unchanged.
+            // meets the same pair inside itself, so its answer is unchanged. The comparisons in progress are a
+            // chain from the newest: entering one makes a new head, leaving it (also by an exception, also by a
+            // StackOverflowError) only assigns the previous head back, which calls no method and cannot fail.
             if (!hasTypeParameter) {
                 return boundType.isAssignableBy(referenceType);
             }
             ResolvedReferenceType bound = boundType.asReferenceType();
-            List<ResolvedReferenceType[]> inProgress = BOUND_COMPARISONS_IN_PROGRESS.get();
-            for (ResolvedReferenceType[] pair : inProgress) {
-                if (pair[0] == this && pair[1].equals(bound)) {
+            BoundComparisons inProgress = BOUND_COMPARISONS_IN_PROGRESS.get();
+            BoundComparison previous = inProgress.head;
+            for (BoundComparison entry = previous; entry != null; entry = entry.previous) {
+                if (entry.type == this && entry.bound.equals(bound)) {
                     return false;
                 }
             }
-            inProgress.add(new ResolvedReferenceType[] {this, bound});
+            inProgress.head = new BoundComparison(this, bound, previous);
             try {
                 return compareConsideringTypeParameters(bound);
             } finally {
-                inProgress.remove(inProgress.size() - 1);
+                inProgress.head = previous;
             }
             // TRACTO: end of the correction of issue 3433 in this method
         }
@@ -578,9 +581,31 @@ public abstract class ResolvedReferenceType
 
     // TRACTO: upstream issue 3433: the comparisons of a type with the bound of a type variable in progress on this
     // thread (see compareConsideringVariableTypeParameters).
-    private static final ThreadLocal<List<ResolvedReferenceType[]>> BOUND_COMPARISONS_IN_PROGRESS =
-            ThreadLocal.withInitial(ArrayList::new);
-    // TRACTO: end of the field added for issue 3433
+    private static final ThreadLocal<BoundComparisons> BOUND_COMPARISONS_IN_PROGRESS =
+            ThreadLocal.withInitial(BoundComparisons::new);
+
+    /** The comparisons in progress on one thread: the newest, or null when there is none. */
+    private static final class BoundComparisons {
+
+        BoundComparison head;
+    }
+
+    /** A comparison in progress: this type compared with the bound, and the comparison in progress before it. */
+    private static final class BoundComparison {
+
+        final ResolvedReferenceType type;
+
+        final ResolvedReferenceType bound;
+
+        final BoundComparison previous;
+
+        BoundComparison(ResolvedReferenceType type, ResolvedReferenceType bound, BoundComparison previous) {
+            this.type = type;
+            this.bound = bound;
+            this.previous = previous;
+        }
+    }
+    // TRACTO: end of the field and the classes added for issue 3433
     private static List<ResolvedType> deriveParams(ResolvedReferenceTypeDeclaration typeDeclaration) {
         if (typeDeclaration == null) {
             throw new IllegalArgumentException("TypeDeclaration is not expected to be null");

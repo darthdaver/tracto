@@ -100,15 +100,33 @@ Two checks on the jar, to run after every build of the jar that is used for a ru
 a JavaParser class is added under `src/main/java/com/github/javaparser`:
 
 - `python3 tools/gen/jar_copies_check.py target/tracto-jar-with-dependencies.jar` (from the module, after
-  `mvn clean package`): every class file of the copies is in the jar once, with the bytes of the build, and no class
-  file of the original is left next to it. It must print only PASS.
+  `mvn clean package`): every class file of the copies is in the jar once, with the bytes of the build, no class
+  file of the original is left next to it, and no class file under `target/classes/com/github/javaparser` lacks its
+  source (a stale class of a removed copy would be packaged). It must print only PASS.
 - `tools/gen/two_hash_check.sh <id> <jar> <label> <config> [<new-tests file>]`: runs one project twice, with the
-  constant identity hash (`-XX:hashCode=2`) and with the default one, and compares the census, the datasets,
-  `test-normalize` and `test-split` with `cmp`. It needs a kept clone of the project (`tmp/gen/corpus-clones/<id>`, or
-  the folder in `CLONES`), and each label can be used once: the folders `tmp/gen/ab/<label>-h2` and `-default` are left
-  for inspection and must not exist (the script exits 2 before any run otherwise). It ends with `PASS` only when the
-  census was compared and every file compared is equal. A difference shows that the two runs are not the same; the
-  identity hash is the likely cause, not the only one.
+  constant identity hash (`-XX:hashCode=2`, label `<label>-h2`) and with the JVM options of the variable
+  `TWO_HASH_OTHER` (label `<label>-other`; by default `-XX:+UnlockExperimentalVMOptions -XX:hashCode=0`), and compares
+  the census, the datasets, `test-normalize` and `test-split` with `cmp`. It needs a kept clone of the project
+  (`tmp/gen/corpus-clones/<id>`, or the folder in `CLONES`), and each label can be used once: the folders
+  `tmp/gen/ab/<label>-h2` and `-other` are left for inspection and must not exist (the script exits 2 before any run
+  otherwise). It ends with `PASS` only when the census was compared and every file compared is equal; a tokens dataset
+  empty on both sides passes only when the oracles dataset is empty on both sides too. A difference shows that the two
+  runs are not the same; the identity hash is the likely cause, not the only one.
+
+Why the second side is not the JVM's default identity hash (design item A6): the default has a fixed seed and gives the
+same hashes at every start, so one run under it is one other order and running the check again shows nothing new.
+With `-XX:hashCode=0` the hashes come from a random number generator and differ at each start, so every new run of the
+check (with a new label) tries new orders. Checked on 2026-12-17 with JDK 21.0.6: the first five identity hashes of a
+new JVM were the same in three starts with the default, all different with `-XX:hashCode=0`, all 1 with
+`-XX:hashCode=2`. The options of both sides are printed on the first line of the output, for the record.
+
+The program also checks itself, before anything else and for every command (`star.tracto.StartupChecks`, called first
+in `SymbolicModule.main`; design item A4): it stops, with one sentence per problem on the standard error and an
+`IllegalStateException`, when the loaded `ResolvedReferenceType` or `FunctionalInterfaceLogic` is not the module's copy
+(each copy declares a field that JavaParser's class lacks), when JavaParser is not 3.28.2 (read at run time), or when
+the line separator of the platform is not `\n` (the printed texts of the datasets take it). So a jar with JavaParser's
+original classes, the mistake of 2026-12-17 that every test missed, does not run; `jar_copies_check.py` remains the
+check of the whole jar (every class file of the copies, with the bytes of the build).
 
 The jar is assembled with `src/assembly/jar-with-dependencies.xml`, which differs from Maven's built-in descriptor in two
 ways: the module's own artifact is unpacked first (the archiver keeps the first entry when a path appears twice, so the

@@ -164,6 +164,32 @@ class JarCopiesCheckTest(unittest.TestCase):
         self.assertEqual(2, code)
         self.assertIn('/java/', out)
 
+    def test_fail_when_a_compiled_class_under_the_copies_has_no_source(self):
+        # A copy removed from the sources leaves its class files under target/classes until a clean build: they would
+        # be packaged and shadow JavaParser's class.
+        self.build('Stale.class', b'stale-outer')
+        self.build('Stale$1.class', b'stale-inner')
+        other = os.path.join(self.classes, 'com', 'github', 'javaparser', 'resolution', 'logic')
+        os.makedirs(other)
+        with open(os.path.join(other, 'Gone.class'), 'wb') as f:
+            f.write(b'gone')
+        code, out = self.run_check(self.jar(self.good()))
+        self.assertEqual(1, code, out)
+        self.assertIn('FAIL com/github/javaparser/resolution/types/Stale.class', out)
+        self.assertIn('FAIL com/github/javaparser/resolution/types/Stale$1.class', out)
+        self.assertIn('FAIL com/github/javaparser/resolution/logic/Gone.class', out)
+        self.assertIn('no source', out)
+        self.assertIn('PASS ' + BASE, out)
+
+    def test_a_compiled_class_outside_the_folder_of_the_copies_is_not_judged(self):
+        outside = os.path.join(self.classes, 'star', 'tracto')
+        os.makedirs(outside)
+        with open(os.path.join(outside, 'Main.class'), 'wb') as f:
+            f.write(b'main')
+        code, out = self.run_check(self.jar(self.good()))
+        self.assertEqual(0, code, out)
+        self.assertNotIn('Main.class', out)
+
     def test_exit_2_with_no_sources_folder(self):
         code, out = self.run_check(self.jar(self.good()), sources=os.path.join(self.dir, 'nothing'))
         self.assertEqual(2, code)

@@ -16,6 +16,10 @@ correction:
 | `com.github.javaparser.resolution.types.ResolvedReferenceType` | `compareConsideringVariableTypeParameters` and `compareConsideringTypeParameters` call each other without end for a type variable whose bound has the erasure of the type compared (upstream issue 3433, open since 2021) | a `StackOverflowError` while a call is resolved: the oracles of the test case are lost (3 in apache/druid; 5 test cases of membrane/api-gateway and 1 of vespa-engine/vespa in full runs; before the module caught the error, the whole project stopped) | the comparison of a type with a bound that is already in progress on the thread answers "no" instead of starting again (about 25 lines) |
 | `com.github.javaparser.resolution.logic.FunctionalInterfaceLogic` | `getFunctionalMethod` puts the abstract methods in a hash set of objects without `hashCode`, takes the first and compares it with the others: the answer, or an exception from a case that is not implemented, depends on the order of the set | an oracle is generated in one run and lost in another | the methods are compared in a fixed order; every method is tried as the candidate; among several that qualify, the one declared nearest to the interface is returned |
 
+The module's own form of the first correction keeps the comparisons in progress in a chain (each entry links to the
+one before it) instead of the list shown in Text 1, so that leaving a comparison only assigns the previous entry back
+and cannot fail, not even when the stack overflows again at that moment (design item A5).
+
 How the copies are kept honest:
 
 - Each copy is the 3.28.2 source with a line under the licence header and blocks that start with `// TRACTO:`; a

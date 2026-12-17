@@ -18,7 +18,7 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU Lesser General Public License for more details.
  */
-// Copy of JavaParser 3.28.2, changed by the Tracto project: see the lines marked TRACTO
+// Copy of JavaParser 3.28.2, changed by the Tracto project on 2026-12-17: see the lines marked TRACTO
 package com.github.javaparser.resolution.logic;
 
 import com.github.javaparser.resolution.MethodUsage;

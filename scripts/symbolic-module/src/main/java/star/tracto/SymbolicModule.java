@@ -26,6 +26,9 @@ public class SymbolicModule {
     private static final String NEW_TESTS_ARGUMENT = "--new-tests=";
 
     public static void main(String[] args) {
+        // Before anything else, for every command: the corrected copies of JavaParser classes are the classes loaded,
+        // JavaParser is their version, the line separator is LF (StartupChecks)
+        StartupChecks.requireAll();
         // Process arguments
         String datasetType = args[0];
         // Project identifier

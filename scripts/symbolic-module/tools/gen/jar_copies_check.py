@@ -11,9 +11,12 @@ of the same path under `--classes` (a copy that was not compiled, an entry the j
 with other bytes, an entry the build did not produce: FAIL). Every entry of that family in a jar under `--m2` (the
 JavaParser jars of the Maven repository, only the version of the `--pom` dependency, or `--javaparser-version`; when
 the folder or the jars of that version are absent a line says so and that check is skipped, not failed) that the build does not produce is named too: it is a class file of the
-original that would be loaded next to the copy. Paths are relative to the current folder (run it from the module).
-Prints one PASS or FAIL line per copied class and exits 0 only when all pass; exit 2 on a usage error or when it
-checked nothing.
+original that would be loaded next to the copy. A `.class` file under `--classes` in the folder of the copies (the
+folder of `--sources`, e.g. target/classes/com/github/javaparser) whose source file is not under `--sources` is a FAIL
+that names it: a stale class (of a copy removed since the last clean build) would be packaged and shadow the
+original. Paths are relative to the current folder (run it from the module).
+Prints one PASS or FAIL line per copied class (and one FAIL line per stale class file) and exits 0 only when all
+pass; exit 2 on a usage error or when it checked nothing.
 """
 import argparse
 import collections
@@ -71,6 +74,24 @@ def source_classes(sources):
             if f.endswith('.java'):
                 bases.append(os.path.relpath(os.path.join(folder, f[:-5]), java_root).replace(os.sep, '/'))
     return java_root, sorted(bases)
+
+
+def stale_classes(classes, java_root, sources, bases):
+    """The `.class` files under the folder of the copies in `classes` whose class has no source among `bases`."""
+    copies_folder = os.path.relpath(os.path.abspath(sources), java_root)
+    folder = os.path.join(classes, copies_folder)
+    known = set(bases)
+    stale = []
+    for current, _, files in os.walk(folder):
+        for f in files:
+            if not f.endswith('.class'):
+                continue
+            name = os.path.relpath(os.path.join(current, f), classes).replace(os.sep, '/')
+            top_level = f[:-len('.class')].split('$', 1)[0]
+            base = os.path.relpath(os.path.join(current, top_level), classes).replace(os.sep, '/')
+            if base not in known:
+                stale.append(name)
+    return sorted(stale)
 
 
 def read(path):
@@ -152,6 +173,10 @@ def main(argv):
             print('FAIL %s: %s' % (base, '; '.join(problems)))
         else:
             print('PASS %s (%d entries)' % (base, len(built)))
+    for name in stale_classes(a.classes, java_root, a.sources, bases):
+        failed = True
+        print('FAIL %s: compiled under %s but no source under %s (a stale class: it would be packaged and shadow '
+              'the original; build with mvn clean package)' % (name, a.classes, a.sources))
     return 1 if failed else 0
 
 
