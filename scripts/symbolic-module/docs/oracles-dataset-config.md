@@ -79,15 +79,15 @@ To understand the keys, it helps to know the three phases of `OraclesDataset.gen
    together with contextual information about the test class, the focal class and the invoked methods.
 
 **Line endings** (since 2026-12-16, design items A1 and A2 of `docs/superpowers/specs/2026-12-14-javaparser-corrections-design.md`).
-Every Java file the stages generate (the normalized, split and prefix classes, in the repository and under
+Every class the oracles stage generates (the normalized, split and prefix classes, in the repository and under
 `test-normalize`/`test-split`, and the reports) is written with LF line endings whatever the line endings of its
 source (`FilesUtils.writeJavaFile` passes the printed text through `JavaParserUtils.withoutCarriageReturns`), where
 before it had the line endings JavaParser detected in the text it read, which for a CRLF source depended on where its
-reads fell in the text. No text of a datapoint or of a record holds a carriage return: the Javadoc, the one text taken
-raw from a source, is taken with LF line endings (before, the Javadoc of a CRLF source kept its CR), every other text
-is printed by the module with the default line ending of JavaParser's printer, the line separator of the platform (LF
-on the macOS and Linux machines of the runs), and `tools/gen/cr_check.py` counts the carriage returns of the generated
-files and of the datasets of a run.
+reads fell in the text. On the macOS and Linux machines of the runs no text of a datapoint or of a record holds a
+carriage return: the Javadoc, the one text taken raw from a source, is taken with LF line endings (before, the Javadoc
+of a CRLF source kept its CR), every other text is printed by the module with the default line ending of JavaParser's
+printer, the line separator of the platform (LF there, CRLF on Windows), and `tools/gen/cr_check.py` counts the
+carriage returns of the generated files and of the datasets of a run.
 
 **Which methods of a test class are test cases** (`TestUtils.distributeMethods` and `TestUtils.isTestCase`). The three
 phases sort the methods of the test class into three lists, which are also the three lists of the class record

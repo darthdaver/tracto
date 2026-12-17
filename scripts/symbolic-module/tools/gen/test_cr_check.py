@@ -19,9 +19,8 @@ CLEAN_DATASET = b'[{"body":"void m() {\\n    s = \\"a\\\\r\\";\\n}","javadoc":" 
 class CrCheckTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
-
-    def tearDown(self):
-        shutil.rmtree(self.dir)
+        # a cleanup, not tearDown: the permissions a test takes away are given back first (cleanups run last in, first out)
+        self.addCleanup(shutil.rmtree, self.dir)
 
     def write(self, relative, content):
         path = os.path.join(self.dir, *relative.split('/'))
@@ -120,19 +119,110 @@ class CrCheckTest(unittest.TestCase):
         self.assertEqual(0, code, out)
         self.assertIn('not read: 2 files, .json.zst 1, .log 1', out)
 
-    def test_every_folder_given_is_read_and_a_missing_one_is_said(self):
+    def test_every_folder_given_is_read(self):
         first = self.write('one/test-split/A_SplitTest.java', CLEAN_JAVA)
         second = self.write('two/d.json', b'["\\r"]')
-        missing = os.path.join(self.dir, 'missing')
-        code, out = self.run_check(os.path.dirname(os.path.dirname(first)), os.path.dirname(second), missing)
+        code, out = self.run_check(os.path.dirname(os.path.dirname(first)), os.path.dirname(second))
         self.assertEqual(1, code, out)
         self.assertIn('read 2 files', out)
-        self.assertIn('%s: not a folder' % missing, out)
+        self.assertIn('CR %s: 0 bytes 0x0D, 1 escaped' % second, out)
 
-    def test_only_missing_folders_read_nothing(self):
-        code, out = self.run_check(os.path.join(self.dir, 'missing'))
+    def test_a_missing_folder_is_an_error_before_anything_is_read(self):
+        self.clean_output()
+        missing = os.path.join(self.dir, 'test-splt')  # a typo next to a clean folder
+        code, out = self.run_check(self.dir, missing)
         self.assertEqual(2, code, out)
-        self.assertIn('NOTHING READ', out)
+        self.assertIn('%s: not a folder' % missing, out)
+        self.assertIn('ERROR', out)
+        self.assertNotIn('read ', out)
+        self.assertNotIn('PASS', out)
+
+    def test_only_missing_folders_are_an_error(self):
+        missing = os.path.join(self.dir, 'missing')
+        code, out = self.run_check(missing)
+        self.assertEqual(2, code, out)
+        self.assertIn('%s: not a folder' % missing, out)
+        self.assertNotIn('PASS', out)
+
+    def test_a_symlinked_folder_is_followed(self):
+        self.clean_output()
+        target = self.write('elsewhere/ds/d.json', b'["bad\\r"]')
+        os.symlink(os.path.dirname(target), os.path.join(self.dir, 'out-linked'))
+        code, out = self.run_check(os.path.join(self.dir, 'test-split'), os.path.join(self.dir, 'datasets'),
+                                   os.path.join(self.dir, 'out-linked'))
+        self.assertEqual(1, code, out)
+        self.assertIn('CR %s: 0 bytes 0x0D, 1 escaped' % os.path.join(self.dir, 'out-linked', 'd.json'), out)
+
+    def test_a_symlinked_subfolder_is_followed(self):
+        self.clean_output()
+        target = self.write('elsewhere/ds/d.json', b'["bad\\r"]')
+        os.makedirs(os.path.join(self.dir, 'out'))
+        self.write('out/datasets/clean.json', CLEAN_DATASET)
+        os.symlink(os.path.dirname(target), os.path.join(self.dir, 'out', 'linked'))
+        code, out = self.run_check(os.path.join(self.dir, 'out'))
+        self.assertEqual(1, code, out)
+        self.assertIn('CR %s: 0 bytes 0x0D, 1 escaped' % os.path.join(self.dir, 'out', 'linked', 'd.json'), out)
+        self.assertIn('links: 1 symlinked folders followed, 0 folders not walked again', out)
+
+    def test_a_loop_of_links_ends_and_reads_every_file_once(self):
+        self.clean_output()
+        os.symlink(self.dir, os.path.join(self.dir, 'datasets', 'p', 'up'))  # a link to an ancestor
+        os.symlink(os.path.join(self.dir, 'test-split'), os.path.join(self.dir, 'again'))  # a second path
+        code, out = self.run_check()
+        self.assertEqual(0, code, out)
+        # `again` comes first (sorted) and is followed; `up` (the root) and `test-split` (read through `again`) are not
+        # walked again; the Java file read through `again` is still a generated file (its real path)
+        self.assertIn('read 2 files (1 Java files under test-normalize or test-split, 1 dataset files)', out)
+        self.assertIn('links: 1 symlinked folders followed, 2 folders not walked again', out)
+
+    def test_a_folder_given_twice_or_inside_another_is_read_once(self):
+        self.clean_output()
+        code, out = self.run_check(os.path.join(self.dir, 'datasets'), self.dir, self.dir)
+        self.assertEqual(0, code, out)
+        self.assertIn('read 2 files', out)
+        self.assertIn('%s: already walked' % self.dir, out)
+
+    def test_a_file_that_cannot_be_read_is_said_and_never_passes(self):
+        self.clean_output()
+        broken = os.path.join(self.dir, 'datasets', 'p', 'broken.json')
+        os.symlink(os.path.join(self.dir, 'nowhere.json'), broken)  # a stand-in for a file that cannot be read
+        code, out = self.run_check()
+        self.assertEqual(2, code, out)
+        self.assertIn('UNREADABLE %s' % broken, out)
+        self.assertIn('INCOMPLETE', out)
+        self.assertNotIn('PASS', out)
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root reads a file without read permission')
+    def test_a_file_without_read_permission_is_said_and_never_passes(self):
+        self.clean_output()
+        path = self.write('datasets/p/locked.json', CLEAN_DATASET)
+        os.chmod(path, 0)
+        self.addCleanup(os.chmod, path, 0o644)
+        code, out = self.run_check()
+        self.assertEqual(2, code, out)
+        self.assertIn('UNREADABLE %s' % path, out)
+        self.assertNotIn('PASS', out)
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root lists a folder without read permission')
+    def test_a_folder_that_cannot_be_listed_is_said_and_never_passes(self):
+        self.clean_output()
+        locked = os.path.join(self.dir, 'test-split', 'locked')
+        self.write('test-split/locked/B_SplitTest.java', CLEAN_JAVA.replace(b'class', b'class\r', 1))
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o755)
+        code, out = self.run_check()
+        self.assertEqual(2, code, out)
+        self.assertIn('UNREADABLE %s' % locked, out)
+        self.assertNotIn('PASS', out)
+
+    def test_a_carriage_return_found_fails_even_with_a_file_that_cannot_be_read(self):
+        path = self.write('datasets/p/d.json', b'["a\\rb"]')
+        broken = os.path.join(self.dir, 'datasets', 'p', 'broken.json')
+        os.symlink(os.path.join(self.dir, 'nowhere.json'), broken)
+        code, out = self.run_check()
+        self.assertEqual(1, code, out)
+        self.assertIn('CR %s' % path, out)
+        self.assertIn('UNREADABLE %s' % broken, out)
 
     def test_no_folder_is_a_usage_error(self):
         out = io.StringIO()

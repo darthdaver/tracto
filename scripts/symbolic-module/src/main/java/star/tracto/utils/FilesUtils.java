@@ -221,8 +221,10 @@ public class FilesUtils {
      * {@link JavaParserUtils#withoutCarriageReturns}, nothing else of it changes. JavaParser prints a unit with the
      * line endings it detected when it read the text, which depend on where its reads fall in a text with CRLF line
      * endings ({@code LineEndingProcessingProvider}), or with the line separator of the platform when it takes them
-     * as mixed. Every Java file the module generates (the normalized class, the split class, the prefix class, the
-     * reports of the test cases with errors or discarded) is written here.
+     * as mixed. Every class the oracles stage generates is written here: the normalized class, the split class and the
+     * prefix class (in the repository and under the output folder), and the reports of the test cases with errors or
+     * discarded. The stubs and the delomboked copies ({@code StubGenerator}, {@code LombokMembers}) are written
+     * otherwise and keep the line endings of their texts.
      *
      * @param path the path to the file
      * @throws Error if an error occurs while writing the file

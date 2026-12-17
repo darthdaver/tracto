@@ -525,10 +525,14 @@ public class JavaParserUtils {
     }
 
     /**
-     * A text with LF line endings: every CRLF and every lone CR become LF (design items A1 and A2 of 2026-12-16). The
-     * module writes no carriage return, whatever the line endings of a source: the generated Java files
-     * ({@link star.tracto.utils.FilesUtils#writeJavaFile}) and the texts of the records taken raw from a source (the
-     * Javadoc comments) pass through it. A text without CR is returned as it is.
+     * A text with LF line endings: every CRLF and every lone CR become LF (design items A1 and A2 of 2026-12-16). Two
+     * kinds of text pass through it, and so hold no carriage return whatever the line endings of their source: the
+     * classes the oracles stage generates ({@link star.tracto.utils.FilesUtils#writeJavaFile}) and the texts of the
+     * records taken raw from a source (the Javadoc comments). The other texts of the records are printed by
+     * JavaParser and do not pass through it: they end their lines with the separator of its printer, the line
+     * separator of the platform by default (LF on macOS and Linux, CRLF on Windows). The Java files written by
+     * {@code StubGenerator} and {@code LombokMembers} do not pass through it either. A text without CR is returned as
+     * it is.
      *
      * @param text a text, or {@code null}
      * @return the text with LF line endings, or {@code null} for {@code null}

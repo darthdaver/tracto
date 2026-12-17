@@ -437,6 +437,9 @@ public class TestUtils {
     ) throws IOException {
         // Define the error test class compilation unit as a copy, so that the test class under normalization is not
         // modified
+        // The printed texts of the records have the platform's separator (LF on macOS and Linux) because none is taken
+        // from a unit printed whole, or whose clone was (as here: the clone shares the printer of cu): printing a whole
+        // unit of a CRLF source switches its printer to CRLF
         CompilationUnit errorCu = cu.clone();
         // Define the error test class
         TypeDeclaration errorTestClass = errorCu.getPrimaryType().get();

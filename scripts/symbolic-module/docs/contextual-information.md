@@ -69,9 +69,10 @@ information of the token steps. Helpers and set-up methods without assertion, th
 initializers of the fields are written as before. Details and limits: `docs/oracles-dataset-config.md`, section
 "What a datapoint shows of its own test class".
 
-*Note of 2026-12-16* (design item A2 of `docs/superpowers/specs/2026-12-14-javaparser-corrections-design.md`): no text
-of the records holds a carriage return any more, the Javadoc of a source with CRLF line endings included, which kept
-its CR before (`docs/oracles-dataset-config.md`, paragraph "Line endings").
+*Note of 2026-12-16* (design item A2 of `docs/superpowers/specs/2026-12-14-javaparser-corrections-design.md`): on the
+macOS and Linux machines of the runs no text of the records holds a carriage return any more, the Javadoc of a source
+with CRLF line endings included, which kept its CR before (`docs/oracles-dataset-config.md`, paragraph "Line
+endings").
 
 ## Dynamic information, by state of the partial oracle
 
