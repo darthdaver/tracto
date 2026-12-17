@@ -344,6 +344,28 @@ class FunctionalMethodTest {
         assertEquals(Map.of("org.example.UnaryOp", 20), declaringTypes(UNARY_OP_AFTER_JAVA, "Sub2"));
     }
 
+    /**
+     * I extends both Zed and Bee, and Zed extends Bee: Zed.get() overrides Bee.get(). Both are direct supertypes of
+     * I (shortest distance 1 for both), but the longest chain puts Bee at depth 2 (I, Zed, Bee): Zed's method is
+     * chosen, in both orders of the extends clause (Bee sorts before Zed).
+     */
+    @Test
+    void theLongestChainPutsAnOverridingAncestorBeforeTheOneItOverrides() {
+        String zedFirst = """
+                interface Bee<T> { T get(); }
+                interface Zed<U> extends Bee<U> { U get(); }
+                interface I extends Zed<String>, Bee<String> { }
+                """;
+        String beeFirst = """
+                interface Bee<T> { T get(); }
+                interface Zed<U> extends Bee<U> { U get(); }
+                interface I extends Bee<String>, Zed<String> { }
+                """;
+        assertAll(
+                () -> assertEquals(Map.of("Zed", 20), declaringTypes(zedFirst, "I"), "I extends Zed, Bee"),
+                () -> assertEquals(Map.of("Zed", 20), declaringTypes(beeFirst, "I"), "I extends Bee, Zed"));
+    }
+
     /** The body of a lambda whose target type redeclares the functional method is resolved (20 times). */
     @Test
     void aLambdaWhoseTargetRedeclaresTheFunctionalMethodIsResolved() {
@@ -383,6 +405,29 @@ class FunctionalMethodTest {
     @Test
     void knownLimitTheFunctionalMethodReturnsObjectWhereJavacHasString() {
         assertEquals(Map.of("functional A.get()", 20), answers(() -> declaration(X2, "C"), 20));
+    }
+
+    /**
+     * Known limit. Two unrelated ancestors at the same depth both qualify, and the tie is decided by the name of the
+     * declaring type (the fixed order). javac: I is functional and its function type returns String (Bee<String>).
+     * The copy: Ay.get() (T = Object), because Ay sorts before Bee; with Ay renamed Zy, Bee.get() (U = String).
+     * Choosing by the type arguments would need the substitution 3.28.2 does not do (the X2 limit).
+     */
+    @Test
+    void knownLimitATieBetweenUnrelatedAncestorsIsDecidedByTheName() {
+        String ay = """
+                interface Ay<T> { T get(); }
+                interface Bee<U> { U get(); }
+                interface I extends Ay<Object>, Bee<String> { }
+                """;
+        String zy = """
+                interface Zy<T> { T get(); }
+                interface Bee<U> { U get(); }
+                interface I extends Zy<Object>, Bee<String> { }
+                """;
+        assertAll(
+                () -> assertEquals(Map.of("Ay", 20), declaringTypes(ay, "I"), "Ay<Object>, Bee<String>"),
+                () -> assertEquals(Map.of("Bee", 20), declaringTypes(zy, "I"), "Zy<Object>, Bee<String>"));
     }
 
     /**
