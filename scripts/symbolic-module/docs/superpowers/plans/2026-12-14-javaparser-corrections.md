@@ -217,6 +217,61 @@ package the record builder may call `substring(0, -1)`; not reproduced in the mo
   not reached or does not throw.
 - [ ] **Step 4:** the whole suite. **Step 5:** commit.
 
+### Task 7: The program checks its own classes at the start; four points of the final review
+
+(Added on 2026-12-17, spec A4-A7. Executed while the pass of Task 6 runs with `tmp/gen/ab/jp1.jar`; the jar of this
+task is `tmp/gen/ab/jp2.jar`, and Task 6 ends with its outputs compared byte for byte with those of `jp1.jar`.)
+
+**Files:**
+- Create: `src/main/java/star/tracto/StartupChecks.java`, `src/test/java/star/tracto/StartupChecksTest.java`
+- Modify: `src/main/java/star/tracto/SymbolicModule.java` (`main`: the checks first),
+  `src/main/java/com/github/javaparser/resolution/types/ResolvedReferenceType.java` (the TRACTO blocks only, and
+  the line under the header), `src/main/java/com/github/javaparser/resolution/logic/FunctionalInterfaceLogic.java`
+  (the line under the header only), `tools/gen/two_hash_check.sh`, `tools/gen/jar_copies_check.py`,
+  `tools/gen/test_jar_copies_check.py`, `docs/mac-generation.md`, `docs/fixes/javaparser-corrections.md`
+- Test: `src/test/java/star/tracto/javaparser/RecursiveBoundResolutionTest.java`
+
+**Interfaces.**
+- `StartupChecks` (final, private constructor):
+  - `static List<String> problems(Class<?> resolvedReferenceType, Class<?> functionalInterfaceLogic, String javaParserVersion, String lineSeparator)`:
+    one sentence per problem, an empty list when all is right: the first class does not declare a field named
+    `BOUND_COMPARISONS_IN_PROGRESS` (or the name Step A5 gives it: one constant shared with the test of the copy);
+    the second does not declare `ABSTRACT_METHODS_ORDER`; the version is not `3.28.2`; the line separator is not
+    `"\n"`. Each sentence says what to do (build the jar with the module's descriptor; make the copies again for
+    the new version; run on macOS or Linux).
+  - `static void requireAll()`: calls `problems` with the loaded classes, the version read at run time
+    (`JavaParserBuild.class.getField("PROJECT_VERSION").get(null)`) and `System.lineSeparator()`; when the list is
+    not empty prints each sentence on the standard error and throws `IllegalStateException` with all of them.
+- `SymbolicModule.main`: `StartupChecks.requireAll()` is its first statement, for every command.
+- `ResolvedReferenceType` (A5): inside the TRACTO blocks only. The thread-local holds a chain: an entry has the
+  type, the bound and the entry before it; entering a comparison makes a new head, the `finally` block is ONE
+  assignment that puts the previous head back (no method call, no allocation); the search walks the chain. The
+  answers are those of the list. The diff against the 3.28.2 source stays: the line under the header and TRACTO
+  blocks, no added line outside.
+- The line under the licence header of both copies: `Copy of JavaParser 3.28.2, changed by the Tracto project on
+  2026-12-17: see the lines marked TRACTO`.
+- `two_hash_check.sh <id> <jar> <label> <config> [<new-tests file>]`: the second run uses the JVM options of the
+  variable `TWO_HASH_OTHER` (default `-XX:+UnlockExperimentalVMOptions -XX:hashCode=0`) and the label
+  `<label>-other`; the first stays `<label>-h2`. An empty `raw-tokens-dataset-training` on both sides is allowed
+  only when `raw-oracles-dataset-training` is empty on both sides too; otherwise FAIL. The two variables of its own
+  tests get the prefix `TWO_HASH_TEST_`.
+- `jar_copies_check.py`: a `.class` file under `--classes` in the folder of the copies whose source file is not
+  under `--sources` is a FAIL that names it.
+
+- [ ] **Step 1: the failing tests.** `StartupChecksTest`: all right → empty; each of the four problems alone → one
+  sentence that names it (a class without the field: use any JDK class; version `3.28.3`; separator `"\r\n"`);
+  two problems → two sentences; `requireAll()` passes in the test JVM. `RecursiveBoundResolutionTest`: after each
+  of the three resolutions that used to overflow, and after a resolution that throws from inside a comparison,
+  the chain of the current thread is empty (read by reflection); the existing tests unchanged.
+  `test_jar_copies_check.py`: a stale `.class` without source → FAIL.
+- [ ] **Step 2:** run them; they fail for the right reason.
+- [ ] **Step 3:** implement.
+- [ ] **Step 4:** the whole suite; the diff of each copy against the 3.28.2 source in the report (hunks);
+  `test_jar_copies_check` and a stub run of `two_hash_check.sh` (the second side gets the options of
+  `TWO_HASH_OTHER`; tokens empty and oracles not empty → FAIL).
+- [ ] **Step 5:** the documents (the paragraph of `docs/mac-generation.md`: the check at the start, the hash of the
+  second side and why; one sentence in `docs/fixes/javaparser-corrections.md`); commit.
+
 ### Task 6: The checks on real projects, and the upstream texts (controller)
 
 (Changed on 2026-12-16. The corpus is 38 projects, firebase and druid; the jar before is `tmp/gen/ab/sel6.jar`, the
@@ -240,7 +295,9 @@ jar of design items 26-28 of part 1, with its outputs `tmp/gen/ab/sel6-off` and 
   selected runs): 0 everywhere. Against the outputs of the jar before: every generated file and every dataset
   equal once the CRs of the one of before are removed; the projects where something differs are listed (expected:
   those with CRLF sources, 3269075 among them).
-- [ ] **Step 4 (two hashes):** `two_hash_check.sh` on the 33 projects: PASS. For stargate/data-api (94754612) and
+- [ ] **Step 4 (two hashes):** `two_hash_check.sh` on the 38 projects, the second side under `-XX:hashCode=0` (it
+  changes at each JVM start; the default hash does not: corrected on 2026-12-17), once more with another label for
+  the projects that are quick: PASS. For stargate/data-api (94754612) and
   eec: also without the selection. If the three stargate datapoints still differ, trace them (a separate
   investigation) and report before closing.
   Two more cases to look at first, found on 2026-12-15 (the jar of part 1 after Step 56, with the selection, default
@@ -250,10 +307,15 @@ jar of design items 26-28 of part 1, with its outputs `tmp/gen/ab/sel6-off` and 
   list differs. The outputs of those runs were removed on 2026-12-16 with every output of the earlier runs (the
   author's decision: a sterile environment before the new run); the two cases are found again by this step's own
   runs under the default hash (the default hash differs from run to run: repeat the two projects a few times if
-  the first run shows no difference).
+  the first run shows no difference). (2026-12-17: repeating a run under the DEFAULT hash gives the same order
+  again; the repetitions use `-XX:hashCode=0`.)
 - [ ] **Step 5:** the two texts for upstream (a comment on issue 3433; a new issue for `getFunctionalMethod`), in
   `docs/fixes/` next to a note of this step; given to the author, who decides whether and from which account they
   are posted.
+- [ ] **Step 5b (the jar of Task 7):** `tmp/gen/ab/jp2.jar` (the whole suite, `jar_copies_check.py`); the 38
+  projects without and with the selection again: every output file equal, byte for byte, to the one of `jp1.jar`
+  (the statistics apart: they hold the folder name); the program started from a jar built with Maven's built-in
+  descriptor stops at once with the message of the check.
 - [ ] **Step 6:** `docs/issta2027-dataset-numbers.md` (section 8) and `docs/resume.md`; commit.
 
 ## Notes for the executor

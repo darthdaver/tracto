@@ -117,6 +117,40 @@ the jar of the round of 2026-12-16 (`tmp/gen/ab/sel6.jar`, design items 26-28 of
 projects of the first pass (membrane/api-gateway, vespa-engine/vespa) are cloned again at their commits of the
 target list: everything of the first run was removed on 2026-12-16 (the author: a sterile environment).
 
+## Amendments of 2026-12-17: after the final review of the part (A4-A7)
+
+The final review of Tasks 1-5 found no wrong datapoint and four points to act on before the final generation.
+
+A4. **The program checks at its start that it runs on the corrected classes.** The check of the jar
+    (`tools/gen/jar_copies_check.py`) needs the build folder and is a step somebody has to remember; on
+    2026-12-17 the assembled jar held JavaParser's original classes while every test was green. So
+    `SymbolicModule.main` stops, before anything else and with a message that says what is wrong, unless: the
+    loaded `ResolvedReferenceType` and `FunctionalInterfaceLogic` are the module's copies (each declares the
+    private member of its `// TRACTO:` block); JavaParser is 3.28.2 (read at run time); and the line separator of
+    the platform is `\n` (the printed texts of the datasets take it: A2 holds on macOS and Linux). For every
+    command of the program.
+A5. **The list of the comparisons in progress cannot keep a stale entry.** The correction of Task 1 removes its
+    entry in a `finally` block that calls methods; when the stack overflows again inside that block the entry can
+    stay (seen on a synthetic class of the same shape: 1 of 2,000 overflows; never on the copy in 1,349), and a
+    later comparison of the same type with an equal bound would then answer "no" wrongly. The entry is a link in
+    a chain, and the `finally` only assigns the previous link: nothing in it can fail.
+A6. **The check under two identity hashes uses a hash that changes.** The default identity hash of the JVM is
+    the same at every start (a fixed seed): one run under it is one other order, and repeating it shows nothing
+    new. `two_hash_check.sh` takes the option of its second side as a parameter; the default is
+    `-XX:hashCode=0`, which gives other hashes at each start, so that the check can be repeated with new orders.
+    It also no longer accepts an empty tokens dataset on both sides unless the oracles dataset is empty too.
+A7. **The licence of the copies.** JavaParser is offered under the LGPL (3 or later) or the Apache License 2.0;
+    the headers of its files refer to licence files that this repository did not hold. The four licence files of
+    JavaParser at the tag of 3.28.2 are added next to the copies, with a note, and the line under the header of
+    each copy gets the date of the change. Whether the repository is public and under which licence it is
+    offered are the author's questions.
+
+Also from that review, without a design item: `jar_copies_check.py` fails on a compiled class under the copies'
+folder that has no source (a stale class would be packaged and shadow the original); recorded for the tools of
+part 4: `cr_check.py` must require files under each expected folder when the runner calls it; the parser can be
+told not to detect the line ending of a source at all, which would make A1 hold without the conversion at the
+write (to try on the corpus then).
+
 ## Left to the builder
 
 The exact change of `FunctionalInterfaceLogic`; where the version test reads the version from; the name of the
